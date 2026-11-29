@@ -106,6 +106,84 @@ their stored figures. The crawl's last step, `dashboard_stats.py`, rebuilds both
 running an analysis by hand, or the pages go on showing the earlier one. A deploy builds the `view_*` tables when there
 are none, or when `viewer.VIEW_FORMAT` has changed.
 
+## The extra volume
+
+The droplet keeps the crawler's files and the deploys' database backups on an attached 40 GB volume (ext4),
+mounted at `/mnt/case_plan_extra_disk1_blr1_1795957706716`. Each folder keeps its usual path: a bind mount makes the
+volume's folder appear there, so neither the code nor the database knows about the volume.
+
+| Path | Folder on the volume |
+|---|---|
+| `/opt/case_progress_crawler/case_details` (order files) | `case_progress_crawler/case_details` |
+| `/opt/case_progress_crawler/pdfs` (KMC PDFs) | `case_progress_crawler/pdfs` |
+| `/var/backups/case-manager` (database backups) | `case-manager-backups` |
+
+PostgreSQL's data and the app's `storage/` and `documents/` stay on the main disk, so check the free space on both:
+`df -h / /mnt/case_plan_extra_disk1_blr1_1795957706716`.
+
+DigitalOcean's Droplet backups and snapshots [leave out attached
+volumes](https://docs.digitalocean.com/products/backups/details/features): snapshot the volume separately. The
+database backups and the order files they refer to are on this one volume, so losing it loses both (the live database,
+on the main disk, would remain).
+
+### Setting it up
+
+This is configuration of the droplet itself, which `deploy.sh` neither makes nor changes. On a new droplet, attach and
+mount the volume first (and change the paths here if its name differs). Stop the nightly crawl's timer
+(`sudo systemctl stop case-progress-crawl.timer`), and make sure that no crawl or deploy is running. Then, as root:
+
+```bash
+V=/mnt/case_plan_extra_disk1_blr1_1795957706716
+findmnt "$V"        # must show the volume: stop here if it prints nothing
+# The parents carry the access limits that /opt/case_progress_crawler and the backup folder have.
+install -d -m 700 -o case-manager -g case-manager "$V/case_progress_crawler"
+install -d -m 700 "$V/case-manager-backups"
+
+# For each row of the table above ($old is the usual path, $new the folder on the volume):
+move() {
+  old=$1 new=$2
+  rsync -aAX "$old/" "$new/" &&
+  mv "$old" "$old.old" &&
+  mkdir "$old" &&
+  chattr +i "$old" &&        # nothing can be written here while the volume's folder is not mounted over it
+  echo "$new $old none bind,nofail,x-systemd.requires-mounts-for=$V 0 0" >> /etc/fstab &&
+  systemctl daemon-reload &&
+  mount "$old"
+}
+cp -a /etc/fstab /etc/fstab.before-volume
+move /opt/case_progress_crawler/case_details "$V/case_progress_crawler/case_details"
+move /opt/case_progress_crawler/pdfs "$V/case_progress_crawler/pdfs"
+move /var/backups/case-manager "$V/case-manager-backups"
+findmnt --verify
+
+# The nightly crawl must not start without the volume. Deploys replace the unit file but leave this drop-in alone.
+install -d /etc/systemd/system/case-progress-crawl.service.d
+cat > /etc/systemd/system/case-progress-crawl.service.d/volume.conf <<'EOF'
+[Unit]
+RequiresMountsFor=/opt/case_progress_crawler/case_details /opt/case_progress_crawler/pdfs
+EOF
+systemctl daemon-reload
+systemctl start case-progress-crawl.timer
+```
+
+A folder that doesn't exist yet (a new droplet before its first crawl or deploy) has to be made first, with the owner
+it should have (`case-manager` for the crawler's two, `root` and mode 700 for the backups). Once the tracker shows
+its orders and the copies have been compared (`rsync -aAXnc --delete --itemize-changes "$old.old/" "$old/"` lists
+nothing), delete the `.old` folders.
+
+The web app doesn't need a restart (so the encryption key needn't be entered again): it sees the new mounts.
+
+### If the volume isn't mounted
+
+The mounts are `nofail`, so the droplet still boots. The nightly crawl won't start, orders don't open in the tracker,
+and a deploy should stop with an error when it tries to change the owner of the locked, empty folders (after copying
+the code, before restarting the service). Reattach the volume, then `sudo mount -a` and check with
+`findmnt /opt/case_progress_crawler/case_details`. Don't remove the folders' lock (`chattr -i`) to get past an error:
+files would then be written to the main disk, and be hidden when the volume is mounted over them.
+
+A one-off crawl started with `systemd-run` needs the same requirement:
+`-p RequiresMountsFor='/opt/case_progress_crawler/case_details /opt/case_progress_crawler/pdfs'`.
+
 ## Outgoing email (Postmark)
 
 Password-reset, email-verification and notification emails go out through

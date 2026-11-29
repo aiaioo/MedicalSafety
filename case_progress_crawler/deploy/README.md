@@ -12,11 +12,12 @@ what the case manager's `deploy/README.md` ("Case tracker") already asks for.
   up when it next boots).
 - **Where it writes:** the `case_progress` database (`CASE_PROGRESS_DATABASE_URL`), and `pdfs/` and
   `case_details/` under `/opt/case_progress_crawler` -- the same folders the viewer at `/case_tracker/`
-  reads. The viewer notices new data without a restart.
+  reads. The viewer notices new data without a restart. On the droplet these two folders, and the database backups
+  below, are on an attached volume: see "The extra volume" in the case manager's `deploy/README.md`.
 - **Order files:** each distinct order PDF or HTML page is kept once, in `case_details/store/`, and the `case_orders`
   table says which file each case's orders are. The files are named by their content, so without that table nothing says
   which case a file belongs to. Each deploy backs up the database to `/var/backups/case-manager/case_progress/` (the
-  newest 5 are kept; restore one with `pg_restore`). That is on the droplet's own disk and as old as the last deploy:
+  newest 5 are kept; restore one with `pg_restore`). A backup is as old as the last deploy:
   orders the crawl saved since then are not in it. The deploy moves files saved the old way
   (`case_details/consumer/<case>/orders/`) into the store but keeps the old ones; once the deployed tracker shows
   its orders, delete them to free the space (not while a crawl is running):
