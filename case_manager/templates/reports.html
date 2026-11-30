@@ -220,12 +220,11 @@
         <label class="jump">Insert from
           <select id="sourceSelect">
             <option value="">&mdash; none &mdash;</option>
-            {% for d in source_docs %}
-            <option value="{{ d.id }}|{{ d.type }}" title="{{ d.title }} ({{ d.type }})">{{ d.title[:16] }}{{ '...' if d.title|length > 16 }} ({{ d.type }})</option>
-            {% endfor %}
+            {% include "_source_doc_options.html" %}
           </select>
+          <span class="annot-key">&#9998; has annotations</span>
         </label>
-        <a class="btn" id="annotateLink" href="#" style="display:none">Annotate document</a>
+        <a class="btn" id="annotateLink" href="#" style="display:none">View</a>
         </div>
       </div>
       <h3 class="ro-hide">Snippets &amp; annotations</h3>
@@ -318,10 +317,9 @@
       <label class="modal-field">Source document (optional)
         <select id="newDocSource">
           <option value="">&mdash; none &mdash;</option>
-          {% for d in source_docs %}
-          <option value="{{ d.id }}|{{ d.type }}" title="{{ d.title }} ({{ d.type }})">{{ d.title[:16] }}{{ '...' if d.title|length > 16 }} ({{ d.type }})</option>
-          {% endfor %}
+          {% include "_source_doc_options.html" %}
         </select>
+        <span class="annot-key">&#9998; has annotations</span>
       </label>
       <p id="newDocError" class="error-message" style="display:none"></p>
       <div class="modal-actions">

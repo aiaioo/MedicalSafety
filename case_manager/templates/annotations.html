@@ -37,7 +37,7 @@
           <a class="report-card" data-doc-id="{{ d.id }}" href="{{ url_for('page_view') }}?doc={{ d.id }}&type={{ d.type }}&page=1">
             {% if d.role == "owner" or d.created_by == g.user.id %}<button type="button" class="report-card-delete card-delete-btn doc-card-delete" title="Delete document" data-doc-id="{{ d.id }}">&#10005;</button>{% endif %}
             <div class="report-card-name">{{ d.title }}</div>
-            <div class="report-card-meta">{{ d.type }}</div>
+            <div class="report-card-meta">{{ d.type }}{% if d.annotated %}<span class="annot-flag">&#9998; Annotated</span>{% endif %}</div>
             <div class="report-card-meta">{{ d.snippet_count }} {{ "snippet" if d.snippet_count == 1 else "snippets" }}</div>
             <div class="report-card-meta" title="{{ d.cause_titles | join(", ") }}">Cause: {{ d.cause_titles | join(", ") or "None" }}</div>
             {% if d.role in ("owner", "editor") %}<button type="button" class="card-cases-btn" data-doc-id="{{ d.id }}" data-cause-ids="{{ d.cause_ids | join(",") }}" data-case-ids="{{ d.case_ids | join(",") }}">Cases…</button>{% endif %}
@@ -193,6 +193,17 @@
   <main class="viewer-layout">
     <div class="viewer-container" id="viewerContainer"></div>
     <aside class="sidebar">
+      <div class="source-picker doc-switcher">
+        <div class="source-group">
+          <label class="jump">Document
+            <select id="docSwitchSelect">
+              {% set selected_doc = doc_id %}{% include "_source_doc_options.html" %}
+            </select>
+            <span class="annot-key">&#9998; has annotations</span>
+          </label>
+          <a class="btn disabled" id="docSwitchLink" aria-disabled="true">View</a>
+        </div>
+      </div>
       <h3 id="snippetsHeading">Snippets on this page</h3>
       <div id="snippetList" class="snippet-list"></div>
     </aside>

@@ -1,0 +1,6 @@
+{#- The options of a source-document drop-down: `source_docs`, with the one whose id is `selected_doc` (if set) chosen.
+    A pencil flags a document with annotations (static/viewer.js relabels the open document's option the same way). -#}
+{% for d in source_docs %}
+{% set shown = 14 if d.annotated else 16 %}{# the pencil takes the room of two letters #}
+<option value="{{ d.id }}|{{ d.type }}" data-name="{{ d.title }}" title="{{ d.title }} ({{ d.type }}){{ ' - has annotations' if d.annotated }}"{{ ' selected' if d.id == selected_doc }}>{{ '\u270e ' if d.annotated }}{{ d.title[:shown] }}{{ '...' if d.title|length > shown }} ({{ d.type }})</option>
+{% endfor %}

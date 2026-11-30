@@ -1425,7 +1425,9 @@
     });
     if (!res.ok) throw new Error(await res.text());
     state.dirty = false;
-    return (await res.json()).snippets_refreshed || 0;
+    const saved = await res.json();
+    relabelDocOption({ annotated: saved.annotated });
+    return saved.snippets_refreshed || 0;
   }
 
   const descInput = document.getElementById("descInput");
@@ -1465,7 +1467,42 @@
     });
     if (!res.ok) throw new Error(await res.text());
     titleDirty = false;
+    relabelDocOption({ name: titleInput.value.trim() || docId }); // the drop-down names this document too
   }
+
+  // ---- switching documents: "View" opens the one picked; it is off while that is the open one ----
+  const docSwitchSelect = document.getElementById("docSwitchSelect");
+  const docSwitchLink = document.getElementById("docSwitchLink");
+  const ownOption = Array.from(docSwitchSelect.options).find((o) => o.value.split("|")[0] === docId);
+  let ownAnnotated = !!ownOption && ownOption.textContent.startsWith("\u270e ");
+  // Brings the open document's option up to date after a save, labelled as templates/_source_doc_options.html does.
+  function relabelDocOption({ name, annotated }) {
+    if (!ownOption) return;
+    if (name !== undefined) ownOption.dataset.name = name;
+    if (annotated !== undefined) ownAnnotated = annotated;
+    const full = ownOption.dataset.name;
+    const type = ownOption.value.split("|")[1];
+    const shown = ownAnnotated ? 14 : 16;
+    ownOption.textContent = `${ownAnnotated ? "\u270e " : ""}${full.slice(0, shown)}${full.length > shown ? "..." : ""} (${type})`;
+    ownOption.title = `${full} (${type})${ownAnnotated ? " - has annotations" : ""}`;
+  }
+  function updateDocSwitchLink() {
+    const [id, type] = docSwitchSelect.value.split("|");
+    const other = !!id && id !== docId;
+    if (other) docSwitchLink.href = `/annotations?doc=${encodeURIComponent(id)}&type=${encodeURIComponent(type)}&page=1`;
+    else docSwitchLink.removeAttribute("href");
+    docSwitchLink.classList.toggle("disabled", !other);
+    docSwitchLink.setAttribute("aria-disabled", String(!other));
+  }
+  docSwitchSelect.addEventListener("change", updateDocSwitchLink);
+  window.addEventListener("pageshow", () => { // coming Back, the browser may restore the earlier choice
+    docSwitchSelect.selectedIndex = Array.from(docSwitchSelect.options).findIndex((o) => o.defaultSelected);
+    updateDocSwitchLink();
+  });
+  new ResizeObserver(([entry]) => {
+    const height = entry.target.offsetHeight;
+    if (height) appEl.style.setProperty("--doc-switcher-height", `${height}px`);
+  }).observe(docSwitchSelect.closest(".doc-switcher"));
 
   // Briefly highlights the title field to confirm an explicit save (mirrors
   // static/cases.js's card fields).

@@ -602,6 +602,17 @@ def list_source_docs(only_cause=None):
     return add_cause_titles(docs, only_cause)
 
 
+def switchable_source_docs(doc_id):
+    """The documents in the annotations page's drop-down for switching away from `doc_id`: those sharing a cause with
+    it, itself included; for a document in no cause, itself and those on the documents list."""
+    docs = list_source_docs()
+    current = [d for d in docs if d["id"] == doc_id]
+    causes = {c for d in current for c in d["all_cause_ids"]}
+    if causes:
+        return [d for d in docs if causes & set(d["all_cause_ids"])]
+    return current + [d for d in scoped_source_docs() if d["id"] != doc_id]
+
+
 def _get_pdf_bytes(doc_id, raw_type, min_role="viewer"):
     """Validates doc_id/raw_type and the user's access to that document, and
     returns (pdf_bytes, norm_type) -- storage.get_document_pdf_bytes handles
@@ -3144,6 +3155,7 @@ def page_view():
         doc_id=doc_id,
         doc_type=raw_type,
         norm_type=norm_type,
+        source_docs=switchable_source_docs(doc_id),
         doc_title=storage.get_document_title(doc_id),
         doc_description=storage.get_document_description(doc_id),
         description_url=url_for("api_doc_description", doc_id=doc_id),
@@ -3953,7 +3965,8 @@ def api_annotations(doc_id, page):
     storage.set_page_annotations(doc_id, page, anns)
     refreshed = refresh_page_snippets(doc_id, page, raw_type, anns)
     log_activity("save", "source", doc_id, f"Annotations, page {page}")
-    return jsonify({"status": "ok", "count": len(anns), "snippets_refreshed": refreshed})
+    return jsonify({"status": "ok", "count": len(anns), "snippets_refreshed": refreshed,
+                    "annotated": storage.document_has_annotations(doc_id)})
 
 
 @app.route("/api/doc/<doc_id>/rotate/<int:page>", methods=["POST"])

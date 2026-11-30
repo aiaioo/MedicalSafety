@@ -235,12 +235,14 @@ def _cause_owner_dir(cur, link: tuple[str, str], fallback_user_id: int) -> str:
 
 def list_documents(user_id: int) -> list[dict]:
     """Every uploaded source document this user has any role on, id-sorted
-    -- {"id", "type", "title", "description", "role", "created_by", "cause_ids", "case_ids", "snippet_count"}."""
+    -- {"id", "type", "title", "description", "role", "created_by", "cause_ids", "case_ids", "snippet_count",
+    "annotated"}."""
     with _cursor() as cur:
         cur.execute(
             """
             SELECT d.id, d.doc_type, d.title, d.description, d.rotation_rev, d.created_by, us.role, {links},
-                   (SELECT count(*) FROM snippets s WHERE s.document_id = d.id) AS snippet_count
+                   (SELECT count(*) FROM snippets s WHERE s.document_id = d.id) AS snippet_count,
+                   EXISTS (SELECT 1 FROM document_annotations a WHERE a.document_id = d.id) AS annotated
             FROM documents d JOIN eff_user_sources us ON us.document_id = d.id AND us.user_id = %s
             ORDER BY d.id
             """.format(links=_LINKED_IDS_SQL.format(table_prefix="source", key="document_id", alias="d")),
@@ -251,7 +253,7 @@ def list_documents(user_id: int) -> list[dict]:
         {"id": r["id"], "type": r["doc_type"], "title": _dec_text(r["title"]), "description": _dec_text(r["description"]),
          "rev": r["rotation_rev"], "role": r["role"], "created_by": r["created_by"],
          "cause_ids": list(r["cause_ids"]), "case_ids": list(r["case_ids"]),
-         "snippet_count": r["snippet_count"]}
+         "snippet_count": r["snippet_count"], "annotated": r["annotated"]}
         for r in rows
     ]
 
@@ -501,6 +503,13 @@ def get_page_annotations(document_id: str, page: int) -> list:
         )
         row = cur.fetchone()
     return _decrypt_shapes(row["shapes_enc"]) if row else []
+
+
+def document_has_annotations(document_id: str) -> bool:
+    """Has any page of the document annotations? (A page has a row only while it has some.)"""
+    with _cursor() as cur:
+        cur.execute("SELECT EXISTS (SELECT 1 FROM document_annotations WHERE document_id = %s) AS found", (document_id,))
+        return cur.fetchone()["found"]
 
 
 def set_page_annotations(document_id: str, page: int, annotations: list) -> None:

@@ -715,8 +715,8 @@
           btn.type = "button";
           const already = linkedIds.has(d.id);
           btn.className = "evidence-doc-option" + (already ? " selected" : "");
-          btn.title = d.id;
-          btn.textContent = truncateMiddle(d.id) + (already ? " (added)" : "");
+          btn.title = d.id + (d.annotated ? " - has annotations" : "");
+          btn.textContent = (d.annotated ? "\u270e " : "") + truncateMiddle(d.id) + (already ? " (added)" : "");
           btn.addEventListener("click", () => addDoc(d));
           listEl.appendChild(btn);
         }

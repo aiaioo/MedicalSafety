@@ -150,7 +150,7 @@ a.tag:hover { background: #d7deec; }
   .viewer-layout:has(.sidebar.is-open) .sidebar-grip { display: none; }
   .sidebar.is-open { transform: translateX(0); }
   .sidebar-close {
-    display: block; position: sticky; top: 0; z-index: 3; margin: -4px 0 4px auto;
+    display: block; position: sticky; top: 0; z-index: 4; margin: -4px 0 4px auto;
     width: 32px; height: 32px; padding: 0; border: 1px solid #e0e2e8; border-radius: 50%;
     background: white; color: #46536b; font-size: 14px; line-height: 1; cursor: pointer;
   }
@@ -258,6 +258,15 @@ a.tag:hover { background: #d7deec; }
   text-decoration: none; font-size: 13px; text-align: center;
 }
 .source-picker .btn:hover { background: #e4e6e8; }
+.source-picker .btn.disabled { color: #b0b4bd; background: #f7f8fa; }
+/* The annotations page's document drop-down stays in view while the snippets under it scroll. The page headings stick
+   below it, and a page group scrolled to stops there; viewer.js measures the height (--doc-switcher-height). */
+.doc-switcher { position: sticky; top: -12px; z-index: 3; background: white; padding-top: 12px; margin-top: -12px; padding-bottom: 8px; margin-bottom: 6px; }
+.doc-switcher ~ .snippet-list .snippet-group { scroll-margin-top: var(--doc-switcher-height, 137px); }
+.doc-switcher ~ .snippet-list .snippet-group-header { top: calc(var(--doc-switcher-height, 137px) - 12px); }
+/* Documents with annotations: the flag on a document's card, and the key under a drop-down. */
+.annot-flag { display: inline-block; margin-left: 8px; padding: 1px 6px; border-radius: 4px; background: #fdf0d3; color: #7a4f00; font-size: 11px; font-weight: 600; }
+.annot-key { font-size: 12px; color: #8a92a5; }
 .upload-status { font-size: 12px; color: #8a92a5; }
 .upload-status.error { color: #c0392b; }
 
