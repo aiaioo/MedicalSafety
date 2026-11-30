@@ -18,6 +18,7 @@ import re
 import statistics
 from collections import Counter
 
+import marathi
 import progress_storage as storage
 
 OUTCOMES = [("open", "Still open"), ("disposed", "Disposed"), ("allowed", "Allowed"), ("dismissed", "Dismissed"),
@@ -40,14 +41,19 @@ SETTLED = re.compile(r"settle|compromise|fully satisfied|memo of satisfaction", 
 WITHDRAWN = re.compile(r"withdr[ae]w|withdrawn", re.I)
 ALLOWED = re.compile(r"^\W*allowed\b|\b(partly|part)\b[^.]{0,15}\ballowed\b|\ballowed\b[^.]{0,10}\b(partly|in part)\b|\b(complaint|appeal|petition|revision|application|case)\b[^.]{0,60}\ballowed\b", re.I)
 DISMISSED = re.compile(r"dismiss", re.I)
-RETURNED = re.compile(r"\breturn(ed)?\b.{0,40}\bcomplain|tr[a-z]{0,3}sferred to|\btransfer(red)? (the )?(case|complaint)|\bjurisdiction", re.I)
+RETURNED = re.compile(r"\breturn(ed)?\b.{0,40}\bcomplain|tr[a-z]{0,3}sferred to|\btransfer(red)? (the )?(case|complaint)|\bjurisdiction"
+                      r"|disposed of on (its )?old number", re.I)  # ... or moved to a circuit bench, under a new number
 
 
 def disposal_outcome(text):
     """How a case the portal calls "DISPOSED OFF" ended, from the text of the hearing that disposed of it:
     settled / withdrawn / allowed / dismissed / returned, else 'disposed' (the text does not say). Settlement and
     withdrawal come first ("settled out of court and withdrawn", "dismissed as withdrawn"); a partly allowed
-    complaint counts as allowed."""
+    complaint counts as allowed. A text in Marathi is read by marathi.outcome() first."""
+    if marathi.DEVANAGARI_RE.search(text or ""):
+        found = marathi.outcome(text)
+        if found:
+            return found
     text = re.sub(r"\s+", " ", re.sub(r"<[^>]*>|&nbsp;", " ", text or ""))
     for outcome, rx in (("settled", SETTLED), ("withdrawn", WITHDRAWN), ("allowed", ALLOWED), ("dismissed", DISMISSED),
                         ("returned", RETURNED)):
