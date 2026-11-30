@@ -78,6 +78,7 @@ CONSUMER_COMMISSION_NAMES = {  # what the portal calls the commission of a case 
     "CIRCUIT BENCH NASHIK": "Maharashtra State Consumer Disputes Redressal Commission (Nashik Circuit Bench)",
     "CIRCUIT BENCH AMRAVATI": "Maharashtra State Consumer Disputes Redressal Commission (Amravati Circuit Bench)",
     "REGIONAL BENCH CHHATRAPATI SAMBHAJINAGAR": "Maharashtra State Consumer Disputes Redressal Commission (Chhatrapati Sambhajinagar Bench)",
+    "ANDHRA PRADESH": "Andhra Pradesh State Consumer Disputes Redressal Commission",
     "NCDRC": "National Consumer Disputes Redressal Commission"}
 COUNCIL_NAMES = {"kmc": "Karnataka Medical Council", "dmc": "Delhi Medical Council"}  # the medical councils, which have no case documents of the portal's kind
 MIN_YEAR = 2000  # case numbers for earlier years are typos (e.g. 1461): never shown as a year
@@ -101,6 +102,8 @@ OPAQUE_COUNCILS = {  # state -> its medical council that publishes no case recor
                    "finding": "Its website publishes no list of the complaints it receives, its hearings or the outcomes."},
     "Maharashtra": {"name": "Maharashtra Medical Council", "url": "https://maharashtramedicalcouncil.org.in/", "verdict": "This Council is opaque.",
                     "finding": "Its website lets a complainant check their own complaint with a password, but publishes no list of the complaints it receives, its hearings or the outcomes."},
+    "Andhra Pradesh": {"name": "Andhra Pradesh Medical Council", "url": "https://apmc.ap.gov.in/", "verdict": "This Council is opaque.",
+                       "finding": "Its website publishes no list of the complaints it receives, its hearings or the outcomes."},
 }
 DEFAULT_STATE = "Karnataka"  # the state shown to a visitor with no choice yet (the first state with analysed courts if there is none of this name)
 SELECTIONS = {"kmc": "KMC", "dmc": "DMC", "consumer": "CPA (consumer courts)", "all": "All"}  # what the selector offers
@@ -222,6 +225,7 @@ def commission_label(commission):
     if name:
         return name.replace(" Consumer Disputes Redressal Commission", "")
     title = re.sub(r"(\d)(St|Nd|Rd|Th)\b", lambda m: m.group(1) + m.group(2).lower(), commission.title())
+    title = re.sub(r"\b(Ii|Iii|Iv)\b", lambda m: m[0].upper(), title).replace(" At ", " at ")  # "Chittoor-II at Triputi"
     return re.sub(r"\bDcf\b", "DCF", title) + " District"
 
 

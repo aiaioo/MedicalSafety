@@ -25,6 +25,7 @@ DELHI = {"state": "Delhi", "state_id": 7}
 KERALA = {"state": "Kerala", "state_id": 32}
 TAMIL_NADU = {"state": "Tamil Nadu", "state_id": 33}
 MAHARASHTRA = {"state": "Maharashtra", "state_id": 27}
+ANDHRA_PRADESH = {"state": "Andhra Pradesh", "state_id": 28}
 NATIONAL = {"state_id": 0}  # the portal lists the National Commission (NCDRC) under state id 0
 NATIONAL_SEAT = DELHI  # where the National Commission sits: its courts are listed with that state's
 BANGALORE_RE = re.compile(r"\b(?:bangalore|bengaluru)\b", re.IGNORECASE)  # two spellings of the same name
@@ -43,9 +44,9 @@ def fetch_commissions(state_id):
 
 def district_city(name):
     """The city of a district commission or circuit bench, from its name: "SOUTH II" -> "South II", "CIRCUIT BENCH
-    MADURAI" and "Additional DCF, Nagpur" -> the place alone."""
+    MADURAI", "Additional DCF, Nagpur" and "Krishna at Vijaywada" -> the place alone."""
     city = re.sub(r"\b(Ii|Iii|Iv)\b", lambda m: m[0].upper(), " ".join(name.split()).title())  # "South II", not "South Ii"
-    return re.sub(r"^(?:(?:Circuit|Regional) Bench |Additional Dcf, )", "", city)
+    return re.sub(r"^(?:(?:Circuit|Regional) Bench |Additional Dcf, |.+ At )", "", city)
 
 
 def state_courts(state, state_id, state_city=None):
@@ -118,10 +119,15 @@ def maharashtra_courts():
     return state_courts(MAHARASHTRA["state"], MAHARASHTRA["state_id"], "Mumbai")
 
 
+def andhra_pradesh_courts():
+    return state_courts(ANDHRA_PRADESH["state"], ANDHRA_PRADESH["state_id"], "Vijayawada")
+
+
 def consumer_courts():
     """Every consumer court the crawler follows: those of Karnataka, those of Delhi with the National Commission,
-    and those of Kerala, Tamil Nadu and Maharashtra."""
-    return karnataka_courts() + delhi_courts() + kerala_courts() + tamil_nadu_courts() + maharashtra_courts()
+    and those of Kerala, Tamil Nadu, Maharashtra and Andhra Pradesh."""
+    return (karnataka_courts() + delhi_courts() + kerala_courts() + tamil_nadu_courts() + maharashtra_courts()
+            + andhra_pradesh_courts())
 
 
 API_BASE = "https://e-jagriti.gov.in/services"
