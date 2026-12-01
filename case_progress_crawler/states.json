@@ -23,6 +23,10 @@
     {"state": "Telangana", "state_id": 36, "capital": "Hyderabad",
      "council": {"name": "Telangana Medical Council", "url": "https://onlinetsmc.in/", "checked": "December 2026",
                  "verdict": "This Council is opaque.",
-                 "finding": "Its website publishes no list of the complaints it receives, its hearings or the outcomes, only some of its disciplinary orders."}}
+                 "finding": "Its website publishes no list of the complaints it receives, its hearings or the outcomes, only some of its disciplinary orders."}},
+    {"state": "Goa", "state_id": 30, "capital": "Panaji",
+     "council": {"name": "Goa Medical Council", "url": "https://www.goamedicalcouncil.com/", "checked": "December 2026",
+                 "verdict": "This Council is opaque.",
+                 "finding": "Its website publishes no list of the complaints it receives, its hearings or the outcomes."}}
   ]
 }
