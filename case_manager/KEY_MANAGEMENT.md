@@ -48,7 +48,7 @@ new writes.
 ### In-memory only; one process
 
 - `KeyManager` is a process-wide singleton, key held in `_key`, guarded by a lock.
-- A restart (including every deploy) loses the key and re-locks the site.
+- A restart (including every full deploy; `deploy.sh --crawler-only` does not restart) loses the key and re-locks the site.
 - With several worker processes only the one that received the key would have
   it, so the app runs as a **single process with threads**
   (`deploy/case-manager.service`; one gunicorn worker). The dev server must not

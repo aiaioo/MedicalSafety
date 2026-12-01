@@ -58,29 +58,13 @@ from courts.providers import MATCHER
 from metrics import OUTCOMES, REGISTER_COURTS, case_pace, days_to_close, outcome_of
 from advocates import advocate_display, advocate_key, advocate_names
 from analysis_consumer import ist_date
+from courts import ejagriti
 from courts.ejagriti_case import history_hearing_dates
 
 # The viewer is a Blueprint so the case manager can mount it (app.py registers it at /case_tracker); run on its
 # own (`python viewer.py`), it is mounted at "/" in a small Flask app of its own -- see create_app().
 bp = Blueprint("case_tracker", __name__, template_folder="templates", static_folder="static")
 COURT_LABELS = {"kmc": "KMC", "dmc": "DMC", "consumer": "CPA"}  # kind of court -> short label; an analysed court "consumer-<state>" is of kind "consumer"
-CONSUMER_COMMISSION_NAMES = {  # what the portal calls the commission of a case (filedInComissionName) -> its full name, for the ones that are not district commissions
-    "KARNATAKA": "Karnataka State Consumer Disputes Redressal Commission",
-    "DELHI": "Delhi State Consumer Disputes Redressal Commission", "KERALA": "Kerala State Consumer Disputes Redressal Commission",
-    "TAMIL NADU": "Tamil Nadu State Consumer Disputes Redressal Commission",
-    "CIRCUIT BENCH MADURAI": "Tamil Nadu State Consumer Disputes Redressal Commission (Madurai Circuit Bench)",
-    "CIRCUIT BENCH KALBURGI": "Karnataka State Consumer Disputes Redressal Commission (Kalaburagi Circuit Bench)",
-    "CIRCUIT BENCH BELAGAVI": "Karnataka State Consumer Disputes Redressal Commission (Belagavi Circuit Bench)",
-    "MAHARASHTRA": "Maharashtra State Consumer Disputes Redressal Commission",
-    "CIRCUIT BENCH NAGPUR": "Maharashtra State Consumer Disputes Redressal Commission (Nagpur Circuit Bench)",
-    "CIRCUIT BENCH KOHLAPUR": "Maharashtra State Consumer Disputes Redressal Commission (Kolhapur Circuit Bench)",
-    "CIRCUIT BENCH PUNE": "Maharashtra State Consumer Disputes Redressal Commission (Pune Circuit Bench)",
-    "CIRCUIT BENCH NASHIK": "Maharashtra State Consumer Disputes Redressal Commission (Nashik Circuit Bench)",
-    "CIRCUIT BENCH AMRAVATI": "Maharashtra State Consumer Disputes Redressal Commission (Amravati Circuit Bench)",
-    "REGIONAL BENCH CHHATRAPATI SAMBHAJINAGAR": "Maharashtra State Consumer Disputes Redressal Commission (Chhatrapati Sambhajinagar Bench)",
-    "ANDHRA PRADESH": "Andhra Pradesh State Consumer Disputes Redressal Commission",
-    "TELANGANA": "Telangana State Consumer Disputes Redressal Commission",
-    "NCDRC": "National Consumer Disputes Redressal Commission"}
 COUNCIL_NAMES = {"kmc": "Karnataka Medical Council", "dmc": "Delhi Medical Council"}  # the medical councils, which have no case documents of the portal's kind
 MIN_YEAR = 2000  # case numbers for earlier years are typos (e.g. 1461): never shown as a year
 COURT_DESCRIPTIONS = {  # kind of court -> what the court is, shown under its figures in the "At a glance" panel
@@ -95,18 +79,6 @@ COUNCIL_SITES = {  # medical council -> its own website and inquiries page, link
             "note": "The Council took its site down for a security audit in November 2026; if these links do not open, that may be why."},
     "dmc": {"links": [("Delhi Medical Council website", "https://delhimedicalcouncil.org/"),
                       ("Status of complaints examined", "https://delhimedicalcouncil.org/status-of-complaints")], "note": ""},
-}
-OPAQUE_COUNCILS = {  # state -> its medical council that publishes no case records, so the tracker has none to show
-    "Kerala": {"name": "Kerala State Medical Councils", "url": "https://medicalcouncil.kerala.gov.in/", "verdict": "These Councils are opaque.",
-               "finding": "Their website publishes no list of the complaints they receive, their hearings or the outcomes, only an occasional notice of action against a practitioner."},
-    "Tamil Nadu": {"name": "Tamil Nadu Medical Council", "url": "https://www.tamilnadumedicalcouncil.org/", "verdict": "This Council is opaque.",
-                   "finding": "Its website publishes no list of the complaints it receives, its hearings or the outcomes."},
-    "Maharashtra": {"name": "Maharashtra Medical Council", "url": "https://maharashtramedicalcouncil.org.in/", "verdict": "This Council is opaque.",
-                    "finding": "Its website lets a complainant check their own complaint with a password, but publishes no list of the complaints it receives, its hearings or the outcomes."},
-    "Andhra Pradesh": {"name": "Andhra Pradesh Medical Council", "url": "https://apmc.ap.gov.in/", "verdict": "This Council is opaque.",
-                       "finding": "Its website publishes no list of the complaints it receives, its hearings or the outcomes."},
-    "Telangana": {"name": "Telangana Medical Council", "url": "https://onlinetsmc.in/", "verdict": "This Council is opaque.", "checked": "December 2026",
-                  "finding": "Its website publishes no list of the complaints it receives, its hearings or the outcomes, only some of its disciplinary orders."},
 }
 DEFAULT_STATE = "Karnataka"  # the state shown to a visitor with no choice yet (the first state with analysed courts if there is none of this name)
 SELECTIONS = {"kmc": "KMC", "dmc": "DMC", "consumer": "CPA (consumer courts)", "all": "All"}  # what the selector offers
@@ -218,13 +190,20 @@ def listed_commission(name):
     return name.removesuffix(" State Commission")
 
 
+def commission_names():
+    """{what the portal calls the commission of a case (filedInComissionName), in capitals: its full name}, for the ones
+    that are not district commissions: from the stored court list (court_list.py)."""
+    return _briefly("commission-names", lambda: {c["portal_name"].upper(): c["full_name"]
+                                                 for c in storage.load_courts().values() if c.get("full_name")})
+
+
 def commission_label(commission):
     """The short name of a consumer commission as the portal gives it (filedInComissionName): the state or national
     commission by its full name, a district commission as "<District> District"; "" if not known."""
     commission = " ".join(commission.split())  # the portal doubles a space in some ("West  Delhi")
     if not commission:
         return ""
-    name = CONSUMER_COMMISSION_NAMES.get(commission.upper())
+    name = commission_names().get(commission.upper())
     if name:
         return name.replace(" Consumer Disputes Redressal Commission", "")
     title = re.sub(r"(\d)(St|Nd|Rd|Th)\b", lambda m: m.group(1) + m.group(2).lower(), commission.title())
@@ -296,8 +275,9 @@ def council_site(court):
 
 @bp.app_template_global()
 def opaque_council(st):
-    """The medical council of a state that publishes no case records (see OPAQUE_COUNCILS), or None."""
-    return OPAQUE_COUNCILS.get(st)
+    """The medical council of a state that publishes no case records, so the tracker has none to show (its `council` in
+    states.json), or None."""
+    return _briefly("councils", lambda: {s["state"]: s["council"] for s in ejagriti.states() if s.get("council")}).get(st)
 
 
 def selections(st=None):
@@ -1186,10 +1166,10 @@ def case_prefill(number, with_court=True):
         else:
             commission = ((storage.load_case_document(c["case_key"], "status.json") or {}).get("filedInComissionName") or "").strip()
             if commission:
-                court = (CONSUMER_COMMISSION_NAMES.get(commission.upper())
+                court = (commission_names().get(" ".join(commission.split()).upper())
                          or f"{commission} District Consumer Disputes Redressal Commission")
             elif c["commission"]:  # no details yet: as the stored page names it, from the cause list
-                court = next((n for n in CONSUMER_COMMISSION_NAMES.values() if n.replace(" Consumer Disputes Redressal Commission", "") == c["commission"]),
+                court = next((n for n in commission_names().values() if n.replace(" Consumer Disputes Redressal Commission", "") == c["commission"]),
                              f"{c['commission']} Consumer Disputes Redressal Commission")
     days = {}  # a day can have more than one list entry: they become one hearing
     read = [h for _, h in with_texts([(c, h) for h in c["hearings"]])]

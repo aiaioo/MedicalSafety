@@ -13,6 +13,27 @@ SERVICE=case-manager
 # schema_migrations existed; the first run records them as done.
 BASELINE=26
 
+# Registers the courts of the states in states.json (a new state's, or any the portal has added), with the names the
+# case tracker shows for them.
+refresh_courts() {
+  echo "--- Court list"
+  local out
+  if out=$(set -a; . "$ENV_FILE"; set +a; cd "$CRAWLER_DIR" && runuser -u case-manager -- "$APP_DIR/.venv/bin/python" court_list.py 2>&1); then
+    echo "court list refreshed"
+  else
+    grep -i error <<<"$out" >&2 || tail -n 5 <<<"$out" >&2
+    return 1
+  fi
+}
+
+# deploy.sh --crawler-only: the new files are in place; the web app is left running.
+if [ "${CRAWLER_ONLY:-0}" = 1 ]; then
+  chown -R -h case-manager:case-manager "$CRAWLER_DIR"
+  refresh_courts || { echo "FAILED: the code is updated but the court list isn't; deploy again." >&2; exit 1; }
+  echo "OK: the crawler is updated. $SERVICE was not restarted."
+  exit 0
+fi
+
 cd "$APP_DIR"
 chown -R -h case-manager:case-manager .
 [ -d "$CRAWLER_DIR" ] && chown -R -h case-manager:case-manager "$CRAWLER_DIR"
@@ -92,6 +113,7 @@ else
   mv "$backup.part" "$backup"
   echo "backed up the case tracker's database to $backup"
   ls -1t "$BACKUP_DIR"/case_progress/*.dump | tail -n +6 | xargs -r rm -f   # keep the newest 5
+  refresh_courts || echo "WARNING: couldn't refresh the court list: run court_list.py once the portal answers" >&2
   # The tracker's pages read tables the daily crawl builds: build them now if there are none yet, or the code now
   # expects another format. A few minutes at most; the crawl rebuilds them every day.
   (set -a; . "$ENV_FILE"; set +a; cd "$CRAWLER_DIR" && runuser -u case-manager -- "$APP_DIR/.venv/bin/python" dashboard_stats.py --pages-if-needed) \
@@ -116,7 +138,7 @@ systemctl restart "$SERVICE"
 # /healthz answers even while the site is locked waiting for the encryption key.
 for _ in $(seq 1 20); do
   code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/healthz || true)
-  [ "$code" = 200 ] && { echo "OK: $SERVICE is answering (HTTP 200). It is LOCKED until an administrator enters the encryption key at /encryption-key."; exit 0; }
+  [ "$code" = 200 ] && { [ -z "${COMMIT:-}" ] || echo "$COMMIT" > "$WEB_COMMIT_FILE"; echo "OK: $SERVICE is answering (HTTP 200). It is LOCKED until an administrator enters the encryption key at /encryption-key."; exit 0; }
   sleep 1
 done
 echo "FAILED: $SERVICE isn't answering (last HTTP code: $code). Recent log:" >&2

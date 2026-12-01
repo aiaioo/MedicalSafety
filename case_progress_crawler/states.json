@@ -1,0 +1,28 @@
+{
+  "about": "The states whose consumer commissions the tracker follows (courts/ejagriti.py reads this). state_id is the e-Jagriti portal's; capital is the city of the State Commission; capital_pattern puts district commissions whose name matches it in the capital too; spellings corrects the portal's spelling of a circuit bench's place; national_commission marks the state the National Commission sits in. council, for a state whose medical council publishes no case records, is the note the pages show instead. See deploy/README.md for adding a state.",
+  "states": [
+    {"state": "Karnataka", "state_id": 29, "capital": "Bangalore", "capital_pattern": "bangalore|bengaluru",
+     "spellings": {"Kalburgi": "Kalaburagi"}},
+    {"state": "Delhi", "state_id": 7, "capital": "New Delhi", "national_commission": true},
+    {"state": "Kerala", "state_id": 32, "capital": "Thiruvananthapuram",
+     "council": {"name": "Kerala State Medical Councils", "url": "https://medicalcouncil.kerala.gov.in/", "checked": "November 2026",
+                 "verdict": "These Councils are opaque.",
+                 "finding": "Their website publishes no list of the complaints they receive, their hearings or the outcomes, only an occasional notice of action against a practitioner."}},
+    {"state": "Tamil Nadu", "state_id": 33, "capital": "Chennai",
+     "council": {"name": "Tamil Nadu Medical Council", "url": "https://www.tamilnadumedicalcouncil.org/", "checked": "November 2026",
+                 "verdict": "This Council is opaque.",
+                 "finding": "Its website publishes no list of the complaints it receives, its hearings or the outcomes."}},
+    {"state": "Maharashtra", "state_id": 27, "capital": "Mumbai", "spellings": {"Kohlapur": "Kolhapur"},
+     "council": {"name": "Maharashtra Medical Council", "url": "https://maharashtramedicalcouncil.org.in/", "checked": "November 2026",
+                 "verdict": "This Council is opaque.",
+                 "finding": "Its website lets a complainant check their own complaint with a password, but publishes no list of the complaints it receives, its hearings or the outcomes."}},
+    {"state": "Andhra Pradesh", "state_id": 28, "capital": "Vijayawada",
+     "council": {"name": "Andhra Pradesh Medical Council", "url": "https://apmc.ap.gov.in/", "checked": "November 2026",
+                 "verdict": "This Council is opaque.",
+                 "finding": "Its website publishes no list of the complaints it receives, its hearings or the outcomes."}},
+    {"state": "Telangana", "state_id": 36, "capital": "Hyderabad",
+     "council": {"name": "Telangana Medical Council", "url": "https://onlinetsmc.in/", "checked": "December 2026",
+                 "verdict": "This Council is opaque.",
+                 "finding": "Its website publishes no list of the complaints it receives, its hearings or the outcomes, only some of its disciplinary orders."}}
+  ]
+}

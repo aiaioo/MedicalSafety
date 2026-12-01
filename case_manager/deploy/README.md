@@ -245,7 +245,10 @@ enter the key. A key is accepted only if it decrypts `key_check.enc`.
   `key_vault_admin` table.
 - The service runs a single gunicorn worker (with threads) because the key
   exists only in the process it was entered into. A crash or restart -- including
-  every deploy -- locks the site again until the key is re-entered.
+  every full deploy -- locks the site again until the key is re-entered.
+  `deploy/deploy.sh --crawler-only` updates the case tracker's crawler (e.g. to
+  add a state: `../../case_progress_crawler/deploy/README.md`) without a
+  restart.
 - The one-off conversion scripts in `db/` (`encrypt_*.py`) read the key from
   stdin, e.g. `python3 db/encrypt_users.py < keyfile`, or typed at a terminal.
 - `python3 key_manager.py generate` makes a new key (and `key_check.enc` if it

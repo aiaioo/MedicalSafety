@@ -26,5 +26,22 @@ what the case manager's `deploy/README.md` ("Case tracker") already asks for.
 - **See what happened:** `systemctl list-timers case-progress-crawl.timer`,
   `systemctl status case-progress-crawl`, `journalctl -u case-progress-crawl -e`
 
+## Adding a state
+
+The states followed are listed in `../states.json`, with each opaque medical council's note. Neither needs a change to
+the code or a restart of the web app.
+
+1. Add the state's entry: its name, e-Jagriti `state_id` and `capital`, and, if its medical council publishes no case
+   records, a `council` note (check the council's website first, and date the check).
+2. Commit, push, and run `deploy/deploy.sh --crawler-only` from `case_manager/`. It copies the crawler and runs
+   `court_list.py`, which registers the courts. The site stays unlocked. It refuses if anything else the web app loads
+   has changed since the last full deploy.
+3. Fetch the state's history while holding the crawl's lock (`flock .crawl.lock`), so as not to overlap the daily
+   crawl: `backfill_causelists.py --from <date> --only <commission ids>`, then the daily crawl fetches the case details.
+   The state appears on the pages once the analyses have run.
+
+Check a sample of the new lists for party names in another script, and for providers the name filter drops
+(`courts/providers.py`); changing the filter does need a full deploy.
+
 Run it in one place only: a second crawler (e.g. the Mac's crontab line) fills a different
 database, and the two drift apart.

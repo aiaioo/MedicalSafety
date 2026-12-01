@@ -5,10 +5,13 @@ The cause-list page https://e-jagriti.gov.in/cause-list fills its "Commission" a
 getCommissionDetailsByStateId, which returns that state's state commission, circuit
 benches and district commissions (one per district, plus numbered "additional" benches,
 e.g. "Bangalore 2nd Additional"). The date of hearing on the page is not needed for this.
+
+Which states are followed is data, not code: states.json (see states()).
 """
 
 import json
 import re
+from pathlib import Path
 
 from . import log, make_session
 
@@ -20,16 +23,16 @@ NATIONAL_COMMISSION = 1  # commissionTypeId
 STATE_COMMISSION = 2
 DISTRICT_COMMISSION = 3
 
-KARNATAKA = {"state": "Karnataka", "state_id": 29}
-DELHI = {"state": "Delhi", "state_id": 7}
-KERALA = {"state": "Kerala", "state_id": 32}
-TAMIL_NADU = {"state": "Tamil Nadu", "state_id": 33}
-MAHARASHTRA = {"state": "Maharashtra", "state_id": 27}
-ANDHRA_PRADESH = {"state": "Andhra Pradesh", "state_id": 28}
-TELANGANA = {"state": "Telangana", "state_id": 36}
-NATIONAL = {"state_id": 0}  # the portal lists the National Commission (NCDRC) under state id 0
-NATIONAL_SEAT = DELHI  # where the National Commission sits: its courts are listed with that state's
-BANGALORE_RE = re.compile(r"\b(?:bangalore|bengaluru)\b", re.IGNORECASE)  # two spellings of the same name
+STATES_FILE = Path(__file__).resolve().parent.parent / "states.json"
+NATIONAL_STATE_ID = 0  # the portal lists the National Commission (NCDRC) under state id 0
+NATIONAL_NAME = "National Consumer Disputes Redressal Commission"
+STATE_NAME = "{state} State Consumer Disputes Redressal Commission"
+
+
+def states():
+    """The states followed, as states.json lists them. It is read afresh each time, so a state added to it is seen
+    without restarting anything."""
+    return json.loads(STATES_FILE.read_text(encoding="utf-8"))["states"]
 
 
 def fetch_commissions(state_id):
@@ -50,89 +53,79 @@ def district_city(name):
     return re.sub(r"^(?:(?:Circuit|Regional) Bench |Additional Dcf, |.+ At )|-(?:II|III|IV)$", "", city)
 
 
-def state_courts(state, state_id, state_city=None):
-    """Consumer courts of a state: the State Commission, its circuit benches (which list cases of their own) and every
-    district commission. `state_city` is the city of the State Commission and of any district
-    commission whose name matches BANGALORE_RE for Karnataka ("Bangalore": Bangalore Urban, Bengaluru Rural,
-    Bengaluru South and the additional benches); a circuit bench is in the city it is named after, and any other
-    district commission in the city named after its district."""
+def bench_name(state, portal_name):
+    """The full name of a circuit or regional bench of a State Commission, e.g. "CIRCUIT BENCH KALBURGI" of Karnataka
+    -> "... (Kalaburagi Circuit Bench)", the place spelled as states.json's `spellings` has it."""
+    place = district_city(portal_name)
+    kind = "Circuit Bench" if portal_name.upper().startswith("CIRCUIT BENCH") else "Bench"
+    return f"{STATE_NAME.format(state=state['state'])} ({state.get('spellings', {}).get(place, place)} {kind})"
+
+
+def state_courts(state):
+    """Consumer courts of a state (an entry of states.json): the State Commission, its circuit benches (which list cases
+    of their own) and every district commission. The State Commission is in the state's `capital`, as is any district
+    commission whose name matches its `capital_pattern` ("Bangalore": Bangalore Urban, Bengaluru Rural, Bengaluru South
+    and the additional benches); a circuit bench is in the city it is named after, and any other district commission
+    in the city named after its district. The state commission and benches also get `portal_name`, what the portal
+    calls the commission of a case filed there, and `full_name`, what the viewer shows for it."""
     courts = []
-    for c in fetch_commissions(state_id):
+    for c in fetch_commissions(state["state_id"]):
         is_state = c["commissionTypeId"] == STATE_COMMISSION and not c["circuitAdditionBenchStatus"]
         is_bench = c["commissionTypeId"] == STATE_COMMISSION and bool(c["circuitAdditionBenchStatus"])
         if not (is_state or is_bench or c["commissionTypeId"] == DISTRICT_COMMISSION):
             continue
-        name = c["commissionNameEn"]
-        in_state_city = is_state or (state == KARNATAKA["state"] and BANGALORE_RE.search(name))
+        name = " ".join(c["commissionNameEn"].split())
+        in_capital = is_state or bool(state.get("capital_pattern") and re.search(rf"\b(?:{state['capital_pattern']})\b", name, re.IGNORECASE))
+        full = STATE_NAME.format(state=state["state"]) if is_state else bench_name(state, name) if is_bench else None
         courts.append({
             "id": f"ejagriti-{c['commissionId']}",
-            "name": f"{state} State Commission" if is_state else " ".join(name.split()),
+            "name": f"{state['state']} State Commission" if is_state else name,
             "kind": "consumer state commission" if is_state else "consumer circuit bench" if is_bench else "consumer district commission",
-            "city": state_city if in_state_city else district_city(name),
-            "state": state,
-            "source": API_URL + f"?stateId={state_id}",
+            "city": state["capital"] if in_capital else district_city(name),
+            "state": state["state"],
+            "source": API_URL + f"?stateId={state['state_id']}",
             "ejagriti_commission_id": c["commissionId"],
             "ejagriti_case_prefix": c["casePrefixText"],
+            **({"portal_name": name, "full_name": full} if full else {}),
         })
     if not courts:
-        log(f"ERROR: no {state} consumer courts found; has the API changed?")
+        log(f"ERROR: no {state['state']} consumer courts found; has the API changed?")
     return courts
 
 
-def national_courts():
-    """The National Consumer Disputes Redressal Commission (NCDRC), listed with the state it sits in (Delhi)."""
+def national_courts(seat):
+    """The National Consumer Disputes Redressal Commission (NCDRC), listed with the state it sits in (`seat`, an entry
+    of states.json)."""
     courts = []
-    for c in fetch_commissions(NATIONAL["state_id"]):
+    for c in fetch_commissions(NATIONAL_STATE_ID):
         if c["commissionTypeId"] != NATIONAL_COMMISSION:
             continue
         courts.append({
             "id": f"ejagriti-{c['commissionId']}",
-            "name": "National Consumer Disputes Redressal Commission (NCDRC)",
+            "name": f"{NATIONAL_NAME} (NCDRC)",
             "kind": "consumer national commission",
-            "city": "New Delhi",
-            "state": NATIONAL_SEAT["state"],
-            "source": API_URL + f"?stateId={NATIONAL['state_id']}",
+            "city": seat["capital"],
+            "state": seat["state"],
+            "source": API_URL + f"?stateId={NATIONAL_STATE_ID}",
             "ejagriti_commission_id": c["commissionId"],
             "ejagriti_case_prefix": c["casePrefixText"],
+            "portal_name": "NCDRC",
+            "full_name": NATIONAL_NAME,
         })
     if not courts:
         log("ERROR: no National Commission found; has the API changed?")
     return courts
 
 
-def karnataka_courts():
-    return state_courts(KARNATAKA["state"], KARNATAKA["state_id"], "Bangalore")
-
-
-def delhi_courts():
-    return state_courts(DELHI["state"], DELHI["state_id"], "New Delhi") + national_courts()
-
-
-def kerala_courts():
-    return state_courts(KERALA["state"], KERALA["state_id"], "Thiruvananthapuram")
-
-
-def tamil_nadu_courts():
-    return state_courts(TAMIL_NADU["state"], TAMIL_NADU["state_id"], "Chennai")
-
-
-def maharashtra_courts():
-    return state_courts(MAHARASHTRA["state"], MAHARASHTRA["state_id"], "Mumbai")
-
-
-def andhra_pradesh_courts():
-    return state_courts(ANDHRA_PRADESH["state"], ANDHRA_PRADESH["state_id"], "Vijayawada")
-
-
-def telangana_courts():
-    return state_courts(TELANGANA["state"], TELANGANA["state_id"], "Hyderabad")
-
-
 def consumer_courts():
-    """Every consumer court the crawler follows: those of Karnataka, those of Delhi with the National Commission,
-    and those of Kerala, Tamil Nadu, Maharashtra, Andhra Pradesh and Telangana."""
-    return (karnataka_courts() + delhi_courts() + kerala_courts() + tamil_nadu_courts() + maharashtra_courts()
-            + andhra_pradesh_courts() + telangana_courts())
+    """Every consumer court the crawler follows: those of the states in states.json, the National Commission with the
+    state it sits in."""
+    courts = []
+    for state in states():
+        courts += state_courts(state)
+        if state.get("national_commission"):
+            courts += national_courts(state)
+    return courts
 
 
 API_BASE = "https://e-jagriti.gov.in/services"
