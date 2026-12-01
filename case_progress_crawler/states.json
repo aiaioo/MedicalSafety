@@ -27,6 +27,10 @@
     {"state": "Goa", "state_id": 30, "capital": "Panaji",
      "council": {"name": "Goa Medical Council", "url": "https://www.goamedicalcouncil.com/", "checked": "December 2026",
                  "verdict": "This Council is opaque.",
+                 "finding": "Its website publishes no list of the complaints it receives, its hearings or the outcomes."}},
+    {"state": "Odisha", "state_id": 21, "capital": "Cuttack", "capital_pattern": "cuttak|cuttack",
+     "council": {"name": "Odisha Council of Medical Registration", "url": "https://medicalcouncil.odisha.gov.in/", "checked": "December 2026",
+                 "verdict": "This Council is opaque.",
                  "finding": "Its website publishes no list of the complaints it receives, its hearings or the outcomes."}}
   ]
 }
