@@ -66,6 +66,7 @@ from courts.ejagriti_case import history_hearing_dates
 bp = Blueprint("case_tracker", __name__, template_folder="templates", static_folder="static")
 COURT_LABELS = {"kmc": "KMC", "dmc": "DMC", "consumer": "CPA"}  # kind of court -> short label; an analysed court "consumer-<state>" is of kind "consumer"
 COUNCIL_NAMES = {"kmc": "Karnataka Medical Council", "dmc": "Delhi Medical Council"}  # the medical councils, which have no case documents of the portal's kind
+DISTRICT_NUMBER_RE = re.compile(r"(?:DC|AB\d+)/")  # a district commission's case numbers
 MIN_YEAR = 2000  # case numbers for earlier years are typos (e.g. 1461): never shown as a year
 COURT_DESCRIPTIONS = {  # kind of court -> what the court is, shown under its figures in the "At a glance" panel
     "kmc": "KMC: cases before the Karnataka Medical Council.",
@@ -191,22 +192,38 @@ def listed_commission(name):
 
 
 def commission_names():
-    """{what the portal calls the commission of a case (filedInComissionName), in capitals: its full name}, for the ones
-    that are not district commissions: from the stored court list (court_list.py)."""
-    return _briefly("commission-names", lambda: {c["portal_name"].upper(): c["full_name"]
-                                                 for c in storage.load_courts().values() if c.get("full_name")})
+    """{a name of a commission that is not a district's, in capitals: its full name}, from the stored court list
+    (court_list.py): what the portal calls it in a case's details (filedInComissionName), and what a cause list's name
+    for it comes to (listed_commission) -- the two differ for some, e.g. "J AND K" and "Jammu and Kashmir"."""
+    return _briefly("commission-names", lambda: {n.upper(): c["full_name"]
+                                                 for c in storage.load_courts().values() if c.get("full_name")
+                                                 for n in (c["portal_name"], listed_commission(c["name"]))})
 
 
-def commission_label(commission):
+def full_commission_name(commission, case_number=""):
+    """The full name of a commission that is not a district's, or None. A district case's number settles it where a
+    district commission has the State Commission's name (Puducherry, Lakshadweep)."""
+    if DISTRICT_NUMBER_RE.match(case_number):
+        return None
+    return commission_names().get(" ".join(commission.split()).upper())
+
+
+def district_commission(commission):
+    """A district commission's name without the words some end it with: "CHANDIGARH DISTRICT COMMISSION" -> "Chandigarh"."""
+    name = re.sub(r"\s+district\s+commission$", "", commission, flags=re.IGNORECASE)
+    return name.title() if name != commission and name.isupper() else name
+
+
+def commission_label(commission, case_number=""):
     """The short name of a consumer commission as the portal gives it (filedInComissionName): the state or national
     commission by its full name, a district commission as "<District> District"; "" if not known."""
     commission = " ".join(commission.split())  # the portal doubles a space in some ("West  Delhi")
     if not commission:
         return ""
-    name = commission_names().get(commission.upper())
+    name = full_commission_name(commission, case_number)
     if name:
         return name.replace(" Consumer Disputes Redressal Commission", "")
-    title = re.sub(r"(\d)(St|Nd|Rd|Th)\b", lambda m: m.group(1) + m.group(2).lower(), commission.title())
+    title = re.sub(r"(\d)(St|Nd|Rd|Th)\b", lambda m: m.group(1) + m.group(2).lower(), district_commission(commission).title())
     title = re.sub(r"\b(Ii|Iii|Iv)\b", lambda m: m[0].upper(), title).replace(" At ", " at ")  # "Chittoor-II at Triputi"
     return re.sub(r"\bDcf\b", "DCF", title) + " District"
 
@@ -882,7 +899,7 @@ def _read(st, ids):
         dismissal_text = dismissal_reason_from(hs) if outcome == "dismissed" else None  # while the texts are at hand
         if not KEEP_TEXTS:
             hs = [compact_hearing(h) for h in hs]
-        cases[key] = {**r, "outcome": outcome, "commission": commission_label(commission) if kind_of(r["court"]) == "consumer" else "", "filing_date": filing_date, "n_held": 0 if r["court"] in REGISTER_COURTS else len(held_dates),
+        cases[key] = {**r, "outcome": outcome, "commission": commission_label(commission, r["enquiry_id"]) if kind_of(r["court"]) == "consumer" else "", "filing_date": filing_date, "n_held": 0 if r["court"] in REGISTER_COURTS else len(held_dates),
                       "days_to_close": days_to_close(filing_date, end_date, outcome), "hospitals": hospitals, "provider_hospitals": provider_hospitals, "provider_side": provider,
                       "gaps": gaps, "adjournments": adjourned, "advocate_info": case_advocates(advocate_rows[key]), "kind": kind, "seq": seq, "year": year,
                       "complainants": names("complainant"), "respondents": names("respondent"),
@@ -1166,8 +1183,8 @@ def case_prefill(number, with_court=True):
         else:
             commission = ((storage.load_case_document(c["case_key"], "status.json") or {}).get("filedInComissionName") or "").strip()
             if commission:
-                court = (commission_names().get(" ".join(commission.split()).upper())
-                         or f"{commission} District Consumer Disputes Redressal Commission")
+                court = (full_commission_name(commission, c["enquiry_id"])
+                         or f"{district_commission(commission)} District Consumer Disputes Redressal Commission")
             elif c["commission"]:  # no details yet: as the stored page names it, from the cause list
                 court = next((n for n in commission_names().values() if n.replace(" Consumer Disputes Redressal Commission", "") == c["commission"]),
                              f"{c['commission']} Consumer Disputes Redressal Commission")

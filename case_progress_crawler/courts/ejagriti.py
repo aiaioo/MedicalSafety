@@ -48,17 +48,23 @@ def fetch_commissions(state_id):
 
 def district_city(name):
     """The city of a district commission or circuit bench, from its name: "SOUTH II" -> "South II", "CIRCUIT BENCH
-    MADURAI", "Additional DCF, Nagpur", "Krishna at Vijaywada" and "Hyderabad-III" -> the place alone."""
+    MADURAI", "BENCH JODHPUR", "SRINAGAR BENCH", "Additional DCF, Nagpur", "Krishna at Vijaywada", "Hyderabad-III" and
+    "CHANDIGARH DISTRICT COMMISSION" -> the place alone."""
     city = re.sub(r"\b(Ii|Iii|Iv)\b", lambda m: m[0].upper(), " ".join(name.split()).title())  # "South II", not "South Ii"
-    return re.sub(r"^(?:(?:Circuit|Regional) Bench |Additional Dcf, |.+ At )|-(?:II|III|IV)$", "", city)
+    return re.sub(r"^(?:(?:(?:Circuit|Regional) )?Bench |Additional Dcf, |.+ At )|(?:-(?:I|II|III|IV)| Bench| District Commission)$", "", city)
+
+
+def spelled(state, place):
+    """A place as states.json's `spellings` for its state has it, where the portal's spelling is wrong."""
+    return state.get("spellings", {}).get(place, place)
 
 
 def bench_name(state, portal_name):
     """The full name of a circuit or regional bench of a State Commission, e.g. "CIRCUIT BENCH KALBURGI" of Karnataka
-    -> "... (Kalaburagi Circuit Bench)", the place spelled as states.json's `spellings` has it."""
-    place = district_city(portal_name)
+    -> "... (Kalaburagi Circuit Bench)"."""
+    place = spelled(state, district_city(portal_name))
     kind = "Circuit Bench" if portal_name.upper().startswith("CIRCUIT BENCH") else "Bench"
-    return f"{STATE_NAME.format(state=state['state'])} ({state.get('spellings', {}).get(place, place)} {kind})"
+    return f"{STATE_NAME.format(state=state['state'])} ({place} {kind})"
 
 
 def state_courts(state):
@@ -81,7 +87,7 @@ def state_courts(state):
             "id": f"ejagriti-{c['commissionId']}",
             "name": f"{state['state']} State Commission" if is_state else name,
             "kind": "consumer state commission" if is_state else "consumer circuit bench" if is_bench else "consumer district commission",
-            "city": state["capital"] if in_capital else district_city(name),
+            "city": state["capital"] if in_capital else spelled(state, district_city(name)),
             "state": state["state"],
             "source": API_URL + f"?stateId={state['state_id']}",
             "ejagriti_commission_id": c["commissionId"],

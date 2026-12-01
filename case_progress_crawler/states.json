@@ -1,5 +1,5 @@
 {
-  "about": "The states whose consumer commissions the tracker follows (courts/ejagriti.py reads this). state_id is the e-Jagriti portal's; capital is the city of the State Commission; capital_pattern puts district commissions whose name matches it in the capital too; spellings corrects the portal's spelling of a circuit bench's place; national_commission marks the state the National Commission sits in. council, for a state whose medical council publishes no case records, is the note the pages show instead. See deploy/README.md for adding a state.",
+  "about": "The states whose consumer commissions the tracker follows (courts/ejagriti.py reads this). state_id is the e-Jagriti portal's; capital is the city of the State Commission; capital_pattern puts district commissions whose name matches it in the capital too; spellings corrects the portal's spelling of a circuit bench's or district's place; national_commission marks the state the National Commission sits in. council, for a state whose medical council publishes no case records, is the note the pages show instead. See deploy/README.md for adding a state.",
   "states": [
     {"state": "Karnataka", "state_id": 29, "capital": "Bangalore", "capital_pattern": "bangalore|bengaluru",
      "spellings": {"Kalburgi": "Kalaburagi"}},
@@ -29,6 +29,7 @@
                  "verdict": "This Council is opaque.",
                  "finding": "Its website publishes no list of the complaints it receives, its hearings or the outcomes."}},
     {"state": "Odisha", "state_id": 21, "capital": "Cuttack", "capital_pattern": "cuttak|cuttack",
+     "spellings": {"Sundergarh II": "Sundargarh"},
      "council": {"name": "Odisha Council of Medical Registration", "url": "https://medicalcouncil.odisha.gov.in/", "checked": "December 2026",
                  "verdict": "This Council is opaque.",
                  "finding": "Its website publishes no list of the complaints it receives, its hearings or the outcomes."}}
