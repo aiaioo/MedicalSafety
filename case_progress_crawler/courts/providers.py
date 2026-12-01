@@ -70,10 +70,10 @@ def _either(english, *devanagari):
 
 INSTITUTION_PATTERNS = [
     # hospitals, clinics, nursing homes, medical colleges and centres
-    r"\w*hospitals?", r"\w*clinics?", r"nursing\s+homes?", r"nethralaya|netralaya", r"h[ru]+dayalaya|hridayalaya", r"ssims",
+    r"\w*hospitals?", r"\w*clinics?", r"nursingh?\s+homes?", r"nethralaya|netralaya", r"h[ru]+dayalaya|hridayalaya", r"ssims",
     r"medical\s+(?:college|cent(?:re|er)|institute|institutions?|trust|foundation|research|complex|mission)",
     r"institutes?\s+of\s+medical", r"medical\s+sciences",
-    r"eye\s+(?:care\s+)?(?:institute|cent(?:re|er)|research)", r"neuro\s+cent(?:re|er)s?", r"health\s+cent(?:re|er)s?",
+    r"eye\s+(?:care\s+)?(?:institute|cent(?:re|er)|research)", r"cancer\s+(?:care\s+)?(?:institute|cent(?:re|er)s?)", r"neuro\s+cent(?:re|er)s?", r"health\s+cent(?:re|er)s?",
     # chains whose company names have no word above ("health" alone would also catch insurers and gyms)
     r"yashodh?a\s+health\s*care", r"quality\s+care\s+india", r"rainbow\s+child\w*(?:\W+s)?\s+medi\s*care", r"kolors\s+(?:cj\s+)?health\w*",
     # pharmacies and chemists
@@ -121,7 +121,7 @@ class ProviderMatcher:
                              r"panchayat|state|union\s+of\s+india)\b", *DEVA_OFFICIAL), re.IGNORECASE)
     only_doctor_re = re.compile(_either(r"^(?:\W*\d*\W*)?(?:dr|doctors?)\b", r"^[\s\d.)(\-\u0964-\u096f]*(?:" + DEVA_DOCTOR + ")"), re.IGNORECASE)  # a name that is only "Dr. So-and-so"
     # hospital names for hospital_names()
-    hospital_word_re = re.compile(r"\b(?:hospitals?|nursing homes?|clinics?)\b", re.I)
+    hospital_word_re = re.compile(r"\b(?:hospitals?|nursingh? homes?|clinics?)\b", re.I)
     through_re = re.compile(r"\b(?:through|thro'?|represented\s+by|rep\.?\s*by)\s+(?:its\s+)?(.*)$", re.I)
     hospital_split_re = re.compile(r"[,;–—/]|\bm\s*/\s*s\b\.?|\bc\s*/\s*o\b\.?|\b(?:of|at|and)\b|\(|\)", re.I)
     hospital_title_re = re.compile(r"^(?:the\b|dr\b\.?|(?:medical|managing|unit|chief|executive)?\s*"
