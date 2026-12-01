@@ -184,6 +184,23 @@ files would then be written to the main disk, and be hidden when the volume is m
 A one-off crawl started with `systemd-run` needs the same requirement:
 `-p RequiresMountsFor='/opt/case_progress_crawler/case_details /opt/case_progress_crawler/pdfs'`.
 
+## The system journal
+
+The droplet's journal -- where the web app's and the crawls' output goes -- is capped at 500 MB, as the main disk also
+holds the database. Like the extra volume, this is configuration of the droplet itself, which `deploy.sh` neither
+makes nor changes. As root:
+
+```bash
+mkdir -p /etc/systemd/journald.conf.d
+printf '[Journal]\nSystemMaxUse=500M\n' > /etc/systemd/journald.conf.d/size.conf
+systemctl restart systemd-journald   # the services writing to it carry on
+journalctl --disk-usage
+```
+
+Applying the cap permanently deletes the oldest entries beyond it. When it was applied (1 December 2026), 500 MB held
+about three weeks of logs, so read a long job's journal within that time. To lift the cap, delete the file and restart
+`systemd-journald`.
+
 ## Outgoing email (Postmark)
 
 Password-reset, email-verification and notification emails go out through
