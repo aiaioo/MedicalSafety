@@ -42,8 +42,9 @@ APP_DIR=/opt/case_manager
 CRAWLER_DIR=/opt/case_progress_crawler   # app.py looks for it beside APP_DIR
 WEB_COMMIT_FILE=/etc/case-manager/web-app.commit   # the commit the web app was last restarted on
 # What may differ from that commit in a --crawler-only deploy: the list of states (read afresh each time), the
-# crawler's scripts that the web app never imports, and notes. Anything else needs a restart to take effect.
-NO_RESTART_NEEDED='^(case_progress_crawler/(states\.json|court_list\.py|downloader\.py|backfill_causelists\.py)|(README|(case_manager|case_progress_crawler)/([^/]+/)?[^/]+)\.md)$'
+# crawler's scripts that the web app never imports, notes, and this script, which runs only on your laptop.
+# Anything else needs a full deploy to take effect.
+NO_RESTART_NEEDED='^(case_progress_crawler/(states\.json|court_list\.py|downloader\.py|backfill_causelists\.py)|case_manager/deploy/deploy\.sh|(README|(case_manager|case_progress_crawler)/([^/]+/)?[^/]+)\.md)$'
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."        # the case_manager directory
 
@@ -65,7 +66,7 @@ assert len({s["state_id"] for s in states}) == len(states), "a state_id is repea
 PY
 
 if [ "$CRAWLER_ONLY" = 1 ]; then
-  web=$(ssh "$HOST" "cat $WEB_COMMIT_FILE 2>/dev/null || true")
+  web=$(ssh "$HOST" "sudo cat $WEB_COMMIT_FILE 2>/dev/null || true")   # its folder is the service account's alone
   if [ -z "$web" ] || ! git cat-file -e "$web^{commit}" 2>/dev/null; then
     echo "Can't tell which commit the web app is running -- do a full deploy." >&2; exit 1
   fi
