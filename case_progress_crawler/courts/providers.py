@@ -70,9 +70,12 @@ def _either(english, *devanagari):
 
 INSTITUTION_PATTERNS = [
     # hospitals, clinics, nursing homes, medical colleges and centres
-    r"hospitals?", r"\w*clinics?", r"nursing\s+homes?", r"nethralaya|netralaya", r"h[ru]+dayalaya|hridayalaya", r"ssims",
+    r"\w*hospitals?", r"\w*clinics?", r"nursing\s+homes?", r"nethralaya|netralaya", r"h[ru]+dayalaya|hridayalaya", r"ssims",
     r"medical\s+(?:college|cent(?:re|er)|institute|institutions?|trust|foundation|research|complex|mission)",
     r"institutes?\s+of\s+medical", r"medical\s+sciences",
+    r"eye\s+(?:care\s+)?(?:institute|cent(?:re|er)|research)", r"neuro\s+cent(?:re|er)s?", r"health\s+cent(?:re|er)s?",
+    # chains whose company names have no word above ("health" alone would also catch insurers and gyms)
+    r"yashodh?a\s+health\s*care", r"quality\s+care\s+india", r"rainbow\s+child\w*(?:\W+s)?\s+medi\s*care", r"kolors\s+(?:cj\s+)?health\w*",
     # pharmacies and chemists
     r"pharmac(?:y|ies|ist|ists)", r"chemists?", r"druggists?", r"medicals?", r"medical\s+(?:stores?|shops?|halls?)",
     # diagnostic centres and labs
