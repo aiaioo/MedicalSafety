@@ -32,6 +32,17 @@
      "spellings": {"Sundergarh II": "Sundargarh"},
      "council": {"name": "Odisha Council of Medical Registration", "url": "https://medicalcouncil.odisha.gov.in/", "checked": "December 2026",
                  "verdict": "This Council is opaque.",
-                 "finding": "Its website publishes no list of the complaints it receives, its hearings or the outcomes."}}
+                 "finding": "Its website publishes no list of the complaints it receives, its hearings or the outcomes."}},
+    {"state": "Gujarat", "state_id": 24, "capital": "Gandhinagar",
+     "council": {"name": "Gujarat Medical Council", "url": "http://www.gmcgujarat.org/", "checked": "December 2026",
+                 "verdict": "This Council is opaque.",
+                 "finding": "Its website publishes no list of the complaints it receives, its hearings or the outcomes, only notices about registration and training."}},
+    {"state": "West Bengal", "state_id": 19, "capital": "Kolkata", "capital_pattern": "kolkata"},
+    {"state": "Madhya Pradesh", "state_id": 23, "capital": "Bhopal", "capital_pattern": "bhopal"},
+    {"state": "Chhattisgarh", "state_id": 22, "capital": "Raipur", "capital_pattern": "raipur",
+     "council": {"name": "Chhattisgarh Medical Council", "url": "http://www.cgmedicalcouncil.org/", "checked": "December 2026",
+                 "verdict": "This Council is opaque.",
+                 "finding": "Its website publishes no list of the complaints it receives, its hearings or the outcomes, only an occasional notice of action against a practitioner."}},
+    {"state": "Jharkhand", "state_id": 20, "capital": "Ranchi", "capital_pattern": "ranchi"}
   ]
 }
