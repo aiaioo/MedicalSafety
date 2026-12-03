@@ -34,6 +34,8 @@ import export_stream
 import key_gate
 import key_manager
 import hearing_alerts
+import os_support_notice
+import restart_notice
 import mailer
 import memlog
 import splitter
@@ -274,6 +276,8 @@ def _mount_case_tracker() -> None:
 
 _mount_case_tracker()
 hearing_alerts.start(lambda: case_tracker_viewer)  # emails when a hearing's record first appears (a no-op without POSTMARK_TOKEN)
+restart_notice.start()  # emails the administrators when server updates are waiting for a restart (a no-op without POSTMARK_TOKEN)
+os_support_notice.start()  # emails the administrators well before the server's Linux release stops being supported
 
 UPLOAD_EXTENSIONS = {".pdf": "pdf"}
 

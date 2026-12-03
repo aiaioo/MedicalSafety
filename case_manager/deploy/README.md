@@ -201,6 +201,33 @@ Applying the cap permanently deletes the oldest entries beyond it. When it was a
 about three weeks of logs, so read a long job's journal within that time. To lift the cap, delete the file and restart
 `systemd-journald`.
 
+## Library upgrades
+
+The server installs updates by itself every day (`unattended-upgrades`), and `needrestart` then restarts the services whose
+libraries changed. Restarting `case-manager` clears the encryption key from memory, so the whole site stays locked until
+an administrator enters it. On 3 December 2026 an upgrade of `libexpat` did exactly that at 06:02 UTC and the site was locked
+for about three and a half hours. So `case-manager` is left out of those automatic restarts. This is a setting of the
+droplet, not of the code: `/etc/needrestart/conf.d/50-case-manager.conf` holds
+
+```
+$nrconf{override_rc}{qr(^case-manager\.service$)} = 0;
+```
+
+(Create it again on a rebuilt server.) The application keeps the old copies of the libraries until it is restarted, and
+`restart_notice.py` checks once a day and emails every verified administrator, once for each set of updates, when files it
+has mapped have been replaced on disk (a "(deleted)" mapping in `/proc/self/maps`, which is also how `needrestart` finds them). Pick a quiet time,
+run `deploy/deploy.sh` or `sudo systemctl restart case-manager`, and enter the key. The notice needs `POSTMARK_TOKEN` (see
+below) and the key in memory; `RESTART_NOTICES=0` switches it off. PostgreSQL is still restarted by upgrades; the requests
+made at that moment can fail.
+
+`os_support_notice.py` also emails the administrators about the Linux release itself, once each (kept in the `server_notices`
+table, migration 061): a year, six months, three months and a month before the end of its standard support, again when it has
+ended, and when the next release to move to has come out (the next long-term release, for a long-term one). The dates are read
+from the system's own table, `/usr/share/distro-info/<distribution>.csv`, which the daily updates keep current, so nothing is
+fetched. It checks once a day, needs `POSTMARK_TOKEN` and the key in memory, and `OS_SUPPORT_NOTICES=0` switches it off. The
+droplet runs Ubuntu 26.04 LTS, whose standard support ends on 29 May 2031 (the first email would be on 29 May 2030). The upgrade
+itself is a manual job (`do-release-upgrade`, after a snapshot) and restarts the application, so it locks the site.
+
 ## Outgoing email (Postmark)
 
 Password-reset, email-verification and notification emails go out through

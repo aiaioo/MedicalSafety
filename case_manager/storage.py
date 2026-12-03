@@ -1800,6 +1800,18 @@ def mark_reminder_sent(case_id: str, date: str, days_before: int) -> None:
                     (case_id, date, days_before))
 
 
+def server_notices_sent() -> set[str]:
+    """The keys of the notices about the server (os_support_notice.py) that have been sent."""
+    with _cursor() as cur:
+        cur.execute("SELECT notice_key FROM server_notices")
+        return {r["notice_key"] for r in cur.fetchall()}
+
+
+def mark_server_notice_sent(key: str) -> None:
+    with _cursor() as cur:
+        cur.execute("INSERT INTO server_notices (notice_key) VALUES (%s) ON CONFLICT DO NOTHING", (key,))
+
+
 def alert_recipients(case_id: str) -> list[tuple[str, bool]]:
     """[(decrypted address, owns the case)] of the signed-up, verified users with access to the case who want hearing alerts, and
     have not switched them off for this case. Owning the case, or the cause it is under, counts as owning it; anyone else is a
@@ -1816,6 +1828,13 @@ def alert_recipients(case_id: str) -> list[tuple[str, bool]]:
             (case_id,),
         )
         return sorted((_dec_text(r["email"]), r["owns"]) for r in cur.fetchall())
+
+
+def admin_emails() -> list[str]:
+    """The decrypted addresses of the administrators whose address is verified, for notices about the server."""
+    with _cursor() as cur:
+        cur.execute("SELECT email FROM users WHERE is_admin AND email_verified_at IS NOT NULL ORDER BY id")
+        return [a for a in (_dec_text(r["email"]) for r in cur.fetchall()) if a]
 
 
 def case_alerts_off(user_id: int) -> set[str]:
