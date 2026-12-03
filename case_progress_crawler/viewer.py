@@ -772,11 +772,13 @@ def load(sel=None, st=None):
     return data if sel == "all" else _selected(data, sel, st)
 
 
-def build_state(st):
+def build_state(st, case_keys=None):
     """Every case of a state, built from the analysis with its hearings, and indexed: what the stored pages
     (view_rows), the dashboards and metrics.py are made from. This takes a good deal of memory, so only the daily crawl's
-    steps (and a deploy that changes VIEW_FORMAT) call it, never a request."""
-    return _read(st, courts_of(st))
+    steps (and a deploy that changes VIEW_FORMAT) call it, never a request. With `case_keys`, only those cases of the state,
+    as metrics.py builds them a batch at a time (what is worked out across all of a state's cases -- which hospitals are
+    one, the pages' lists -- is then of the batch only)."""
+    return _read(st, courts_of(st), case_keys)
 
 
 def cases_by_key(keys):
@@ -835,19 +837,20 @@ def view_rows(st, data):
     return cases, hearings, links, shown_names, sorted(terms)
 
 
-def _read(st, ids):
-    """Every case of the courts `ids` of state `st`, built and indexed (see _indexed)."""
+def _read(st, ids, case_keys=None):
+    """Every case of the courts `ids` of state `st` (only those with `case_keys`, if given), built and indexed (see _indexed)."""
     parties = defaultdict(list)
     advocate_rows = defaultdict(list)
     hearings = defaultdict(list)
     status_rows = []  # case keys are distinct across courts
-    histories, statuses = storage.load_case_documents("history.json", ids), storage.load_status_summaries(ids)
+    histories = storage.load_case_documents("history.json", ids if case_keys is None else None, case_keys)
+    statuses = storage.load_status_summaries(ids if case_keys is None else None, case_keys)
     stored = {c: storage.stored_case_metrics(c) for c in ids if kind_of(c) == "consumer"} if USE_STORED_METRICS else {}  # the medical councils are small, and their outcome rests on later steps
     listed = {}  # (court, enquiry id) -> the commission whose cause list named the case
     for c in ids:
         if kind_of(c) == "consumer":
             listed.update({(c, eid): name for eid, name in storage.load_listed_commissions(c).items()})
-        analysis = storage.load_analysis(c, texts=KEEP_TEXTS)
+        analysis = storage.load_analysis(c, texts=KEEP_TEXTS, case_keys=case_keys)
         for r in analysis["parties"]:
             parties[r["case_key"]].append(r)
         for r in analysis["advocates"]:

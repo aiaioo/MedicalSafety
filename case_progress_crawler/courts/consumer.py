@@ -115,11 +115,20 @@ class EJagritiConsumer(Court):
 
     def download_case_details(self, dry_run=False):
         """Bring the status, history and orders of every case seen on a cause list up to date -- a new case in
-        full, a known case only by what is new (courts/ejagriti_case.py). Returns the number of cases that failed."""
+        full, a known case only by what is new (courts/ejagriti_case.py). Returns the number of cases that failed.
+        A batch of commissions at a time (analysis_consumer.commission_groups), so that the cases held in memory do not
+        grow with the number of states."""
+        from analysis_consumer import commission_groups  # a top-level module; imported late as it imports this package
+        failures = 0
         try:
-            cases = tracked_cases()
-            log(f"== case details of {len(cases)} cases")
-            return ConsumerCaseDownloader(StoragePersister()).sync_all(cases, dry_run)
+            downloader = ConsumerCaseDownloader(StoragePersister())
+            for state, groups in sorted(commission_groups().items()):
+                for ids in groups:
+                    cases = tracked_cases(ids)
+                    log(f"== case details of {len(cases)} cases ({state}, commissions {', '.join(ids)})")
+                    failures += downloader.sync_all(cases, dry_run)
+                    del cases
+            return failures
         except Exception as e:
             log(f"ERROR case details: {e}")
-            return 1
+            return failures + 1

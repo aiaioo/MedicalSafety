@@ -169,27 +169,43 @@ def _add_rows(c, today, case_rows, hearing_rows):
                              l["time_asked_by"], l["absent_side"], c["provider_side"], bool(h.get("from_history"))])
 
 
+BATCH_CASES = 500  # cases built at a time: with their hearings' texts, a state's cases would take more memory than the server has
+
+
 def rebuild():
     """Recompute both tables for every analysed court, from the viewer's merged view of each case (cause lists plus
     the portal's history), so the numbers stored are the numbers the viewer shows. The viewer uses these rows (outcome,
-    gaps, adjournments) to load faster, up to a few days old, so this runs after each crawl's analyses."""
+    gaps, adjournments) to load faster, up to a few days old, so this runs after each crawl's analyses. A batch of BATCH_CASES
+    cases at a time, whichever state: their rows are written, and the cases freed, before the next batch is built, so the
+    memory used does not depend on the size of a state, or on how many there are."""
     import viewer  # imported here: the viewer imports this module for the classifiers
     today = datetime.date.today().isoformat()
-    case_rows, hearing_rows, courts = [], [], []
+    courts, counts = [], [0, 0]
     viewer.USE_STORED_METRICS = False  # work every figure out afresh, never from the rows being replaced
     viewer.KEEP_TEXTS = True  # hearing_labels() reads each hearing's record
-    try:
-        for state in storage.analysis_states():  # one state's cases in memory at a time
+
+    def batches():
+        for state in storage.analysis_states():
             with viewer.in_state(state):
-                courts += viewer.courts_of(state)
-                ordered = viewer.build_state(state)["ordered"]
-                for c in ordered:
-                    _add_rows({**c, "hearings": []} if c["court"] in REGISTER_COURTS else c, today, case_rows, hearing_rows)
+                state_courts = viewer.courts_of(state)
+                courts.extend(state_courts)
+                keys = storage.analysis_case_keys(state_courts)
+                for start in range(0, len(keys), BATCH_CASES):
+                    case_rows, hearing_rows = [], []
+                    ordered = viewer.build_state(state, keys[start:start + BATCH_CASES])["ordered"]
+                    for c in ordered:
+                        _add_rows({**c, "hearings": []} if c["court"] in REGISTER_COURTS else c, today, case_rows, hearing_rows)
+                    del ordered
+                    counts[0] += len(case_rows)
+                    counts[1] += len(hearing_rows)
+                    yield case_rows, hearing_rows
+
+    try:
+        storage.replace_metrics_batches(batches(), courts)
     finally:
         viewer.USE_STORED_METRICS = True
         viewer.KEEP_TEXTS = False
-    storage.replace_metrics(case_rows, hearing_rows, courts)
-    return len(case_rows), len(hearing_rows)
+    return tuple(counts)
 
 
 if __name__ == "__main__":

@@ -22,6 +22,10 @@ Differences from the KMC data, because a cause list is only a schedule:
 
 Where a cause list was revised only the latest revision is used.
 
+The work is done a batch at a time, so that its memory does not grow with the number of states: a state's cases are read, built
+and written one commission's cause lists at a time (a State Commission with its circuit benches, whose cases move between
+them, is one batch), each batch freed before the next is read. A state's tables are still replaced in one transaction.
+
 Usage:  python analysis_consumer.py
 """
 
@@ -89,9 +93,9 @@ def source_name(cause_list):
     return f"{cause_list['commission_id']}/{cause_list['date']}{suffix}.json"
 
 
-def read_labels():
-    """{case key: (label, reason)} from the classification of each case whose details were downloaded."""
-    return {k: (d["label"], d["reason"]) for k, d in storage.load_case_documents("classification.json").items()
+def read_labels(case_keys):
+    """{case key: (label, reason)} from the classification of each of these cases whose details were downloaded."""
+    return {k: (d["label"], d["reason"]) for k, d in storage.load_case_documents("classification.json", case_keys=case_keys).items()
             if "label" in d and "reason" in d}
 
 
@@ -138,11 +142,37 @@ def commission_states():
             for c in storage.load_courts().values() if c.get("ejagriti_commission_id")}
 
 
-def collect():
-    """{state: {case number: case}} from every cause list, a list belonging to its commission's state."""
+def commission_groups():
+    """{state: [[commission id as stored, ...], ...]}: the commissions that have cause lists, in the batches they are analysed in.
+    A State Commission and its circuit benches are one batch (a case sent to a bench goes on under a new number, found by
+    comparing the two); every other commission is a batch of its own, as its case numbers are its own. A commission the
+    court list does not know belongs to the first state, as in collect(). The batches of a state are in the order of the
+    case keys they start with (a commission's case prefix, "DC/551/" -> "DC-551-"), which is the order a state's cases were
+    written in when they were all sorted by key at once."""
+    listed = storage.cause_list_commissions()
+    known = {str(c["ejagriti_commission_id"]): c for c in storage.load_courts().values() if c.get("ejagriti_commission_id")}
+    groups, state_level = {}, {}
+    for cid in listed:
+        court = known.get(cid)
+        state = (court or {}).get("state") or DEFAULT_STATE
+        prefix = ((court or {}).get("ejagriti_case_prefix") or "").replace("/", "-")
+        if court and court.get("kind") in ("consumer state commission", "consumer circuit bench"):
+            level = state_level.setdefault(state, [prefix, []])
+            level[0] = min(level[0], prefix)
+            level[1].append(cid)
+        else:
+            groups.setdefault(state, []).append((prefix, [cid]))
+    for state, level in state_level.items():
+        groups.setdefault(state, []).append(tuple(level))
+    return {state: [ids for _, ids in sorted(batches)] for state, batches in groups.items()}
+
+
+def collect(commission_ids=None):
+    """{state: {case number: case}} from the cause lists (of these commissions only, if given), a list belonging to its
+    commission's state."""
     states = commission_states()
     by_state = {}
-    for cause_list in storage.iter_latest_cause_lists():
+    for cause_list in storage.iter_latest_cause_lists(commission_ids=commission_ids):
         doc, source = cause_list["doc"], source_name(cause_list)
         cases = by_state.setdefault(states.get(doc.get("ejagriti_commission_id"), DEFAULT_STATE), {})
         for row in doc["causelists"]:
@@ -220,14 +250,16 @@ def build(cases, today=None):
     return result
 
 
-def write_outputs(result, state=DEFAULT_STATE):
+def analysis_rows(result):
+    """(enquiries, rows) of one batch of built cases, as storage.replace_analysis_batches takes them."""
     party_rows = []
     for eid, r in result.items():
         for role, listed in (("complainant", r["complainants"]), ("respondent", r["respondents"])):
             for name in listed:
                 party_rows.append([eid, name, party_type(name, role), role, r["as_of"], r["case_key"]])
     advocate_rows = []
-    statuses = storage.load_status_advocates([r["case_key"] for r in result.values()])
+    case_keys = [r["case_key"] for r in result.values()]
+    statuses = storage.load_status_advocates(case_keys)
     for eid, r in result.items():
         details = detail_advocates(statuses.get(r["case_key"]))
         for role in ("complainant", "respondent"):
@@ -237,7 +269,7 @@ def write_outputs(result, state=DEFAULT_STATE):
                     if a not in seen:
                         seen.add(a)
                         advocate_rows.append([eid, r["case_key"], role, a, source])
-    labels = read_labels()
+    labels = read_labels(case_keys)
     status_rows = [[r["case_key"], eid, r["status"], r["status_since"], *labels.get(r["case_key"], ("", ""))] for eid, r in result.items()]
     timeline_rows = []
     for eid, r in result.items():
@@ -247,16 +279,26 @@ def write_outputs(result, state=DEFAULT_STATE):
                                   "yes" if h["held"] else "no", ", ".join(p["tags"]), p["text"],
                                   h["outcome"], h["next_date"] or "", h["postponed_from"] or "", "", "",
                                   "\n\n".join(h["raw"]), r["case_key"]])
-    storage.replace_analysis(court_id(state), result, state=state, status=status_rows, parties=party_rows, advocates=advocate_rows,
-                             timeline=timeline_rows)
+    return result, {"status": status_rows, "parties": party_rows, "advocates": advocate_rows, "timeline": timeline_rows}
 
 
 def main():
-    by_state = collect()
-    for state, cases in sorted(by_state.items()):
-        result = build(cases)
-        write_outputs(result, state)
-        print(f"{state}: {len(result)} cases -> database ({court_id(state)})")
+    for state, groups in sorted(commission_groups().items()):
+        total = 0
+
+        def batches():
+            nonlocal total
+            for ids in groups:
+                found = collect(ids)
+                if set(found) - {state}:
+                    warn(f"commissions {ids} of {state} have cause lists of {sorted(set(found) - {state})}; those are not analysed here")
+                result = build(found.get(state, {}))
+                del found
+                total += len(result)
+                yield analysis_rows(result)  # the batch is written, and freed, before the next one is read
+
+        storage.replace_analysis_batches(court_id(state), state, batches())
+        print(f"{state}: {total} cases -> database ({court_id(state)})")
     for w in warnings:
         print("warning:", w, file=sys.stderr)
 

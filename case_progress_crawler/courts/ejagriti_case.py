@@ -124,16 +124,18 @@ def carried_over(old_status, old_history, status, history):
         old_history or [], history or [], "dateOfAction", lambda e: (e.get("actionTaken") or "").startswith("Hearing"))
 
 
-def tracked_cases():
+def tracked_cases(commission_ids=None):
     """{case number: {"respondents": [...], "complainants": [...], "case_type": ..., "listed_as": {...}}} for every consumer
     case that has appeared on a saved cause list (storage.iter_latest_cause_lists); a later list's parties replace an earlier one's.
     The case number is in its standard form (analysis_consumer.standard_number); "listed_as" holds the ways the lists
     wrote it, since the portal may know the case only by one of those. A case sent to a circuit bench stays under its
     old number, with the new one in "listed_as" and in "moved_to" (see transfers).
-    The lists are read one at a time, so only the small result is held in memory, not every list."""
+    The lists are read one at a time, so only the small result is held in memory, not every list. With `commission_ids`
+    (as stored, see storage.iter_latest_cause_lists) only those commissions' cases; a State Commission and its circuit
+    benches must be given together for a transfer between them to be found (analysis_consumer.commission_groups)."""
     from analysis_consumer import standard_number  # a top-level module; imported late as it imports this package
     cases = {}
-    for cause_list in storage.iter_latest_cause_lists():
+    for cause_list in storage.iter_latest_cause_lists(commission_ids=commission_ids):
         for row in cause_list["doc"]["causelists"]:
             for c in row["cases"]:
                 listed = " ".join((c.get("caseNumber") or "").split())

@@ -158,16 +158,18 @@ def latest_cause_lists():
         return list(cur.fetchall())
 
 
-def iter_latest_cause_lists(batch=20):
+def iter_latest_cause_lists(batch=20, commission_ids=None):
     """Like latest_cause_lists(), but yields one list at a time (a server-side cursor fetching `batch` rows
-    per round trip), so a caller that only digests each list never holds them all in memory."""
+    per round trip), so a caller that only digests each list never holds them all in memory. With `commission_ids`
+    (e-Jagriti commission ids as text, as stored), only those commissions' lists."""
     pool = _get_pool()
     conn = pool.getconn()
     try:
         with conn.cursor(name="latest_cause_lists", cursor_factory=psycopg2.extras.RealDictCursor) as cur:
             cur.itersize = batch
+            where, args = ("WHERE commission_id = ANY(%s) ", (list(map(str, commission_ids)),)) if commission_ids is not None else ("", ())
             cur.execute("SELECT DISTINCT ON (commission_id, list_date) commission_id, list_date::text AS date, version, doc "
-                        "FROM cause_lists ORDER BY commission_id, list_date, version DESC")
+                        f"FROM cause_lists {where}ORDER BY commission_id, list_date, version DESC", args)
             yield from cur
         conn.commit()
     except BaseException:
@@ -175,6 +177,13 @@ def iter_latest_cause_lists(batch=20):
         raise
     finally:
         pool.putconn(conn)
+
+
+def cause_list_commissions():
+    """The ids (as stored, text) of the commissions that have a saved cause list."""
+    with _db() as cur:
+        cur.execute("SELECT DISTINCT commission_id FROM cause_lists ORDER BY commission_id")
+        return [r["commission_id"] for r in cur.fetchall()]
 
 
 # ---------------------------------------------------------------------------------------------
@@ -369,19 +378,27 @@ def replace_analysis(court, enquiries, state="Karnataka", **rows):
     """Replace everything stored for `court`'s analysis (a court of `state`). `enquiries` is {enquiry id: dict}; `rows` has a list of
     row lists per table of ANALYSIS_TABLES (status, parties, advocates, timeline; a table may be left out, which
     empties it), each row in the column order given there. Values are stored as text; None becomes ''."""
+    replace_analysis_batches(court, state, [(enquiries, rows)])
+
+
+def replace_analysis_batches(court, state, batches):
+    """replace_analysis() with the new contents given in batches, (enquiries, rows) as above, each worked out only when the
+    previous one has been written (`batches` can be a generator), so that no more than one batch is in memory. It is one
+    transaction: if working out a batch raises, nothing is replaced, and readers see the old contents until it is done."""
     with _db() as cur:
         for table in ANALYSIS_TABLES:
             cur.execute(f"DELETE FROM analysis_{table} WHERE court = %s", (court,))
         cur.execute("DELETE FROM analysis_enquiries WHERE court = %s", (court,))
-        for table, columns in ANALYSIS_TABLES.items():
-            data = [(court, *("" if v is None else str(v) for v in row)) for row in rows.get(table, [])]
-            if data:
+        for enquiries, rows in batches:
+            for table, columns in ANALYSIS_TABLES.items():
+                data = [(court, *("" if v is None else str(v) for v in row)) for row in rows.get(table, [])]
+                if data:
+                    psycopg2.extras.execute_values(
+                        cur, f"INSERT INTO analysis_{table} (court, {', '.join(columns)}) VALUES %s", data, page_size=1000)
+            if enquiries:
                 psycopg2.extras.execute_values(
-                    cur, f"INSERT INTO analysis_{table} (court, {', '.join(columns)}) VALUES %s", data, page_size=1000)
-        if enquiries:
-            psycopg2.extras.execute_values(
-                cur, "INSERT INTO analysis_enquiries (court, enquiry_id, doc) VALUES %s",
-                [(court, eid, _json(doc)) for eid, doc in enquiries.items()], page_size=200)
+                    cur, "INSERT INTO analysis_enquiries (court, enquiry_id, doc) VALUES %s",
+                    [(court, eid, _json(doc)) for eid, doc in enquiries.items()], page_size=200)
         cur.execute("INSERT INTO analysis_runs (court, state) VALUES (%s, %s) "
                     "ON CONFLICT (court) DO UPDATE SET run_at = now(), state = EXCLUDED.state", (court, state))
 
@@ -396,14 +413,22 @@ HEARING_METRIC_COLUMNS = ["court", "case_key", "hearing_date", "held", "gap_days
 def replace_metrics(case_rows, hearing_rows, courts=()):
     """Replace case_metrics and hearing_metrics (metrics.py) with these rows, in the column orders above, and record
     today as the day these courts' rows were computed (metrics_meta)."""
+    replace_metrics_batches([(case_rows, hearing_rows)], courts)
+
+
+def replace_metrics_batches(batches, courts=()):
+    """replace_metrics() with the rows given in batches, (case rows, hearing rows), each worked out only when the previous
+    one has been written, so that no more than one is in memory (one transaction, as for replace_analysis_batches).
+    `courts` may be a list the batches add to while they are worked out: it is read after the last one."""
     with _db() as cur:
         cur.execute("DELETE FROM case_metrics")
         cur.execute("DELETE FROM hearing_metrics")
         cur.execute("DELETE FROM metrics_meta")
-        for table, columns, rows in (("case_metrics", CASE_METRIC_COLUMNS, case_rows),
-                                     ("hearing_metrics", HEARING_METRIC_COLUMNS, hearing_rows)):
-            if rows:
-                psycopg2.extras.execute_values(cur, f"INSERT INTO {table} ({', '.join(columns)}) VALUES %s", rows, page_size=2000)
+        for case_rows, hearing_rows in batches:
+            for table, columns, rows in (("case_metrics", CASE_METRIC_COLUMNS, case_rows),
+                                         ("hearing_metrics", HEARING_METRIC_COLUMNS, hearing_rows)):
+                if rows:
+                    psycopg2.extras.execute_values(cur, f"INSERT INTO {table} ({', '.join(columns)}) VALUES %s", rows, page_size=2000)
         if courts:
             psycopg2.extras.execute_values(cur, "INSERT INTO metrics_meta (court, computed_on) VALUES %s", [(c,) for c in courts], template="(%s, CURRENT_DATE)")
 
@@ -726,17 +751,25 @@ def analysis_version(court):
         return row["run_at"] if row else None
 
 
-def load_analysis(court, texts=True):
+def load_analysis(court, texts=True, case_keys=None):
     """{"status": [row dict], "parties": [...], "advocates": [...], "timeline": [...]} for a court, rows in the
     order they were written, keyed by the column names of ANALYSIS_TABLES (all values strings). With texts=False
-    the timeline rows come without raw_text, the longest column (see timeline_texts)."""
+    the timeline rows come without raw_text, the longest column (see timeline_texts). With `case_keys`, only those cases' rows."""
     out = {}
     with _db() as cur:
         for table, columns in ANALYSIS_TABLES.items():
             columns = [c for c in columns if texts or c != "raw_text"]
-            cur.execute(f"SELECT {', '.join(columns)} FROM analysis_{table} WHERE court = %s ORDER BY id", (court,))
+            only, args = (" AND case_key = ANY(%s)", (list(case_keys),)) if case_keys is not None else ("", ())
+            cur.execute(f"SELECT {', '.join(columns)} FROM analysis_{table} WHERE court = %s{only} ORDER BY id", (court, *args))
             out[table] = list(cur.fetchall())
     return out
+
+
+def analysis_case_keys(courts):
+    """The keys of the cases of these analysed courts, sorted."""
+    with _db() as cur:
+        cur.execute("SELECT case_key FROM analysis_status WHERE court = ANY(%s) ORDER BY case_key", (list(courts),))
+        return [r["case_key"] for r in cur.fetchall()]
 
 
 def timeline_texts(case_keys):
