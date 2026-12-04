@@ -2,9 +2,9 @@
 """Stores the tracker's pages and analytics ready to show, one state at a time, so the web app need not hold any cases.
 
 `python dashboard_stats.py [STATE ...]` (the daily crawl runs it last, after judgements.py, because the panel includes the
-judgement classes) builds each state's cases from the analysis (viewer.build_state) and works out, for each state
+judgement classes) stores each state's pages (viewer.store_views, a batch of cases at a time) and works out, for each state
 (default: every state with analysed courts):
-  * the view_* tables: every case and hearing as the tracker's pages show them (viewer.view_rows);
+  * the view_* tables: every case and hearing as the tracker's pages show them (viewer.store_views, in batches);
   * dashboard_stats_by_state: viewer.analytics() -- the "At a glance" panel -- for each court selection of the state, with
     and without the not_medical cases, for all years, for each year and (for the both-courts panel) for each period of years;
   * analytics_pages: the hospitals and advocates tables of the state, for each period of years, with and without the
@@ -23,18 +23,12 @@ import time
 import progress_storage as storage
 
 
-def build_pages(viewer, state):
-    """Build a state's cases from the analysis and store the rows of its pages; returns the built data."""
-    data = viewer.build_state(state)
-    storage.replace_views(state, viewer.VIEW_FORMAT, *viewer.view_rows(state, data))
-    return data
-
-
 def rebuild_state(viewer, state):
     """Rebuild one state's pages and recompute its stored analytics; returns how many analytics rows."""
     stats, pages = [], []
     with viewer.in_state(state):
-        with viewer.holding(state, build_pages(viewer, state)):
+        viewer.store_views(state)  # a batch of cases at a time; the figures are then worked out from the stored pages, which hold no hearings
+        with viewer.holding(state, viewer.load("all", state)):
             for sel in viewer.selections(state):
                 years = viewer.load(sel, state)["years"]
                 periods = [viewer.period_code(spec) for spec in viewer.period_specs()[1:]] if sel == "all" else []
@@ -66,7 +60,7 @@ def pages_if_needed():
     needed = [st for st in storage.analysis_states() if built.get(st) != viewer.VIEW_FORMAT]
     for state in needed:
         with viewer.in_state(state):
-            build_pages(viewer, state)
+            viewer.store_views(state)
     return needed
 
 

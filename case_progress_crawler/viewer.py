@@ -815,10 +815,11 @@ def _case_from(doc):
     return doc
 
 
-def view_rows(st, data):
-    """The rows that hold a state's pages (progress_storage.replace_views), from its built data."""
+def _view_batch(cases_in_order, first_ord):
+    """The rows of some of a state's cases, which are numbered from `first_ord` in the order shown: (cases, hearings, links,
+    terms) as replace_views takes them."""
     cases, hearings, links, terms = [], [], [], set()
-    for ord_, c in enumerate(data["ordered"]):
+    for ord_, c in enumerate(cases_in_order, first_ord):
         names = (c["complainants"] + c["respondents"] + list(c["hospitals"].values())
                  + c["advocates"]["complainant"] + c["advocates"]["respondent"])
         ids = "".join(f" {t}" for t in id_tokens(c["enquiry_id"]) + id_tokens(c["case_key"]))
@@ -829,23 +830,91 @@ def view_rows(st, data):
         links += [("hospital", slug, c["case_key"]) for slug in c["hospitals"] if slug]
         links += [("advocate", slug, c["case_key"]) for slug in c["advocate_info"] if slug]
         terms.update((c["court"], label, t) for t in [c["enquiry_id"], *c["complainants"], *c["respondents"]])
+    return cases, hearings, links, terms
+
+
+def _shown_names(st, data):
+    """The (selection, kind, slug, name) rows of the hospitals and advocates the pages list, from a state's data."""
     shown_names = []
     for sel in selections(st):
         of_sel = data if sel == "all" else _selected(data, sel, st)
         for kind, key in (("hospital", "hospitals"), ("advocate", "advocates")):
             shown_names += [(sel, kind, slug, x["name"]) for slug, x in of_sel[key].items()]
-    return cases, hearings, links, shown_names, sorted(terms)
+    return shown_names
 
 
-def _read(st, ids, case_keys=None):
-    """Every case of the courts `ids` of state `st` (only those with `case_keys`, if given), built and indexed (see _indexed)."""
+def view_rows(st, data):
+    """The rows that hold a state's pages (progress_storage.replace_views), from its built data."""
+    cases, hearings, links, terms = _view_batch(data["ordered"], 0)
+    return cases, hearings, links, _shown_names(st, data), sorted(terms)
+
+
+VIEW_BATCH_CASES = 500  # cases built at a time when a state's pages are stored (store_views)
+
+
+def view_plan(st, ids):
+    """What has to be known of all of a state's cases before any of them is built: (their keys in the order the pages show
+    them, which hospital slugs are one hospital). Read from the parties and statuses of one court at a time."""
+    keys, slug_uses = {}, defaultdict(int)
+    for c in ids:
+        analysis = storage.load_analysis(c, texts=False, tables=("status", "parties"))
+        respondents = defaultdict(list)
+        for r in analysis["parties"]:
+            if r["role"] == "respondent":
+                respondents[r["case_key"]].append(r["party"])
+        for r in analysis["status"]:
+            key = r["case_key"]
+            kind, seq, year = _split_key(key)
+            keys[key] = (year, seq, kind)
+            slugs = set()
+            for party in respondents[key]:
+                slugs.update(hospital_key(n) for n in MATCHER.hospital_names(party))
+            for slug in slugs:
+                slug_uses[slug] += 1
+    return sorted(keys, key=keys.get, reverse=True), hospital_slug_map(slug_uses)
+
+
+def store_views(st):
+    """Build a state's pages and store them (replace_views), VIEW_BATCH_CASES cases at a time, so that the memory used does
+    not grow with the state's size. The rows are the same as view_rows(st, build_state(st)) makes: the order and the hospital
+    identities are worked out for the whole state first (view_plan), and the lists of names from what each batch leaves."""
+    ids = courts_of(st)
+    ordered, slug_map = view_plan(st, ids)
+    left, terms = [], set()  # per case, what the lists of hospitals and advocates are made from
+
+    def batches():
+        for start in range(0, len(ordered), VIEW_BATCH_CASES):
+            rank = {key: n for n, key in enumerate(ordered[start:start + VIEW_BATCH_CASES], start)}
+            built = sorted(_read(st, ids, list(rank), slug_map)["ordered"], key=lambda c: rank[c["case_key"]])
+            cases, hearings, links, batch_terms = _view_batch(built, start)
+            terms.update(batch_terms)
+            left.extend({k: c[k] for k in ("case_key", "court", "year", "hospitals", "advocate_info")} for c in built)
+            yield cases, hearings, links
+
+    storage.replace_views_batches(st, VIEW_FORMAT, batches(), _Lazy(lambda: _shown_names(st, _indexed(left))),
+                                  _Lazy(lambda: sorted(terms)))
+
+
+class _Lazy:
+    """An iterable worked out when first read (after the batches have been written)."""
+
+    def __init__(self, make):
+        self.make = make
+
+    def __iter__(self):
+        return iter(self.make())
+
+
+def _read(st, ids, case_keys=None, slug_map=None):
+    """Every case of the courts `ids` of state `st` (only those with `case_keys`, if given), built and indexed (see _indexed).
+    `slug_map` (see view_plan) says which hospital slugs are one; without it, it is worked out from these cases."""
     parties = defaultdict(list)
     advocate_rows = defaultdict(list)
     hearings = defaultdict(list)
     status_rows = []  # case keys are distinct across courts
     histories = storage.load_case_documents("history.json", ids if case_keys is None else None, case_keys)
     statuses = storage.load_status_summaries(ids if case_keys is None else None, case_keys)
-    stored = {c: storage.stored_case_metrics(c) for c in ids if kind_of(c) == "consumer"} if USE_STORED_METRICS else {}  # the medical councils are small, and their outcome rests on later steps
+    stored = {c: storage.stored_case_metrics(c, case_keys) for c in ids if kind_of(c) == "consumer"} if USE_STORED_METRICS else {}  # the medical councils are small, and their outcome rests on later steps
     listed = {}  # (court, enquiry id) -> the commission whose cause list named the case
     for c in ids:
         if kind_of(c) == "consumer":
@@ -909,11 +978,12 @@ def _read(st, ids, case_keys=None):
                       "hearings": hs, "last_hearing": hs[0]["hearing_date"] if hs else "", "dismissal_by_hearing": dismissal_text}
     for c in cases.values():  # whom each side's lawyers act for, worked out once (represents() is called a great many times)
         c["party_of"] = {role: MATCHER.party_of(c["complainants"], c["respondents"], role) for role in ("complainant", "respondent")}
-    slug_uses = defaultdict(int)
-    for c in cases.values():
-        for slug in c["hospitals"]:
-            slug_uses[slug] += 1
-    slug_map = hospital_slug_map(slug_uses)  # "cloud-nine-hospital" and "cloudnine-hospital" are one hospital
+    if slug_map is None:
+        slug_uses = defaultdict(int)
+        for c in cases.values():
+            for slug in c["hospitals"]:
+                slug_uses[slug] += 1
+        slug_map = hospital_slug_map(slug_uses)  # "cloud-nine-hospital" and "cloudnine-hospital" are one hospital
     for c in cases.values():
         c["hospitals"] = {slug_map[slug]: n for slug, n in c["hospitals"].items()}
         c["provider_hospitals"] = {slug_map.get(slug, slug): n for slug, n in c["provider_hospitals"].items()}

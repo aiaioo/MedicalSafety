@@ -436,18 +436,19 @@ def replace_metrics_batches(batches, courts=()):
 MAX_METRICS_AGE_DAYS = 3  # stored metrics older than this are not used (a crawl has failed for days); up to then they are at most as stale as the last crawl
 
 
-def stored_case_metrics(court):
+def stored_case_metrics(court, case_keys=None):
     """{case_key: row} of what metrics.py stored for this court (outcome, the gaps between hearings, the counts of hearings
     where a side asked for time or was absent), if it was computed within MAX_METRICS_AGE_DAYS; else None, and the viewer
     works the figures out itself (slower, the same answer). A case changed since is up to a crawl out of date; a case the
-    rows lack is simply worked out."""
+    rows lack is simply worked out. With `case_keys`, only those cases' rows."""
     with _db() as cur:
         cur.execute("SELECT (CURRENT_DATE - computed_on) AS age FROM metrics_meta WHERE court = %s", (court,))
         meta = cur.fetchone()
         if not meta or meta["age"] > MAX_METRICS_AGE_DAYS:
             return None
+        only, args = (" AND case_key = ANY(%s)", (list(case_keys),)) if case_keys is not None else ("", ())
         cur.execute("SELECT case_key, outcome, gaps, time_asked_patient, time_asked_hospital, absent_patient, absent_hospital "
-                    "FROM case_metrics WHERE court = %s AND gaps IS NOT NULL", (court,))
+                    f"FROM case_metrics WHERE court = %s AND gaps IS NOT NULL{only}", (court, *args))
         return {r["case_key"]: r for r in cur.fetchall()}
 
 
@@ -494,17 +495,30 @@ def replace_views(state, format, cases, hearings, links, names, terms):
     """Replace everything stored for a state's pages, in one transaction. `cases`: (case_key, ord, court, year, outcome,
     label, enquiry_id, number_key, haystack, id_tokens, doc); `hearings`: (case_key, n, hearing_date, doc); `links`:
     (kind, slug, case_key); `names`: (sel, kind, slug, name); `terms`: (court, label, term)."""
-    tables = [("view_cases", "case_key, ord, court, year, outcome, label, enquiry_id, number_key, haystack, id_tokens, doc",
-               ((*r[:-1], _json(r[-1])) for r in cases)),
-              ("view_hearings", "case_key, n, hearing_date, doc", ((*r[:-1], _json(r[-1])) for r in hearings)),
-              ("view_links", "kind, slug, case_key", links),
-              ("view_names", "sel, kind, slug, name", names),
-              ("view_terms", "court, label, term", terms)]
+    replace_views_batches(state, format, [(cases, hearings, links)], names, terms)
+
+
+def replace_views_batches(state, format, batches, names=(), terms=()):
+    """replace_views with the cases, hearings and links made a batch at a time: `batches` yields (cases, hearings, links)
+    and is written as it goes, so only one batch is in memory. `names` and `terms` are read after the last batch (they may
+    be filled while the batches are made). Still one transaction."""
+    columns = {"view_cases": "case_key, ord, court, year, outcome, label, enquiry_id, number_key, haystack, id_tokens, doc",
+               "view_hearings": "case_key, n, hearing_date, doc", "view_links": "kind, slug, case_key",
+               "view_names": "sel, kind, slug, name", "view_terms": "court, label, term"}
+
+    def insert(cur, table, rows):
+        psycopg2.extras.execute_values(cur, f"INSERT INTO {table} (state, {columns[table]}) VALUES %s",
+                                       ((state, *row) for row in rows), page_size=500)
+
     with _db() as cur:
-        for table, columns, rows in tables:
+        for table in columns:
             cur.execute(f"DELETE FROM {table} WHERE state = %s", (state,))
-            psycopg2.extras.execute_values(cur, f"INSERT INTO {table} (state, {columns}) VALUES %s",
-                                           ((state, *row) for row in rows), page_size=500)
+        for cases, hearings, links in batches:
+            insert(cur, "view_cases", ((*r[:-1], _json(r[-1])) for r in cases))
+            insert(cur, "view_hearings", ((*r[:-1], _json(r[-1])) for r in hearings))
+            insert(cur, "view_links", links)
+        insert(cur, "view_names", names)
+        insert(cur, "view_terms", terms)
         cur.execute("INSERT INTO view_runs (state, format) VALUES (%s, %s) "
                     "ON CONFLICT (state) DO UPDATE SET format = EXCLUDED.format, built_at = now()", (state, format))
 
@@ -751,13 +765,15 @@ def analysis_version(court):
         return row["run_at"] if row else None
 
 
-def load_analysis(court, texts=True, case_keys=None):
+def load_analysis(court, texts=True, case_keys=None, tables=None):
     """{"status": [row dict], "parties": [...], "advocates": [...], "timeline": [...]} for a court, rows in the
     order they were written, keyed by the column names of ANALYSIS_TABLES (all values strings). With texts=False
-    the timeline rows come without raw_text, the longest column (see timeline_texts). With `case_keys`, only those cases' rows."""
+    the timeline rows come without raw_text, the longest column (see timeline_texts). With `case_keys`, only those cases' rows; with `tables`, only those tables."""
     out = {}
     with _db() as cur:
         for table, columns in ANALYSIS_TABLES.items():
+            if tables is not None and table not in tables:
+                continue
             columns = [c for c in columns if texts or c != "raw_text"]
             only, args = (" AND case_key = ANY(%s)", (list(case_keys),)) if case_keys is not None else ("", ())
             cur.execute(f"SELECT {', '.join(columns)} FROM analysis_{table} WHERE court = %s{only} ORDER BY id", (court, *args))
