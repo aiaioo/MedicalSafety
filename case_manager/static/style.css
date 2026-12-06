@@ -86,11 +86,26 @@ a.tag:hover { background: #d7deec; }
 .status-msg { font-size: 13px; margin-left: auto; }
 
 .viewer-layout { display: flex; flex: 1; min-height: 0; }
+/* The title bar, toolbar and description stay in view however far the document is scrolled; the document
+   scrolls inside .viewer-container, and nothing in the annotator scrolls the browser page itself. */
+.app-head {
+  position: sticky; top: 0; z-index: 20; flex-shrink: 0; max-height: 50vh; overflow-y: auto;
+  display: flex; flex-direction: column;
+}
+#app[data-doc] { overflow: hidden; }
 .viewer-container {
   flex: 1; overflow: auto; background: #6b7280;
-  display: flex; flex-direction: column; align-items: center; gap: 24px; padding: 20px;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 24px; padding: 20px;
+  /* Pinch is handled by viewer.js (zooming the pages, not the whole browser page). */
+  touch-action: pan-x pan-y;
 }
-.page-wrap { position: relative; flex-shrink: 0; }
+/* auto margins centre a page narrower than the container but, unlike align-items: center, never push a
+   zoomed-in page's left edge out of reach of the scrollbar. */
+.page-wrap { position: relative; flex-shrink: 0; margin-left: auto; margin-right: auto; }
+.page-wrap img.hires { position: absolute; width: auto; height: auto; pointer-events: none; }
+.zoom-group { display: inline-flex; align-items: center; gap: 2px; }
+.toolbar .zoom-group button { padding: 6px 10px; min-width: 32px; }
+.toolbar #zoomResetBtn { min-width: 56px; font-variant-numeric: tabular-nums; }
 .page-wrap img { display: block; user-select: none; width: 100%; height: 100%; }
 .page-wrap canvas {
   position: absolute; top: 0; left: 0; touch-action: none; cursor: default;

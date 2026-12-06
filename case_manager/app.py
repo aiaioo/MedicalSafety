@@ -707,14 +707,14 @@ def _pdfium_forget(doc_id):
             _close_pdfium_entry(entry)
 
 
-def _pdfium_render_region(f, page, zoom, clip=None, doc_id=None):
+def _pdfium_render_region(f, page, zoom, clip=None, doc_id=None, max_pixels=None):
     """Render 1-based `page` of the PDF in seekable file `f` with PDFium, reading only the parts of the
     file it needs. `clip` is (x, y, w, h) as fractions of the page, or None for the whole page; PDFium
     draws only that region, so a high-dpi snippet never allocates a whole high-dpi page. `zoom` is a
     number (x 72 dpi) or a function of the region's width in points. With `doc_id`, the document is
     taken from the open-document cache instead of being opened from `f`. Returns
     (PIL image, (region x0, y0 in points), (page width, height in points), zoom used), or None if
-    `page` is out of range. Raises if PDFium cannot read the file."""
+    `page` is out of range. With `max_pixels`, the zoom is lowered so the image has no more pixels than that. Raises if PDFium cannot read the file."""
     import pypdfium2 as pdfium
     with _pdfium_lock:
         doc = _pdfium_cached_doc(doc_id) if doc_id else pdfium.PdfDocument(f)
@@ -732,6 +732,8 @@ def _pdfium_render_region(f, page, zoom, clip=None, doc_id=None):
                     if x1 <= x0 or y1 <= y0:
                         raise ValueError("empty clip")
                 z = zoom(x1 - x0) if callable(zoom) else zoom
+                if max_pixels:
+                    z = min(z, (max_pixels / ((x1 - x0) * (y1 - y0))) ** 0.5)
                 img = pg.render(scale=z, crop=(x0, h - y1, w - x1, y0)).to_pil()
                 return img, (x0, y0), (w, h), z
             finally:
@@ -3791,12 +3793,12 @@ def api_doc_split(doc_id):
     return response
 
 
-def _render_region_png(f, page, zoom, annotations, clip=None, load_bytes=None, doc_id=None, png_level=6):
+def _render_region_png(f, page, zoom, annotations, clip=None, load_bytes=None, doc_id=None, png_level=6, max_pixels=None):
     """PNG bytes of `page` (or the `clip` region of it) of the PDF in seekable file `f`, with the
     sanitized `annotations` drawn on. Returns None if the page is out of range. If PDFium cannot read the
     file, falls back to PyMuPDF on `load_bytes()` (the whole document in memory) so odd PDFs still work."""
     try:
-        got = _pdfium_render_region(f, page, zoom, clip, doc_id=doc_id)
+        got = _pdfium_render_region(f, page, zoom, clip, doc_id=doc_id, max_pixels=max_pixels)
     except Exception:
         app.logger.warning("PDFium could not render page %s; falling back to PyMuPDF", page, exc_info=True)
         return _fitz_render_region(load_bytes(), page, zoom, annotations, clip)
@@ -3885,6 +3887,7 @@ def _page_png_cache_forget(doc_id):
 # view's blackouts changing, takes up to this long to show in a browser that already has the page.
 _RENDER_MAX_AGE = 180 * 24 * 3600  # six months
 _RENDER_CACHE_CONTROL = f"private, max-age={_RENDER_MAX_AGE}"
+_RENDER_CLIP_MAX_PIXELS = 14_000_000  # the most pixels in one zoomed-in region; the server has little memory
 
 
 @app.route("/api/doc/<doc_id>/render/<int:page>")
@@ -3895,6 +3898,16 @@ def api_render(doc_id, page):
     except ValueError:
         dpi = 150
     dpi = max(50, min(dpi, 600))
+    # `clip=x,y,w,h` (fractions of the page) renders only that region: the viewer asks for the part of a page
+    # on screen at a high dpi when zoomed in, rather than a whole page at that dpi.
+    clip = None
+    if request.args.get("clip"):
+        try:
+            clip = tuple(float(v) for v in request.args["clip"].split(","))
+            if len(clip) != 4 or not all(0.0 <= v <= 1.0 for v in clip) or clip[2] <= 0 or clip[3] <= 0:
+                raise ValueError("bad clip")
+        except ValueError:
+            raise DocumentError("Invalid clip", 400)
     mode = guest_annotation_mode({"1": "all"}.get(request.args.get("annotations"), request.args.get("annotations")))
 
     # The browser may keep this image on its own (the user's) disk, but only revalidates it: access
@@ -3907,6 +3920,8 @@ def api_render(doc_id, page):
     if mode in ("blackouts", "all"):
         annotations = annexure_annotations_to_draw(storage.get_page_annotations(doc_id, page), mode)
     cache_key = (doc_id, page, dpi, json.dumps(annotations, sort_keys=True, default=str), storage.get_document_rev(doc_id))
+    if clip:
+        cache_key += (clip,)
     etag = hashlib.sha1(repr(cache_key).encode()).hexdigest()
     if etag in request.if_none_match:
         resp = Response(status=304)
@@ -3916,12 +3931,14 @@ def api_render(doc_id, page):
 
     f, _ = _open_pdf(doc_id, raw_type)  # the render itself uses the open-document cache
     try:
-        png_bytes = _page_png_cache_get(cache_key)
+        png_bytes = None if clip else _page_png_cache_get(cache_key)
         if png_bytes is None:
-            png_bytes = _render_region_png(f, page, dpi / 72, annotations,
+            png_bytes = _render_region_png(f, page, dpi / 72, annotations, clip=clip,
                                            load_bytes=lambda: _get_pdf_bytes(doc_id, raw_type)[0],
-                                           doc_id=doc_id, png_level=3)
-            if png_bytes is not None:
+                                           doc_id=doc_id, png_level=3,
+                                           max_pixels=_RENDER_CLIP_MAX_PIXELS if clip else None)
+            # Regions are left to the browser's own cache: they are large and would push whole pages out of ours.
+            if png_bytes is not None and not clip:
                 _page_png_cache_put(cache_key, png_bytes)
     finally:
         f.close()

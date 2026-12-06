@@ -99,6 +99,7 @@
      data-can-split="{{ '1' if can_split and page_count > 1 else '' }}"
      data-splitting="{{ '1' if splitting else '' }}"
 >
+  <div class="app-head">
   <header class="topbar">
     <div class="doc-title">
       <a href="{{ url_for('index') }}" title="Home"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 7.5 8 2l6 5.5"/><path d="M3.5 6.5V14h9V6.5"/><path d="M6.5 14v-4h3v4"/></svg></a>
@@ -155,6 +156,12 @@
     <button type="button" id="clearBtn" title="Remove all annotations and snippets on the current page"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align: -3px"><path d="M10.5 9V4a1.5 1.5 0 0 1 3 0v5"/><path d="M9 9.5h6"/><path d="M10.5 10 3.5 22M11.5 10 8.5 22M12.5 10 15.5 22M13.5 10 20.5 22" stroke-width="1.6"/></svg> <span class="lbl">Clear Page</span></button>
     <button type="button" id="rotateBtn" title="Rotate the current page by 180 degrees (for a page scanned upside down)" aria-label="Rotate page by 180 degrees"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align: -3px"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg> <span class="lbl">Rotate Page 180&deg;</span></button>
     <span class="toolbar-sep"></span>
+    <span class="zoom-group" role="group" aria-label="Zoom">
+      <button type="button" id="zoomOutBtn" title="Zoom out (Ctrl and minus, or pinch)" aria-label="Zoom out">&minus;</button>
+      <button type="button" id="zoomResetBtn" title="Back to fit-to-width (Ctrl and 0)" aria-label="Reset zoom">100%</button>
+      <button type="button" id="zoomInBtn" title="Zoom in (Ctrl and plus, or pinch)" aria-label="Zoom in">+</button>
+    </span>
+    <span class="toolbar-sep"></span>
     <button type="button" id="saveBtn" class="save-btn" title="Save annotations, title and description">Save</button>
     <button type="button" id="prevAnnBtn" hidden title="Select the previous annotation (by page, then oldest first)">&lt; Prev Annotation</button>
     <button type="button" id="nextAnnBtn" hidden title="Select the next annotation (by page, then oldest first)">Next Annotation &gt;</button>
@@ -166,6 +173,7 @@
   <div class="desc-bar">
     <label for="descInput">Description</label>
     <input id="descInput" type="text" maxlength="500" placeholder="{{ 'Add a description of this document (used in the List of Documents)' if can_edit else 'No description' }}" value="{{ doc_description }}" autocomplete="off">
+  </div>
   </div>
 
   <div class="modal-overlay" id="pageSetupModal">

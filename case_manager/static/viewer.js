@@ -55,6 +55,19 @@
   const continuousToggle = document.getElementById("continuousToggle");
 
   const BLACKOUT_COLOR = "#000000";
+  // Page images are rendered by the server. BASE_DPI is the resolution of the whole-page picture; when the
+  // pages are zoomed in far enough that it would look soft, the part of a page on screen is fetched again
+  // at a higher resolution (see updateHiRes). The drawing canvas is kept at CANVAS_BASE_DPI, and raised
+  // only for the pages on screen, so a long document does not hold a huge bitmap for every page.
+  const BASE_DPI = 220;
+  const CANVAS_BASE_DPI = 150;
+  const CANVAS_MAX_DPI = 300;
+  const HI_MAX_DPI = 600;
+  const HI_GRID = 32; // regions are fetched on a 1/32-of-a-page grid, so nearby scrolls reuse cached ones
+  const MIN_ZOOM = 0.5;
+  const MAX_ZOOM = 6;
+  let zoom = 1; // 1 = the page fills the width of the viewer
+  let hiTimer = null; // pending updateHiRes
   const CONTINUOUS_PREF_KEY = "annotator:continuousView";
 
   const HINTS = {
@@ -519,7 +532,7 @@
     function layout() {
       const dims = pageDims[pageNum - 1];
       if (!dims) return;
-      const targetW = Math.max(100, container.clientWidth - 40);
+      const targetW = Math.max(100, container.clientWidth - 40) * zoom;
       const targetH = targetW * (dims.height / dims.width);
       wrap.style.width = targetW + "px";
       wrap.style.height = targetH + "px";
@@ -528,17 +541,71 @@
     }
     controller.layout = layout;
 
+    // The bitmap the annotations are drawn on, sized for `dpi` (all drawing is in fractions of it).
+    controller.canvasDpi = 0;
+    controller.setCanvasDpi = (dpi) => {
+      const d = pageDims[pageNum - 1];
+      if (!d || controller.canvasDpi === dpi) return;
+      controller.canvasDpi = dpi;
+      canvas.width = Math.round((d.width * dpi) / 72);
+      canvas.height = Math.round((d.height * dpi) / 72);
+      redraw();
+    };
     img.addEventListener("load", () => {
-      canvas.width = img.naturalWidth;
-      canvas.height = img.naturalHeight;
+      if (pageDims[pageNum - 1]) {
+        controller.setCanvasDpi(CANVAS_BASE_DPI);
+      } else {
+        canvas.width = Math.round((img.naturalWidth * CANVAS_BASE_DPI) / BASE_DPI);
+        canvas.height = Math.round((img.naturalHeight * CANVAS_BASE_DPI) / BASE_DPI);
+      }
       layout();
       redraw();
+      scheduleHiRes(0);
     });
+
+    // A sharper picture of the part of the page on screen, laid over the whole-page image while zoomed in.
+    let hiImg = null;
+    let hiCur = null; // { dpi, x0, y0, x1, y1 } of what hiImg shows
+    let hiToken = 0;
+    controller.setHiRes = (want, vis) => {
+      if (!want) {
+        hiToken++;
+        hiCur = null;
+        if (hiImg) {
+          hiImg.remove();
+          hiImg = null;
+        }
+        return;
+      }
+      if (hiCur && hiCur.dpi >= want.dpi && hiCur.x0 <= vis.x0 && hiCur.y0 <= vis.y0 && hiCur.x1 >= vis.x1 && hiCur.y1 >= vis.y1) return;
+      const f = (v) => v.toFixed(5);
+      const url = renderUrlBase.replace("__PAGE__", pageNum) +
+        `&dpi=${want.dpi}&clip=${f(want.x0)},${f(want.y0)},${f(want.x1 - want.x0)},${f(want.y1 - want.y0)}`;
+      const token = ++hiToken;
+      const loader = new Image();
+      loader.onload = () => {
+        if (token !== hiToken) return; // a newer request, or back to the plain page, replaced this one
+        if (!hiImg) {
+          hiImg = document.createElement("img");
+          hiImg.className = "hires";
+          hiImg.alt = "";
+          hiImg.draggable = false;
+          wrap.insertBefore(hiImg, canvas);
+        }
+        hiImg.src = url;
+        hiImg.style.left = want.x0 * 100 + "%";
+        hiImg.style.top = want.y0 * 100 + "%";
+        hiImg.style.width = (want.x1 - want.x0) * 100 + "%";
+        hiImg.style.height = (want.y1 - want.y0) * 100 + "%";
+        hiCur = want;
+      };
+      loader.src = url;
+    };
     // The image is fetched only while the page is near the viewport (see imageObserver), and
     // through a small queue (see pumpImages): the server renders one page at a time and keeps
     // rendering requests the browser has already cancelled, so firing a request for every page
     // scrolled past made the page you stop on wait behind all of them.
-    const imgUrl = renderUrlBase.replace("__PAGE__", pageNum) + "&dpi=150";
+    const imgUrl = renderUrlBase.replace("__PAGE__", pageNum) + "&dpi=" + BASE_DPI;
     controller.imgState = "idle"; // idle | pending | loading | done
     controller.startImage = () => {
       controller.imgState = "loading";
@@ -1199,7 +1266,7 @@
     const ctrl = new AbortController();
     bgAbort = ctrl;
     try {
-      const res = await fetch(renderUrlBase.replace("__PAGE__", p) + "&dpi=150", { signal: ctrl.signal });
+      const res = await fetch(renderUrlBase.replace("__PAGE__", p) + "&dpi=" + BASE_DPI, { signal: ctrl.signal });
       const blob = res.ok ? await res.blob() : null; // read it all so the browser stores it
       bgMark(p); // also on an error status: don't retry in a loop
       // If the page is mounted (continuous view) and nothing else has started it, display it now
@@ -1245,7 +1312,147 @@
   // ---- layout: always fill the available width; height follows page aspect ratio ----
   function layoutAll() {
     for (const controller of mounted.values()) controller.layout();
+    scheduleHiRes();
   }
+
+  // ---- zoom: buttons, Ctrl +/-/0, trackpad pinch (a Ctrl+wheel in Chrome and Firefox, gesture events in
+  // Safari) and two-finger touch pinch. The browser's own page zoom is suppressed for these, so the
+  // title bar and toolbar stay put and only the pages grow. ----
+  const zoomResetBtn = document.getElementById("zoomResetBtn");
+  const zoomInBtn = document.getElementById("zoomInBtn");
+  const zoomOutBtn = document.getElementById("zoomOutBtn");
+  let zoomAnchor = null; // where, in the viewer, the zoom is centred
+  let zoomQueued = false;
+  let zoomTarget = 1;
+
+  // The page under (or nearest to) a point, and where in it the point is, as fractions of the page.
+  function pageAt(clientX, clientY) {
+    let best = null;
+    let bestDist = Infinity;
+    for (const c of mounted.values()) {
+      const r = c.wrap.getBoundingClientRect();
+      const dist = clientY < r.top ? r.top - clientY : clientY > r.bottom ? clientY - r.bottom : 0;
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = { c, fx: r.width ? (clientX - r.left) / r.width : 0, fy: r.height ? (clientY - r.top) / r.height : 0 };
+        if (dist === 0) break;
+      }
+    }
+    return best;
+  }
+
+  function applyZoom() {
+    zoomQueued = false;
+    const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoomTarget));
+    zoomTarget = z;
+    if (z === zoom) return;
+    const cr = container.getBoundingClientRect();
+    const ax = zoomAnchor ? zoomAnchor.x : cr.left + cr.width / 2;
+    const ay = zoomAnchor ? zoomAnchor.y : cr.top + cr.height / 2;
+    const at = pageAt(ax, ay);
+    zoom = z;
+    for (const c of mounted.values()) c.layout();
+    if (at) { // keep the spot under the pointer where it was
+      const r = at.c.wrap.getBoundingClientRect();
+      container.scrollLeft += r.left + at.fx * r.width - ax;
+      container.scrollTop += r.top + at.fy * r.height - ay;
+    }
+    zoomResetBtn.textContent = Math.round(zoom * 100) + "%";
+    zoomOutBtn.disabled = zoom <= MIN_ZOOM;
+    zoomInBtn.disabled = zoom >= MAX_ZOOM;
+    scheduleHiRes();
+  }
+  function zoomTo(z, anchor) {
+    zoomTarget = z;
+    zoomAnchor = anchor || null;
+    if (!zoomQueued) {
+      zoomQueued = true;
+      requestAnimationFrame(applyZoom);
+    }
+  }
+  const ZOOM_STEP = 1.25;
+  zoomInBtn.addEventListener("click", () => zoomTo(Math.round(zoom * ZOOM_STEP * 100) / 100));
+  zoomOutBtn.addEventListener("click", () => zoomTo(Math.round((zoom / ZOOM_STEP) * 100) / 100));
+  zoomResetBtn.addEventListener("click", () => zoomTo(1));
+
+  window.addEventListener("keydown", (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    if (e.key === "+" || e.key === "=") zoomTo(zoomTarget * ZOOM_STEP);
+    else if (e.key === "-" || e.key === "_") zoomTo(zoomTarget / ZOOM_STEP);
+    else if (e.key === "0") zoomTo(1);
+    else return;
+    e.preventDefault();
+  });
+  // Pinching on a trackpad arrives as wheel events with ctrlKey set (as does Ctrl + mouse wheel).
+  window.addEventListener(
+    "wheel",
+    (e) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      const unit = e.deltaMode === 1 ? 16 : 1; // lines to pixels
+      zoomTo(zoomTarget * Math.exp((-e.deltaY * unit) / 100), { x: e.clientX, y: e.clientY });
+    },
+    { passive: false }
+  );
+  // Safari reports a trackpad pinch as gesture events instead.
+  let gestureBase = 1;
+  window.addEventListener("gesturestart", (e) => { e.preventDefault(); gestureBase = zoomTarget; });
+  window.addEventListener("gesturechange", (e) => { e.preventDefault(); zoomTo(gestureBase * e.scale, { x: e.clientX, y: e.clientY }); });
+  window.addEventListener("gestureend", (e) => e.preventDefault());
+  // Two fingers on a touch screen.
+  let pinch = null;
+  const touchDist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  container.addEventListener("touchstart", (e) => {
+    if (e.touches.length === 2) pinch = { dist: touchDist(e.touches), base: zoomTarget };
+  }, { passive: true });
+  container.addEventListener("touchmove", (e) => {
+    if (!pinch || e.touches.length !== 2) return;
+    e.preventDefault();
+    const t = e.touches;
+    zoomTo((pinch.base * touchDist(t)) / pinch.dist, { x: (t[0].clientX + t[1].clientX) / 2, y: (t[0].clientY + t[1].clientY) / 2 });
+  }, { passive: false });
+  container.addEventListener("touchend", (e) => { if (e.touches.length < 2) pinch = null; }, { passive: true });
+
+  // ---- sharper pictures while zoomed in: for each page on screen that is displayed with more pixels than
+  // the whole-page image has, fetch the visible part (plus half a screen around it) at the dpi needed. ----
+  function scheduleHiRes(delay = 250) {
+    clearTimeout(hiTimer);
+    hiTimer = setTimeout(updateHiRes, delay);
+  }
+  function updateHiRes() {
+    const cr = container.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    for (const c of mounted.values()) {
+      const r = c.wrap.getBoundingClientRect();
+      const visible = r.width > 0 && r.bottom > cr.top && r.top < cr.bottom && r.right > cr.left && r.left < cr.right;
+      const d = pageDims[c.pageNum - 1];
+      if (!visible || !d || c.imgState !== "done") {
+        c.setHiRes(null);
+        c.setCanvasDpi(CANVAS_BASE_DPI);
+        continue;
+      }
+      const needDpi = (r.width * dpr * 72) / d.width;
+      c.setCanvasDpi(needDpi > CANVAS_BASE_DPI ? Math.min(CANVAS_MAX_DPI, Math.ceil(needDpi / 50) * 50) : CANVAS_BASE_DPI);
+      if (needDpi <= BASE_DPI * 1.15) {
+        c.setHiRes(null);
+        continue;
+      }
+      const clamp = (v) => Math.min(1, Math.max(0, v));
+      const frac = (left, top, right, bottom) => ({
+        x0: clamp((left - r.left) / r.width), y0: clamp((top - r.top) / r.height),
+        x1: clamp((right - r.left) / r.width), y1: clamp((bottom - r.top) / r.height),
+      });
+      const vis = frac(cr.left, cr.top, cr.right, cr.bottom);
+      const want = frac(cr.left - cr.width / 2, cr.top - cr.height / 2, cr.right + cr.width / 2, cr.bottom + cr.height / 2);
+      want.x0 = Math.floor(want.x0 * HI_GRID) / HI_GRID;
+      want.y0 = Math.floor(want.y0 * HI_GRID) / HI_GRID;
+      want.x1 = Math.ceil(want.x1 * HI_GRID) / HI_GRID;
+      want.y1 = Math.ceil(want.y1 * HI_GRID) / HI_GRID;
+      want.dpi = Math.min(HI_MAX_DPI, Math.ceil(needDpi / 50) * 50);
+      c.setHiRes(want, vis);
+    }
+  }
+  container.addEventListener("scroll", () => scheduleHiRes(), { passive: true });
 
   // requestAnimationFrame-scheduled, not a fixed debounce, so the page tracks
   // a live window-resize drag every frame instead of waiting for it to pause
