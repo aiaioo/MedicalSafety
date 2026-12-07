@@ -78,6 +78,13 @@ def alias_number(case_number):
     return f"DC/AB{int(m.group(1)) - 1}/{m.group(2)}/{m.group(3)}" if m and int(m.group(1)) > 1 else None
 
 
+def appeal_number(case_number):
+    """Many cause lists (Madhya Pradesh's and Maharashtra's above all) write a First Appeal as .../A/..., which the portal's
+    case lookup may know only as .../FA/... (SC/23/A/102/2020 is SC/23/FA/102/2020). Others it does know as /A/, so this is
+    only a fallback. None for a number with no /A/."""
+    return case_number.replace("/A/", "/FA/") if "/A/" in case_number else None
+
+
 def _party_words(names):
     return {w for w in _PARTY_WORD_RE.findall(" ".join(names).lower()) if w not in _COMMON_PARTY_WORDS}
 
@@ -329,14 +336,14 @@ class ConsumerCaseDownloader:
     def _find_status(self, case_number, parties):
         """(status, the number the portal knows the case by). The numbers the cause lists wrote it as are asked first,
         those of a circuit bench it was sent to leading, then the standard one if it is among them; then numbers worked out from it -- the standard form of a case
-        only ever listed another way, and alias_number() -- which are used only if the parties match. The portal answers
+        only ever listed another way, appeal_number() and alias_number() -- which are used only if the parties match. The portal answers
         400 for a number it does not know; any other error is raised at once, as is the first 400 if none is known."""
         listed = (parties or {}).get("listed_as") or {case_number}
         moved = (parties or {}).get("moved_to") or set()
         numbers = [(n, False) for n in sorted(listed, key=lambda n: (n not in moved, n != case_number, n))]
         if parties:
             derived = [case_number] if case_number not in listed else []
-            numbers += [(n, True) for n in derived + [alias_number(case_number)] if n]
+            numbers += [(n, True) for n in derived + [appeal_number(case_number), alias_number(case_number)] if n]
         unknown = None
         for number, check in numbers:
             if unknown:
