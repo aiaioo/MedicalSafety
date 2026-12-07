@@ -18,6 +18,7 @@ import threading
 
 import pikepdf
 
+import memtrim
 import storage
 from pdf_stream import stream_pikepdf
 
@@ -77,6 +78,7 @@ def _run(split_id: str) -> None:
     except Exception:
         log.exception("Split job %s stopped; it will be resumed", split_id)
     finally:
+        memtrim.release_memory()
         with _running_lock:
             _running.discard(split_id)
 

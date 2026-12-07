@@ -38,6 +38,7 @@ import os_support_notice
 import restart_notice
 import mailer
 import memlog
+import memtrim
 import splitter
 import storage
 from pdf_stream import stream_pikepdf as _stream_pikepdf
@@ -698,6 +699,7 @@ def _close_pdfium_entry(entry):
             closer()
         except Exception:
             app.logger.warning("Closing a cached PDF failed", exc_info=True)
+    memtrim.release_memory()
 
 
 def _pdfium_forget(doc_id):
@@ -4187,6 +4189,9 @@ class _Stream:
                     obj.close()
                 except Exception:
                     pass
+            # Let go of the closed documents before `release`: pikepdf's memory is only freed once nothing refers to them.
+            self._chunks = self._gen = obj = None
+            self._to_close = []
             if self._release is not None:
                 self._release()
 
@@ -4249,7 +4254,8 @@ def _annotated_pdf_response(doc_id, annotated_only):
         raise
 
     log_activity("download", "source", doc_id, "Annotated pages PDF" if annotated_only else "Annotated PDF")
-    resp = Response(_Stream(lambda: _stream_pikepdf(src), [src, f]), mimetype="application/pdf")
+    resp = Response(_Stream(lambda: _stream_pikepdf(src), [src, f], release=memtrim.release_memory),
+                    mimetype="application/pdf")
     resp.headers.update(headers)
     return resp
 
