@@ -49,6 +49,13 @@
     {"state": "Jharkhand", "state_id": 20, "capital": "Ranchi", "capital_pattern": "ranchi",
      "council": {"name": "Jharkhand State Medical Council", "url": "https://jharkhandmedicalcouncil.org/", "checked": "December 2026",
                  "verdict": "This Council is opaque.",
-                 "finding": "Its website publishes no list of the complaints it receives, its hearings or the outcomes, only registration services and notices."}}
+                 "finding": "Its website publishes no list of the complaints it receives, its hearings or the outcomes, only registration services and notices."}},
+    {"state": "Uttar Pradesh", "state_id": 9, "capital": "Lucknow",
+     "spellings": {"Chanduali": "Chandauli", "Shambhal": "Sambhal"}},
+    {"state": "Bihar", "state_id": 10, "capital": "Patna",
+     "spellings": {"Gopalgang": "Gopalganj", "Kishangang": "Kishanganj"}},
+    {"state": "Rajasthan", "state_id": 8, "capital": "Jaipur"},
+    {"state": "Assam", "state_id": 18, "capital": "Guwahati"},
+    {"state": "Haryana", "state_id": 6, "capital": "Panchkula"}
   ]
 }
