@@ -10,7 +10,7 @@ commission the range of days done, "range/<commission id>"), so it can be stoppe
 carries on where it left off, and never overwrites the nightly crawl's state. A commission newly added to
 the court list is crawled over the whole range; the Bangalore commissions, which an earlier run covered
 for 2015-01-01 to 2024-12-31 (recorded as "checked/<day>"), are only taken back from there to --from.
-It does not fetch case details; the next nightly crawl does that for every case now on a list.
+It does not fetch case details: backfill_details.py does (consumer-backfill.sh runs it next), else the next nightly crawl.
 """
 
 import argparse

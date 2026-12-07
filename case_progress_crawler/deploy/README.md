@@ -37,7 +37,8 @@ the code or a restart of the web app.
    `court_list.py`, which registers the courts. The site stays unlocked. It refuses if anything else the web app loads
    has changed since the last full deploy.
 3. Fetch the state's history while holding the crawl's lock (`flock .crawl.lock`), so as not to overlap the daily
-   crawl: `backfill_causelists.py --from <date> --only <commission ids>`, then the daily crawl fetches the case details.
+   crawl: `backfill_causelists.py --from <date> --only <commission ids>`, then `backfill_details.py --only <commission ids>`
+   for the details of the cases on those lists (it fetches only cases with none yet; the daily crawl keeps the rest up to date).
    The state appears on the pages once the analyses have run.
 
 Check a sample of the new lists for party names in another script, and for providers the name filter drops
