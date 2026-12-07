@@ -44,7 +44,7 @@ WEB_COMMIT_FILE=/etc/case-manager/web-app.commit   # the commit the web app was 
 # What may differ from that commit in a --crawler-only deploy: the list of states (read afresh each time), the
 # crawler's scripts that the web app never imports, notes, and this script, which runs only on your laptop.
 # Anything else needs a full deploy to take effect.
-NO_RESTART_NEEDED='^(case_progress_crawler/(states\.json|court_list\.py|downloader\.py|backfill_causelists\.py)|case_manager/deploy/deploy\.sh|(README|(case_manager|case_progress_crawler)/([^/]+/)?[^/]+)\.md)$'
+NO_RESTART_NEEDED='^(case_progress_crawler/(states\.json|court_list\.py|downloader\.py|backfill_causelists\.py|backfill_details\.py)|case_manager/deploy/deploy\.sh|(README|(case_manager|case_progress_crawler)/([^/]+/)?[^/]+)\.md)$'
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."        # the case_manager directory
 
