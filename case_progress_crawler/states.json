@@ -51,11 +51,16 @@
                  "verdict": "This Council is opaque.",
                  "finding": "Its website publishes no list of the complaints it receives, its hearings or the outcomes, only registration services and notices."}},
     {"state": "Uttar Pradesh", "state_id": 9, "capital": "Lucknow",
-     "spellings": {"Chanduali": "Chandauli", "Shambhal": "Sambhal"}},
+     "spellings": {"Chanduali": "Chandauli", "Shambhal": "Sambhal"},
+     "council": {"name": "Uttar Pradesh Medical Council", "url": "https://www.upmedicalcouncil.org/", "checked": "December 2026", "verdict": "This Council is opaque.", "finding": "Its website publishes no list of the complaints it receives or its hearings. Its list of doctors found guilty has twelve entries, with action dated 2014 to 2017."}},
     {"state": "Bihar", "state_id": 10, "capital": "Patna",
-     "spellings": {"Gopalgang": "Gopalganj", "Kishangang": "Kishanganj"}},
-    {"state": "Rajasthan", "state_id": 8, "capital": "Jaipur"},
-    {"state": "Assam", "state_id": 18, "capital": "Guwahati"},
-    {"state": "Haryana", "state_id": 6, "capital": "Panchkula"}
+     "spellings": {"Gopalgang": "Gopalganj", "Kishangang": "Kishanganj"},
+     "council": {"name": "Bihar Council of Medical Registration", "url": "https://bcmr.net.in/", "checked": "December 2026", "verdict": "This Council appears to be opaque.", "finding": "Its website lists no complaints, hearings or outcomes. It says some notices and other information are still being updated."}},
+    {"state": "Rajasthan", "state_id": 8, "capital": "Jaipur",
+     "council": {"name": "Rajasthan Medical Council", "url": "https://rmc.rajasthan.gov.in/", "checked": "December 2026", "verdict": "This Council is opaque.", "finding": "Its website explains how to file a complaint, but publishes no list of the complaints it receives, its hearings or the outcomes."}},
+    {"state": "Assam", "state_id": 18, "capital": "Guwahati",
+     "council": {"name": "Assam Council of Medical Registration", "url": "https://acmr.in/", "checked": "December 2026", "verdict": "This Council is opaque.", "finding": "Its website publishes no list of the complaints it receives or its hearings, only notices removing names from its register or restoring them."}},
+    {"state": "Haryana", "state_id": 6, "capital": "Panchkula",
+     "council": {"name": "Haryana Medical Council", "url": "https://haryanamedicalcouncil.org/", "checked": "December 2026", "verdict": "This Council is opaque.", "finding": "Its website offers a complaint form, but publishes no list of the complaints it receives, its hearings or the outcomes."}}
   ]
 }
