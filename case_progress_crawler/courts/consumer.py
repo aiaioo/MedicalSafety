@@ -30,7 +30,7 @@ from .medical import FILTER_VERSION, keep_medical
 
 LOOKBACK_DAYS = 1   # yesterday's list may have been revised after the last run
 LOOKAHEAD_DAYS = 7
-REQUEST_DELAY = 0.5  # seconds between requests, to go easy on the portal
+REQUEST_DELAY = ejagriti.REQUEST_DELAY
 
 
 def working_days(start, end):

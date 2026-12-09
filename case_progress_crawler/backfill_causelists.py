@@ -81,7 +81,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--from", dest="start", type=date.fromisoformat, default=date(2000, 1, 1))
     p.add_argument("--to", dest="end", type=date.fromisoformat, default=date.today() - timedelta(days=1))
-    p.add_argument("--delay", type=float, default=0.5, help="seconds between requests")
+    p.add_argument("--delay", type=float, default=ejagriti.REQUEST_DELAY, help="seconds between requests")
     p.add_argument("--only", type=int, nargs="+", help="only these e-Jagriti commission ids")
     args = p.parse_args()
 

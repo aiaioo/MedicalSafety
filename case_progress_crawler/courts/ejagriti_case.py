@@ -29,10 +29,9 @@ from functools import lru_cache
 import progress_storage as storage
 
 from . import log, make_session
-from .ejagriti import API_BASE, TIMEOUT, USER_AGENT
+from .ejagriti import API_BASE, REQUEST_DELAY, TIMEOUT, USER_AGENT
 from .medical import CLASSIFIER_VERSION, classify
 
-REQUEST_DELAY = 0.5     # seconds between requests, to go easy on the portal
 ORDER_KINDS = {1: "daily_order", 2: "judgement"}  # orderTypeId -> file name part
 RECHECK_AFTER = timedelta(days=7)  # a case with no next hearing date (disposed?) is looked at this often
 RECENT = timedelta(days=3)  # a hearing this recent with no order is asked about again every run

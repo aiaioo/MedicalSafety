@@ -10,6 +10,7 @@ Which states are followed is data, not code: states.json (see states()).
 """
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -18,6 +19,9 @@ from . import log, make_session
 API_URL = "https://e-jagriti.gov.in/services/master/master/v2/getCommissionDetailsByStateId"
 USER_AGENT = "Mozilla/5.0 (compatible; case-progress-crawler)"
 TIMEOUT = 60
+# Seconds each job waits between requests. The portal was tried at 1 to 5 requests a second (cause lists, December 2026)
+# with no errors or slowing; at 0.25 the daily crawl and a backfill running side by side stay under 5 together.
+REQUEST_DELAY = float(os.environ.get("EJAGRITI_DELAY", "0.25"))
 
 NATIONAL_COMMISSION = 1  # commissionTypeId
 STATE_COMMISSION = 2
