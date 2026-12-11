@@ -129,6 +129,7 @@
       const img = el("img", "thumbnail");
       img.draggable = false;
       img.alt = "";
+      img.loading = "lazy";
       img.src = data.imageBase.replace("__A__", encodeURIComponent(a.id)).replace("__I__", encodeURIComponent(a.thumbnail_image_id));
       card.appendChild(img);
     }
