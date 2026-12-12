@@ -111,11 +111,12 @@ class EJagritiConsumer(Court):
             log(f"{saved} cause lists {'would be ' if dry_run else ''}saved")
         finally:
             session.close()
-        return failures + self.download_case_details(dry_run)
+        return failures + self.download_case_details(dry_run, new_since=days[0].isoformat() if days else None)
 
-    def download_case_details(self, dry_run=False):
+    def download_case_details(self, dry_run=False, new_since=None):
         """Bring the status, history and orders of every case seen on a cause list up to date -- a new case in
         full, a known case only by what is new (courts/ejagriti_case.py). Returns the number of cases that failed.
+        A case never fetched whose latest list is before `new_since` is left to backfill_details.py.
         A batch of commissions at a time (analysis_consumer.commission_groups), so that the cases held in memory do not
         grow with the number of states."""
         from analysis_consumer import commission_groups  # a top-level module; imported late as it imports this package
@@ -126,7 +127,7 @@ class EJagritiConsumer(Court):
                 for ids in groups:
                     cases = tracked_cases(ids)
                     log(f"== case details of {len(cases)} cases ({state}, commissions {', '.join(ids)})")
-                    failures += downloader.sync_all(cases, dry_run)
+                    failures += downloader.sync_all(cases, dry_run, new_since)
                     del cases
             return failures
         except Exception as e:

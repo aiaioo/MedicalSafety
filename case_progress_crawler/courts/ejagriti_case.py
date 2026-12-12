@@ -131,7 +131,7 @@ def carried_over(old_status, old_history, status, history):
 
 
 def tracked_cases(commission_ids=None):
-    """{case number: {"respondents": [...], "complainants": [...], "case_type": ..., "listed_as": {...}}} for every consumer
+    """{case number: {"respondents": [...], "complainants": [...], "case_type": ..., "listed_as": {...}, "last_listed": "YYYY-MM-DD"}} for every consumer
     case that has appeared on a saved cause list (storage.iter_latest_cause_lists); a later list's parties replace an earlier one's.
     The case number is in its standard form (analysis_consumer.standard_number); "listed_as" holds the ways the lists
     wrote it, since the portal may know the case only by one of those. A case sent to a circuit bench stays under its
@@ -151,10 +151,12 @@ def tracked_cases(commission_ids=None):
                         "respondents": [r.get("respondant_name") or "" for r in c.get("respondantList") or []],
                         "complainants": [c2.get("complainant_name") or "" for c2 in c.get("complainantList") or []],
                         "case_type": c.get("caseTypeName") or "",
-                        "listed_as": cases.get(number, {}).get("listed_as", set()) | {listed}}
+                        "listed_as": cases.get(number, {}).get("listed_as", set()) | {listed},
+                        "last_listed": max(cause_list["date"], cases.get(number, {}).get("last_listed", ""))}
     for moved, old in transfers(cases).items():
         new = cases.pop(moved)
         cases[old] = {**new, "case_type": cases[old]["case_type"], "listed_as": cases[old]["listed_as"] | new["listed_as"],
+                      "last_listed": max(cases[old]["last_listed"], new["last_listed"]),
                       "moved_to": cases[old].get("moved_to", set()) | new["listed_as"]}
     return cases
 
@@ -459,16 +461,21 @@ class ConsumerCaseDownloader:
                                   "last_hearing": max(held) if held else None})
         return out
 
-    def sync_all(self, cases, dry_run=False):
+    def sync_all(self, cases, dry_run=False, new_since=None):
         """sync() each case that is due; `cases` is tracked_cases(). One case failing does not stop the rest.
+        With `new_since` ("YYYY-MM-DD"), a case never fetched is left to backfill_details.py unless it is on a list of
+        that day or later, so that a newly added state's history does not hold up the daily crawl.
         Returns the number of cases that had a failure."""
         case_numbers = sorted(cases)
         if not dry_run:
             relabelled = sum(self.relabel(number, cases[number]) for number in case_numbers)
             if relabelled:
                 log(f"case details: {relabelled} cases labelled again under the current rules")
-        failures = new = changed = idle = 0
+        failures = new = changed = idle = left = 0
         for number in case_numbers:
+            if new_since and cases[number]["last_listed"] < new_since and not self.persister.exists(number, "meta.json"):
+                left += 1
+                continue
             if not self.due(number):
                 idle += 1
                 continue
@@ -492,5 +499,5 @@ class ConsumerCaseDownloader:
                     new += 1
                 log(f"  {number}: saved {', '.join(result['saved'])}")
             time.sleep(REQUEST_DELAY)
-        log(f"case details: {len(case_numbers)} cases, {new} new, {changed} updated, {idle} not due, {failures} failed")
+        log(f"case details: {len(case_numbers)} cases, {new} new, {changed} updated, {idle} not due, {left} left to the backfill, {failures} failed")
         return failures
