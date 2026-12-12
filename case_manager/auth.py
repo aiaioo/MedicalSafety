@@ -33,7 +33,7 @@ import storage
 
 SESSION_COOKIE = "cm_session"
 KEY_SESSION_COOKIE = "cm_key_session"  # someone using secret keys without an account
-SESSION_LIFETIME = timedelta(days=14)
+SESSION_LIFETIME = timedelta(days=183)  # about six months from signing in
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 EMAIL_MAX_CHARS = 254
 PASSWORD_MIN_CHARS = 8
