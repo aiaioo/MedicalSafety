@@ -243,6 +243,7 @@ try { localStorage.setItem("lastSourceUrl", location.pathname + location.search)
     a.classList.remove("disabled");
     a.removeAttribute("aria-disabled");
     a.title = "Back to the last viewed report";
+    a.classList.add("glow-green");
   } else if (a && {{ 'true' if has_reports else 'false' }}) {
     // No report viewed yet, but the workspace has some: go to the list to pick one.
     a.innerHTML = "&laquo; Reports";
