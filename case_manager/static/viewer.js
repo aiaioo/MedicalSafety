@@ -76,7 +76,7 @@
     freehand: "Drag to draw a freehand line",
     blackout: "Drag to black out sensitive information",
     snippet: "Drag to extract a rectangular snippet",
-    text: "Drag to draw a text box (or click to place one), then type. Font and size: File > Page setup",
+    text: "Drag to draw a text box (or click to place one), then type; click a text box to edit it. Font and size: File > Page setup",
   };
 
   let mode = null; // null = idle/select mode; otherwise "rect" | "freehand" | "snippet" | "text" | "blackout"
@@ -910,9 +910,22 @@
       await saveAfterAddition(controller);
     }
 
+    // The topmost text box under the pointer, which the Text tool edits rather than drawing a new one over it.
+    function textAt(e) {
+      const [x, y] = clientToFrac(canvas, e.clientX, e.clientY);
+      return state.annotations.findLast((a) => a.kind === "text" && hitTestAnnotations(canvas, [a], x, y) === 0) || null;
+    }
+
     canvas.addEventListener("pointerdown", (e) => {
       if (!canEdit || e.button !== 0) return; // left/primary button only; right-click is handled via contextmenu
       setCurrentPage(pageNum);
+      if (mode === "text") {
+        controller.editClick = textAt(e);
+        if (controller.editClick) {
+          canvas.setPointerCapture(e.pointerId);
+          return; // opened on release: opened now, the press itself would take the focus off the editor
+        }
+      }
       if (mode === null) {
         const [x, y] = clientToFrac(canvas, e.clientX, e.clientY);
         const idx = hitTestAnnotations(canvas, state.annotations, x, y);
@@ -952,6 +965,11 @@
         return;
       }
       if (!controller.drawing) {
+        if (mode === "text" && canEdit) {
+          const a = textAt(e);
+          // An I-beam, lying the way the writing runs on screen.
+          canvas.style.cursor = !a ? "crosshair" : ((a.rot || 0) + canvas.turn) % 180 ? "vertical-text" : "text";
+        }
         if (mode === null) {
           const [x, y] = clientToFrac(canvas, e.clientX, e.clientY);
           const idx = hitTestAnnotations(canvas, state.annotations, x, y);
@@ -984,6 +1002,16 @@
     });
 
     canvas.addEventListener("pointerup", () => {
+      if (controller.editClick) {
+        const a = controller.editClick;
+        controller.editClick = null;
+        const index = state.annotations.indexOf(a); // closing another box's editor may have removed one
+        if (index >= 0) {
+          selected = { controller, index };
+          startEdit(a, false);
+        }
+        return;
+      }
       if (controller.drag) {
         const d = controller.drag;
         controller.drag = null;
@@ -1012,6 +1040,7 @@
       }
     });
     canvas.addEventListener("pointercancel", () => {
+      controller.editClick = null;
       if (controller.drag) Object.assign(controller.drag.a, controller.drag.orig);
       controller.drag = null;
       controller.liveRect = null;

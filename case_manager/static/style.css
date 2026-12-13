@@ -27,13 +27,17 @@ a.tag:hover { background: #d7deec; }
 
 #app { display: flex; flex-direction: column; width: 100%; height: 100vh; }
 
-/* The report editor's #docApp deliberately doesn't get #app's height:100vh
-   shell (see the .viewer-layout comment below) so a tall document scrolls
-   the whole page instead of clipping. The reports landing list has no such
-   document to protect, so it opts back in here -- without this its
-   .editor-container's grey background only reaches as far as the card grid
-   instead of filling the viewport like the documents landing page does. */
-#docApp.doc-app-landing { display: flex; flex-direction: column; width: 100%; height: 100vh; }
+/* The reports list and an open report both fill the window exactly, so that the title bar and toolbar
+   stay in reach: what scrolls is .editor-container beneath them (and the sidebar, on its own). */
+#docApp { display: flex; flex-direction: column; width: 100%; height: 100vh; height: 100dvh; }
+#docApp:not(.doc-app-landing) .viewer-layout { overflow: hidden; }
+/* Not stretched to the window's height: the page is as tall as its text and scrolls. */
+#docApp:not(.doc-app-landing) .editor-container { align-items: flex-start; }
+/* Too short a window (a phone on its side) to spare the room: the whole page scrolls instead. */
+@media (max-height: 500px) {
+  #docApp:not(.doc-app-landing) { height: auto; }
+  #docApp:not(.doc-app-landing) .viewer-layout { overflow: visible; }
+}
 
 .topbar {
   display: flex; align-items: center; justify-content: space-between;
@@ -139,9 +143,8 @@ a.tag:hover { background: #d7deec; }
    of sharing the row (see sidebar-swipe.js for the gesture). */
 @media (max-width: 780px) {
   .viewer-layout { position: relative; overflow: hidden; }
-  /* Fixed (viewport-relative), not absolute (ancestor-relative): the document
-     editor's root doesn't get the #app { height: 100vh } shell the source
-     viewer does, so .viewer-layout there is as tall as the whole scrollable
+  /* Fixed (viewport-relative), not absolute (ancestor-relative): in a short
+     window the report editor's .viewer-layout is as tall as the whole
      document, not just the visible screen -- an absolutely positioned
      sidebar would inherit that height and end up centered off-screen. */
   .sidebar {
