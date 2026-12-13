@@ -11,7 +11,7 @@
 {% if not doc_id %}
 <div id="app">
   <header class="docbar">
-    <a class="home-link docbar-lead" href="{{ url_for('index') }}" title="Home"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 7.5 8 2l6 5.5"/><path d="M3.5 6.5V14h9V6.5"/><path d="M6.5 14v-4h3v4"/></svg></a>
+    {% include "_home_nav.html" %}
     <a class="btn docbar-lead" href="{{ url_for('documents_view') }}">Reports</a>
     <div class="docbar-center"><span class="docbar-title">Documents</span>{% include "_cause_picker.html" %}</div>
     {% set owner_auto = true %}{% include "_owner_picker.html" %}
@@ -102,7 +102,7 @@
   <div class="app-head">
   <header class="topbar">
     <div class="doc-title">
-      <a href="{{ url_for('index') }}" title="Home"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 7.5 8 2l6 5.5"/><path d="M3.5 6.5V14h9V6.5"/><path d="M6.5 14v-4h3v4"/></svg></a>
+      {% include "_home_nav.html" %}
       <a class="btn disabled" id="lastReportLink" aria-disabled="true" title="No report viewed yet">&laquo; Last Report</a>
       <a class="btn ro-hide" href="{{ url_for('page_view', owner=owner_link_id) if owner_link_id else url_for('page_view') }}">Documents</a>
       <input id="titleInput" class="doc-name" type="text" placeholder="Untitled document" value="{{ doc_title }}">

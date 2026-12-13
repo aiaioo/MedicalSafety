@@ -196,6 +196,8 @@ a.tag:hover { background: #d7deec; }
 }
 .docbar a.btn.disabled { background: transparent; border: 1px dashed #c4c9d4; color: #a0a6b4; opacity: 0.7; }
 .docbar .home-link { color: #5f6368; font-size: 16px; text-decoration: none; }
+.home-nav { display: inline-flex; align-items: center; gap: 12px; flex-shrink: 0; }
+.home-nav .home-link { display: inline-flex; color: #5f6368; margin: 0; }
 .docbar-title {
   position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
   font-size: 16px; font-weight: 600; color: #1c1c1c; pointer-events: none;

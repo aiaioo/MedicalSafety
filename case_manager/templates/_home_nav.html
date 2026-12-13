@@ -1,0 +1,5 @@
+{# The globe (the public home page, for someone who is signed in) and the home icon ("/"). #}
+<span class="home-nav docbar-lead">
+  {%- if g.user %}<a class="home-link" href="{{ url_for('public_view') }}" title="Public site" aria-label="Public site"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M1.75 8h12.5"/><ellipse cx="8" cy="8" rx="2.75" ry="6.25"/></svg></a>{% endif -%}
+  <a class="home-link" href="{{ url_for('index') }}" title="Home" aria-label="Home"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 7.5 8 2l6 5.5"/><path d="M3.5 6.5V14h9V6.5"/><path d="M6.5 14v-4h3v4"/></svg></a>
+</span>

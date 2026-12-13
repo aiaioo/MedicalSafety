@@ -78,7 +78,7 @@
   /* Administrator's editing view (static/public-admin.js): the real public
      layout above, with edit affordances laid over it. */
   .public-home { display: inline-flex; align-items: center; }
-  .public-home-bar { padding: 16px 0 0; }
+  .public-home-bar { display: flex; gap: 8px; padding: 16px 0 0; }
   .pa-controls { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 16px 0 0; }
   .pa-buttons { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .pa-controls select { padding: 6px 8px; border: 1px solid #cfd4e0; border-radius: 6px; font: inherit; min-width: 220px; }
@@ -108,7 +108,7 @@
 <main class="public-page">
   <div class="pa-controls">
     <div class="pa-buttons">
-    <a class="btn public-home" href="{{ url_for('index') }}" title="Home" aria-label="Home"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 7.5 8 2l6 5.5"/><path d="M3.5 6.5V14h9V6.5"/><path d="M6.5 14v-4h3v4"/></svg></a>
+    <a class="btn public-home" href="{{ url_for('public_view') }}" title="Public site" aria-label="Public site"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M1.75 8h12.5"/><ellipse cx="8" cy="8" rx="2.75" ry="6.25"/></svg></a><a class="btn public-home" href="{{ url_for('index') }}" title="Home" aria-label="Home"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 7.5 8 2l6 5.5"/><path d="M3.5 6.5V14h9V6.5"/><path d="M6.5 14v-4h3v4"/></svg></a>
     <button type="button" class="btn" id="paAddWebsite">+ Add website</button>
     <button type="button" class="btn" id="paAddSection">+ Add section</button>
     </div>
@@ -168,7 +168,7 @@
 <script src="{{ url_for('static', filename='public-admin.js') }}"></script>
 {% else %}
 <main class="public-page">
-  {% if g.user and not g.user.is_guest %}<div class="public-home-bar"><a class="btn public-home" href="{{ url_for('index') }}" title="Home" aria-label="Home"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 7.5 8 2l6 5.5"/><path d="M3.5 6.5V14h9V6.5"/><path d="M6.5 14v-4h3v4"/></svg></a></div>{% endif %}
+  {% if g.user and not g.user.is_guest %}<div class="public-home-bar"><a class="btn public-home" href="{{ url_for('public_view') }}" title="Public site" aria-label="Public site"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M1.75 8h12.5"/><ellipse cx="8" cy="8" rx="2.75" ry="6.25"/></svg></a><a class="btn public-home" href="{{ url_for('index') }}" title="Home" aria-label="Home"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 7.5 8 2l6 5.5"/><path d="M3.5 6.5V14h9V6.5"/><path d="M6.5 14v-4h3v4"/></svg></a></div>{% endif %}
   <div class="public-flow">
     <div class="public-hero-col">
       <div class="public-hero">
