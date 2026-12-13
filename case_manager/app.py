@@ -1349,8 +1349,12 @@ def sanitize_annotations(raw, max_count=500, max_points=2000):
             if font not in TEXT_ANNOTATION_FONTS:
                 font = "Helvetica"
             size = min(72.0, max(4.0, size))
-            out.append({"kind": "text", "color": color, "x": x, "y": y, "w": w, "h": h,
-                        "text": text[:5000], "font": font, "size": size})
+            clean = {"kind": "text", "color": color, "x": x, "y": y, "w": w, "h": h,
+                     "text": text[:5000], "font": font, "size": size}
+            # The direction the text runs, clockwise in degrees: set when it was typed with the view turned.
+            if item.get("rot") in (90, 180, 270):
+                clean["rot"] = int(item["rot"])
+            out.append(clean)
     return out
 
 
@@ -1423,15 +1427,25 @@ def draw_annotations_on_page(page, annotations, page_rect):
             shape.finish(color=color, width=line_width * 0.5)
             inner = fitz.Rect(r.x0 + TEXT_ANNOTATION_PAD, r.y0 + TEXT_ANNOTATION_PAD,
                               r.x1 - TEXT_ANNOTATION_PAD, r.y1 - TEXT_ANNOTATION_PAD)
-            # A negative return means the text overflowed; grow the box downwards
-            # (the client normally already sized it to fit).
+            # A negative return means the text overflowed; grow the box "downwards" as
+            # the text sees it (the client normally already sized it to fit).
+            rot = a.get("rot", 0)
             for _ in range(20):
                 rc = shape.insert_textbox(
                     inner, a["text"], fontname=TEXT_ANNOTATION_FONTS[a["font"]], fontsize=a["size"],
-                    color=color, lineheight=TEXT_ANNOTATION_LINE_HEIGHT)
+                    color=color, lineheight=TEXT_ANNOTATION_LINE_HEIGHT,
+                    rotate=(360 - rot) % 360)  # PyMuPDF counts anticlockwise
                 if rc >= 0:
                     break
-                inner.y1 += a["size"] * TEXT_ANNOTATION_LINE_HEIGHT
+                grow = a["size"] * TEXT_ANNOTATION_LINE_HEIGHT
+                if rot == 90:
+                    inner.x0 -= grow
+                elif rot == 180:
+                    inner.y0 -= grow
+                elif rot == 270:
+                    inner.x1 += grow
+                else:
+                    inner.y1 += grow
     shape.commit()
 
 
@@ -4010,6 +4024,17 @@ def api_rotate_page(doc_id, page):
     return jsonify({"status": "ok", "rev": storage.get_document_rev(doc_id), "snippets_refreshed": refreshed})
 
 
+def turn_png(png, turn):
+    """`png` turned clockwise by `turn` (90 or 270 degrees): a snippet cut while the view of its page was
+    turned is kept that way up. Any other turn leaves it as it is."""
+    method = {90: Image.Transpose.ROTATE_270, 270: Image.Transpose.ROTATE_90}.get(turn)  # PIL counts anticlockwise
+    if method is None:
+        return png
+    out = io.BytesIO()
+    Image.open(io.BytesIO(png)).transpose(method).save(out, "PNG")
+    return out.getvalue()
+
+
 def refresh_page_snippets(doc_id, page, raw_type, raw_annotations):
     """Re-renders every snippet on this page against the page's current
     annotations, so the stored PNGs never show stale (edited or deleted)
@@ -4024,19 +4049,21 @@ def refresh_page_snippets(doc_id, page, raw_type, raw_annotations):
         for s in snippets:
             r = s["rect"]
             old = storage.read_snippet_bytes(doc_id, s["filename"])
+            turn = s["turn"]
 
-            def zoom_for(clip_width_pt, old=old):
+            def zoom_for(clip_width_pt, old=old, turn=turn):
                 # Keep the resolution the snippet was originally extracted at.
                 dpi = 300
                 if old and clip_width_pt > 0:
-                    dpi = max(72, min(round(Image.open(io.BytesIO(old)).width / clip_width_pt * 72), 900))
+                    size = Image.open(io.BytesIO(old)).size  # a turned snippet's page width runs down it
+                    dpi = max(72, min(round(size[1 if turn else 0] / clip_width_pt * 72), 900))
                 return dpi / 72
 
             png_bytes = _render_region_png(f, page, zoom_for, annotations, clip=(r["x"], r["y"], r["w"], r["h"]),
                                            load_bytes=lambda: _get_pdf_bytes(doc_id, raw_type, min_role="editor")[0])
             if png_bytes is None:
                 return 0
-            storage.replace_snippet_image(doc_id, s, bool(annotations), png_bytes)
+            storage.replace_snippet_image(doc_id, s, bool(annotations), turn_png(png_bytes, turn))
             refreshed += 1
     finally:
         f.close()
@@ -4068,6 +4095,7 @@ def api_create_snippet(doc_id, page):
     dpi = max(72, min(dpi, 900))
 
     annotations = sanitize_annotations(body.get("annotations"))
+    turn = body.get("turn") if body.get("turn") in (90, 270) else 0  # how the page's view was turned
 
     f, _ = _open_pdf(doc_id, raw_type, min_role="editor")
     try:
@@ -4078,8 +4106,9 @@ def api_create_snippet(doc_id, page):
     if png_bytes is None:
         raise DocumentError("Page out of range", 404)
 
-    entry = storage.create_snippet(doc_id, page, {"x": x, "y": y, "w": w, "h": h}, bool(annotations), png_bytes,
-                                  created_by=None if g.user.is_guest else g.user.id)
+    entry = storage.create_snippet(doc_id, page, {"x": x, "y": y, "w": w, "h": h}, bool(annotations),
+                                  turn_png(png_bytes, turn), created_by=None if g.user.is_guest else g.user.id,
+                                  turn=turn)
 
     result = dict(entry)
     result["url"] = url_for("api_snippet_file", doc_id=doc_id, filename=entry["filename"], type=raw_type)

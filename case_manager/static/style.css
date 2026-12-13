@@ -102,6 +102,8 @@ a.tag:hover { background: #d7deec; }
 /* auto margins centre a page narrower than the container but, unlike align-items: center, never push a
    zoomed-in page's left edge out of reach of the scrollbar. */
 .page-wrap { position: relative; flex-shrink: 0; margin-left: auto; margin-right: auto; }
+/* The page inside its wrap: viewer.js turns this when the view of a page is turned. */
+.page-sheet { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
 .page-wrap img.hires { position: absolute; width: auto; height: auto; pointer-events: none; }
 .zoom-group { display: inline-flex; align-items: center; gap: 2px; }
 .toolbar .zoom-group button { padding: 6px 10px; min-width: 32px; }

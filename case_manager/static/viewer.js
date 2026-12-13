@@ -173,14 +173,38 @@
     });
   });
 
+  // ---- quarter turns (degrees clockwise: 0, 90, 180, 270), all on fractions of a page ----
+  // A page can be turned on screen to read sideways print (see turnView). That is only a way of looking
+  // at it: annotations stay in the coordinates of the page as it is, and as it prints.
+  function turnPoint(x, y, deg) {
+    if (deg % 360 === 90) return [1 - y, x];
+    if (deg % 360 === 180) return [1 - x, 1 - y];
+    if (deg % 360 === 270) return [y, 1 - x];
+    return [x, y];
+  }
+
+  function turnRect(r, deg) {
+    const [ax, ay] = turnPoint(r.x, r.y, deg);
+    const [bx, by] = turnPoint(r.x + r.w, r.y + r.h, deg);
+    const sideways = deg % 180 !== 0;
+    return { x: Math.min(ax, bx), y: Math.min(ay, by), w: sideways ? r.h : r.w, h: sideways ? r.w : r.h };
+  }
+
+  function turnEdges(e, deg) {
+    const sides = [e.t, e.r, e.b, e.l];
+    const k = (deg % 360) / 90;
+    const [t, r, b, l] = sides.map((_, i) => sides[(i + 4 - k) % 4]);
+    return { t, r, b, l };
+  }
+
   // ---- pure geometry/drawing helpers, parametrized so every page's canvas can share them ----
   function clientToFrac(canvas, clientX, clientY) {
-    const rect = canvas.getBoundingClientRect();
+    const rect = canvas.getBoundingClientRect(); // of the page as it looks, turned or not
     let x = (clientX - rect.left) / rect.width;
     let y = (clientY - rect.top) / rect.height;
     x = Math.min(1, Math.max(0, x));
     y = Math.min(1, Math.max(0, y));
-    return [x, y];
+    return turnPoint(x, y, 360 - (canvas.turn || 0));
   }
 
   function distToSegment(px, py, x1, y1, x2, y2) {
@@ -338,13 +362,25 @@
     return d ? d.width : 595;
   }
 
-  // Word-wraps a.text to the box width; needH is the height (page fraction) the text needs.
+  // A text box written while its page was turned keeps the direction it was written in: a.rot, in
+  // degrees clockwise on the page. Its "frame" is the box as seen with the text upright.
+  const textFrame = (a) => turnRect(a, 360 - (a.rot || 0));
+  function setTextFrame(a, frame) {
+    const { x, y, w, h } = turnRect(frame, a.rot || 0);
+    Object.assign(a, { x, y, w, h });
+  }
+  // The frame's width and height in the units of a page that is width x height.
+  function textBoxSize(a, width, height) {
+    return (a.rot || 0) % 180 ? [a.h * height, a.w * width] : [a.w * width, a.h * height];
+  }
+
+  // Word-wraps a.text to the box width; needH is the height (fraction of the frame's page) the text needs.
   function textLayout(ctx, canvas, a, pageW) {
     const scale = canvas.width / pageW;
     const fontPx = a.size * scale;
     const pad = TEXT_PAD_PT * scale;
     ctx.font = `${fontPx}px ${TEXT_FONT_STACKS[a.font] || TEXT_FONT_STACKS.Helvetica}`;
-    const maxW = Math.max(1, a.w * canvas.width - 2 * pad);
+    const maxW = Math.max(1, textBoxSize(a, canvas.width, canvas.height)[0] - 2 * pad);
     const lines = [];
     for (const para of String(a.text).split("\n")) {
       let line = "";
@@ -369,12 +405,15 @@
       lines.push(line);
     }
     const lineH = fontPx * TEXT_LINE_HEIGHT;
-    return { lines, fontPx, lineH, pad, needH: (lines.length * lineH + 2 * pad) / canvas.height };
+    const pageH = (a.rot || 0) % 180 ? canvas.width : canvas.height;
+    return { lines, fontPx, lineH, pad, needH: (lines.length * lineH + 2 * pad) / pageH };
   }
 
   // Text boxes only ever grow downwards to fit their text.
   function ensureTextHeight(ctx, canvas, a, pageW) {
-    a.h = Math.max(a.h, textLayout(ctx, canvas, a, pageW).needH);
+    const need = textLayout(ctx, canvas, a, pageW).needH;
+    const frame = textFrame(a);
+    if (frame.h < need) setTextFrame(a, { ...frame, h: need });
   }
 
   function drawText(ctx, canvas, a, pageW, skipText) {
@@ -387,9 +426,14 @@
     const L = textLayout(ctx, canvas, a, pageW);
     ctx.fillStyle = a.color;
     ctx.textBaseline = "alphabetic";
+    const [boxW, boxH] = textBoxSize(a, canvas.width, canvas.height);
+    ctx.save();
+    ctx.translate(rx + (a.w * canvas.width) / 2, ry + (a.h * canvas.height) / 2);
+    ctx.rotate(((a.rot || 0) * Math.PI) / 180);
     L.lines.forEach((line, i) => {
-      ctx.fillText(line, rx + L.pad, ry + L.pad + i * L.lineH + (L.lineH - L.fontPx) / 2 + L.fontPx * 0.8);
+      ctx.fillText(line, -boxW / 2 + L.pad, -boxH / 2 + L.pad + i * L.lineH + (L.lineH - L.fontPx) / 2 + L.fontPx * 0.8);
     });
+    ctx.restore();
   }
 
   // Which edges of a text box (in canvas px) the point is on; none set = the body.
@@ -460,6 +504,11 @@
 
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d");
+    canvas.turn = state.turn || 0;
+
+    // The page itself (picture, drawing and text editor): turned as one when the view is.
+    const sheet = document.createElement("div");
+    sheet.className = "page-sheet";
 
     const deleteIcon = document.createElement("button");
     deleteIcon.type = "button";
@@ -476,8 +525,9 @@
     canvas.style.cursor = mode === null ? "default" : "crosshair";
 
     wrap.appendChild(label);
-    wrap.appendChild(img);
-    wrap.appendChild(canvas);
+    sheet.appendChild(img);
+    sheet.appendChild(canvas);
+    wrap.appendChild(sheet);
     wrap.appendChild(deleteIcon);
 
     const controller = {
@@ -513,10 +563,14 @@
       }
       if (selRect) {
         // Floating delete icon at the dotted box's top-right corner (CSS px, not canvas px).
-        const k = canvas.clientWidth / canvas.width || 1;
+        const sideways = canvas.turn % 180 !== 0;
+        const viewW = sideways ? canvas.clientHeight : canvas.clientWidth;
+        const viewH = sideways ? canvas.clientWidth : canvas.clientHeight;
+        const box = turnRect({ x: selRect[0] / canvas.width, y: selRect[1] / canvas.height,
+          w: selRect[2] / canvas.width, h: selRect[3] / canvas.height }, canvas.turn);
         const size = 22;
-        const left = Math.min(Math.max((selRect[0] + selRect[2]) * k - size / 2, 0), canvas.clientWidth - size);
-        const top = Math.max((selRect[1]) * k - size - 2, 0);
+        const left = Math.min(Math.max((box.x + box.w) * viewW - size / 2, 0), viewW - size);
+        const top = Math.max(box.y * viewH - size - 2, 0);
         deleteIcon.style.left = left + "px";
         deleteIcon.style.top = top + "px";
         deleteIcon.style.display = "block";
@@ -533,11 +587,20 @@
       const dims = pageDims[pageNum - 1];
       if (!dims) return;
       const targetW = Math.max(100, container.clientWidth - 40) * zoom;
-      const targetH = targetW * (dims.height / dims.width);
+      const turn = canvas.turn;
+      const sideways = turn % 180 !== 0;
+      const targetH = targetW * (sideways ? dims.width / dims.height : dims.height / dims.width);
       wrap.style.width = targetW + "px";
       wrap.style.height = targetH + "px";
-      canvas.style.width = targetW + "px";
-      canvas.style.height = targetH + "px";
+      // The sheet keeps the page's own shape and is turned about its centre to fill the wrap.
+      const sheetW = sideways ? targetH : targetW;
+      const sheetH = sideways ? targetW : targetH;
+      sheet.style.width = canvas.style.width = sheetW + "px";
+      sheet.style.height = canvas.style.height = sheetH + "px";
+      sheet.style.left = (targetW - sheetW) / 2 + "px";
+      sheet.style.top = (targetH - sheetH) / 2 + "px";
+      sheet.style.transform = turn ? `rotate(${turn}deg)` : "";
+      if (controller.editing) positionEditor();
     }
     controller.layout = layout;
 
@@ -590,7 +653,7 @@
           hiImg.className = "hires";
           hiImg.alt = "";
           hiImg.draggable = false;
-          wrap.insertBefore(hiImg, canvas);
+          sheet.insertBefore(hiImg, canvas);
         }
         hiImg.src = url;
         hiImg.style.left = want.x0 * 100 + "%";
@@ -652,10 +715,12 @@
       const a = controller.editing;
       const ta = controller.editor;
       const scale = (canvas.clientWidth / pageWidthPt(pageNum));
-      ta.style.left = a.x * canvas.clientWidth + "px";
-      ta.style.top = a.y * canvas.clientHeight + "px";
-      ta.style.width = a.w * canvas.clientWidth + "px";
-      ta.style.height = a.h * canvas.clientHeight + "px";
+      const [boxW, boxH] = textBoxSize(a, canvas.clientWidth, canvas.clientHeight);
+      ta.style.left = (a.x + a.w / 2) * canvas.clientWidth - boxW / 2 + "px";
+      ta.style.top = (a.y + a.h / 2) * canvas.clientHeight - boxH / 2 + "px";
+      ta.style.width = boxW + "px";
+      ta.style.height = boxH + "px";
+      ta.style.transform = a.rot ? `rotate(${a.rot}deg)` : "";
       ta.style.padding = TEXT_PAD_PT * scale + "px";
       ta.style.fontSize = a.size * scale + "px";
       ta.style.fontFamily = TEXT_FONT_STACKS[a.font] || TEXT_FONT_STACKS.Helvetica;
@@ -672,7 +737,7 @@
       controller.editor = ta;
       controller.editingNew = isNew;
       controller.editOrigText = a.text;
-      wrap.appendChild(ta);
+      sheet.appendChild(ta);
       positionEditor();
       ta.addEventListener("pointerdown", (e) => e.stopPropagation());
       ta.addEventListener("input", () => {
@@ -724,15 +789,14 @@
     }
 
     function createTextBox(r) {
-      const click = r.w < 0.01 || r.h < 0.01;
-      const w = click ? 0.25 : r.w;
+      const seen = turnRect(r, canvas.turn); // the box as it was dragged on screen
+      const click = seen.w < 0.01 || seen.h < 0.01;
+      const w = click ? 0.25 : seen.w;
       const a = {
         kind: "text",
         color: colorPicker.value,
-        x: Math.min(r.x, 1 - w),
-        y: r.y,
-        w,
-        h: click ? 0 : r.h,
+        ...turnRect({ x: Math.min(seen.x, 1 - w), y: seen.y, w, h: click ? 0 : seen.h }, 360 - canvas.turn),
+        ...(canvas.turn ? { rot: 360 - canvas.turn } : {}), // so that it reads upright as written
         text: "",
         font: textSettings.font,
         size: textSettings.size,
@@ -773,10 +837,15 @@
         a.y = y0;
         a.h = y1 - y0;
         // The box can't shrink below its text; dragging the top edge keeps the bottom anchored.
-        const need = a.kind === "text" ? textLayout(ctx, canvas, a, pageWidthPt(pageNum)).needH : 0;
-        if (a.h < need) {
-          if (ed.t && !ed.b) a.y = Math.max(0, y1 - need);
-          a.h = need;
+        if (a.kind === "text") {
+          const need = textLayout(ctx, canvas, a, pageWidthPt(pageNum)).needH;
+          const frame = textFrame(a);
+          if (frame.h < need) {
+            const e = turnEdges(ed, 360 - (a.rot || 0));
+            if (e.t && !e.b) frame.y = Math.max(0, frame.y + frame.h - need);
+            frame.h = need;
+            setTextFrame(a, frame);
+          }
         }
       }
       redraw();
@@ -890,9 +959,9 @@
           const rectEdges = a && a.kind === "rect" ? textEdgeHit(canvas, a, x * canvas.width, y * canvas.height) : null;
           canvas.style.cursor =
             a && a.kind === "text"
-              ? textEdgeCursor(textEdgeHit(canvas, a, x * canvas.width, y * canvas.height))
+              ? textEdgeCursor(turnEdges(textEdgeHit(canvas, a, x * canvas.width, y * canvas.height), canvas.turn))
               : rectEdges && (rectEdges.l || rectEdges.r || rectEdges.t || rectEdges.b)
-                ? textEdgeCursor(rectEdges)
+                ? textEdgeCursor(turnEdges(rectEdges, canvas.turn))
                 : idx >= 0 ? "pointer" : "default";
         }
         return;
@@ -965,6 +1034,12 @@
         hideContextMenu();
       }
     });
+
+    controller.turnBy = (deg) => {
+      canvas.turn = state.turn = (canvas.turn + deg) % 360;
+      layout();
+      redraw();
+    };
 
     controller.undo = function () {
       if (!state.annotations.length) return;
@@ -1052,6 +1127,7 @@
       controller.wrap.classList.toggle("current-page", p === currentPage);
     }
     updateSnippetGroupHighlight();
+    updateTurnButtons();
   }
 
   // ---- Prev/Next Annotation: order = page ascending, then creation order within the page
@@ -1431,17 +1507,20 @@
         c.setCanvasDpi(CANVAS_BASE_DPI);
         continue;
       }
-      const needDpi = (r.width * dpr * 72) / d.width;
+      const turn = c.canvas.turn;
+      const needDpi = (r.width * dpr * 72) / (turn % 180 ? d.height : d.width);
       c.setCanvasDpi(needDpi > CANVAS_BASE_DPI ? Math.min(CANVAS_MAX_DPI, Math.ceil(needDpi / 50) * 50) : CANVAS_BASE_DPI);
       if (needDpi <= BASE_DPI * 1.15) {
         c.setHiRes(null);
         continue;
       }
       const clamp = (v) => Math.min(1, Math.max(0, v));
-      const frac = (left, top, right, bottom) => ({
-        x0: clamp((left - r.left) / r.width), y0: clamp((top - r.top) / r.height),
-        x1: clamp((right - r.left) / r.width), y1: clamp((bottom - r.top) / r.height),
-      });
+      const frac = (left, top, right, bottom) => {
+        const x = clamp((left - r.left) / r.width), y = clamp((top - r.top) / r.height);
+        const seen = { x, y, w: clamp((right - r.left) / r.width) - x, h: clamp((bottom - r.top) / r.height) - y };
+        const p = turnRect(seen, 360 - turn);
+        return { x0: p.x, y0: p.y, x1: p.x + p.w, y1: p.y + p.h };
+      };
       const vis = frac(cr.left, cr.top, cr.right, cr.bottom);
       const want = frac(cr.left - cr.width / 2, cr.top - cr.height / 2, cr.right + cr.width / 2, cr.bottom + cr.height / 2);
       want.x0 = Math.floor(want.x0 * HI_GRID) / HI_GRID;
@@ -1788,6 +1867,28 @@
     }
   });
 
+  // Turns how the current page is shown by a quarter turn, to read sideways print. Nothing is saved or
+  // sent: the page prints and downloads as it was, and the turn is forgotten when the viewer is left.
+  // The view is only ever upright or a quarter turn either way: upside down is "Rotate Page 180°",
+  // which changes the page itself, so the two are never confused.
+  const viewTurn = (p, deg) => ((getState(p).turn || 0) + deg) % 360;
+  function updateTurnButtons() {
+    document.getElementById("turnLeftBtn").disabled = viewTurn(currentPage, 270) === 180;
+    document.getElementById("turnRightBtn").disabled = viewTurn(currentPage, 90) === 180;
+  }
+  function turnView(deg) {
+    const controller = mounted.get(currentPage); // the page in view, even if a note elsewhere is selected
+    if (!controller || viewTurn(currentPage, deg) === 180) return;
+    controller.turnBy(deg);
+    updateTurnButtons();
+    if (continuousMode && controller.wrap.getBoundingClientRect().top < container.getBoundingClientRect().top) {
+      controller.wrap.scrollIntoView({ block: "start" });
+    }
+    scheduleHiRes(0);
+  }
+  document.getElementById("turnLeftBtn").addEventListener("click", () => turnView(270));
+  document.getElementById("turnRightBtn").addEventListener("click", () => turnView(90));
+
   // Turns the current page upside down. Unsaved annotations are saved first, since the server turns the
   // saved ones along with the page; then the viewer reloads on the same page to show the new image.
   // The first click turns the button red ("✕ Confirm rotate 180°?", like Clear Page); a second click within
@@ -1910,7 +2011,8 @@
       const res = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ x: rect.x, y: rect.y, w: rect.w, h: rect.h, annotations: controller.state.annotations }),
+        body: JSON.stringify({ x: rect.x, y: rect.y, w: rect.w, h: rect.h, annotations: controller.state.annotations,
+          turn: controller.canvas.turn }),
       });
       if (!res.ok) throw new Error(await res.text());
       const result = await res.json();

@@ -291,11 +291,15 @@ def rotate_document_page(document_id: str, page: int, annotations: list) -> list
             a["points"] = [[1 - px, 1 - py] for px, py in a["points"]]
         else:
             a["x"], a["y"] = 1 - a["x"] - a["w"], 1 - a["y"] - a["h"]
+            if a.get("kind") == "text":
+                a["rot"] = (a.get("rot", 0) + 180) % 360  # the writing turns with the page
         turned.append(a)
     set_page_annotations(document_id, page, turned)
     with _cursor() as cur:
         cur.execute(
-            "UPDATE snippets SET rect_x = 1 - rect_x - rect_w, rect_y = 1 - rect_y - rect_h "
+            "UPDATE snippets SET rect_x = 1 - rect_x - rect_w, rect_y = 1 - rect_y - rect_h, "
+            # A snippet turned to be upright stays upright: its print now runs the other way on the page.
+            "turn = CASE WHEN turn = 0 THEN 0 ELSE (turn + 180) %% 360 END "
             "WHERE document_id = %s AND page_number = %s", (document_id, page))
         cur.execute("UPDATE documents SET rotation_rev = rotation_rev + 1 WHERE id = %s", (document_id,))
     return turned
@@ -542,7 +546,7 @@ def list_snippets(document_id: str, page: int | None = None, include_creator: bo
         cur.execute(
             """
             SELECT s.id, s.page_number, s.filename, s.rect_x, s.rect_y, s.rect_w, s.rect_h, s.annotated,
-                   s.created_at, u.email AS creator_email
+                   s.turn, s.created_at, u.email AS creator_email
             FROM snippets s LEFT JOIN users u ON u.id = s.created_by
             WHERE s.document_id = %s AND (%s::int IS NULL OR s.page_number = %s)
             ORDER BY s.created_at
@@ -557,6 +561,7 @@ def list_snippets(document_id: str, page: int | None = None, include_creator: bo
             "filename": r["filename"],
             "rect": {"x": r["rect_x"], "y": r["rect_y"], "w": r["rect_w"], "h": r["rect_h"]},
             "annotated": r["annotated"],
+            "turn": r["turn"],
             "created_at": _iso(r["created_at"]),
             **({"created_by_email": _dec_text(r["creator_email"])} if include_creator else {}),
         }
@@ -565,7 +570,7 @@ def list_snippets(document_id: str, page: int | None = None, include_creator: bo
 
 
 def create_snippet(document_id: str, page: int, rect: dict, annotated: bool, png_bytes: bytes,
-                   created_by: int | None = None) -> dict:
+                   created_by: int | None = None, turn: int = 0) -> dict:
     location = _document_location(document_id)
     if location is None:
         raise StorageError(f"No document with id {document_id!r}")
@@ -586,17 +591,17 @@ def create_snippet(document_id: str, page: int, rect: dict, annotated: bool, png
             cur.execute(
                 """
                 INSERT INTO snippets (id, document_id, page_number, filename, rect_x, rect_y, rect_w, rect_h,
-                                       annotated, created_at, created_by)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                                       annotated, created_at, created_by, turn)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """,
                 (snippet_id, document_id, page, filename, rect["x"], rect["y"], rect["w"], rect["h"],
-                 annotated, created_at, created_by),
+                 annotated, created_at, created_by, turn),
             )
     except BaseException:
         get_storage_backend().delete(key)
         raise
     return {"id": snippet_id, "page": page, "filename": filename, "rect": rect, "annotated": annotated,
-            "created_at": created_at}
+            "turn": turn, "created_at": created_at}
 
 
 def replace_snippet_image(document_id: str, snippet: dict, annotated: bool, png_bytes: bytes) -> None:

@@ -35,6 +35,18 @@ the app once resolved.
   *theoretically* exist as both a PDF and a Word source, and because storage paths keep
   the two universes separate (`<id>__pdf` vs `<id>__docx`).
 
+## Turning the view of a page
+
+The two 90° buttons turn how the current page is *shown*, for sideways print. Nothing is saved or sent:
+the turn lives in memory (`pageState.turn`) and is gone on reload, unlike "Rotate Page 180°", which
+changes the PDF. The view is only upright or 90° either way, never 180°, so that upside down always
+means the saved rotation. The page's picture, canvas and text editor sit in one `.page-sheet` that is turned with
+CSS, so annotation coordinates stay those of the unturned page; only pointer positions, the hi-res clip
+and the delete icon convert between the two. A text box typed while turned stores `rot` (90/180/270,
+clockwise) so that it prints running the same way as the sideways print it was written beside. A snippet
+(or Rectangle) cut from a turned view is saved turned the same way, so it is upright: `snippets.turn`
+records it for re-rendering, and "Rotate Page 180°" adds 180 to it so that it stays upright.
+
 ## Routes
 
 | Route | Method | Purpose |
