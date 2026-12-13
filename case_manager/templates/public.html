@@ -127,6 +127,7 @@
   {# The same case tracker search box and "At a glance" analyses the other signed-in users see below the hero. #}
   <div class="public-case-tracker ct ct-public">
     <form method="get" action="{{ url_for('case_tracker.home') }}" class="search">
+      <input type="hidden" name="state" value="{{ case_tracker.state }}">{# search the state the drop-down shows, not the tracker's remembered one #}
       <input type="search" name="q" autocomplete="off" data-suggest placeholder="Search court cases by party, case number, hospital or advocate" aria-label="Search court cases">
       <button type="submit">Search</button>
     </form>
@@ -184,6 +185,7 @@
     <div class="public-hero-col public-case-tracker ct ct-public">
       {% if g.user and not g.user.is_guest %}
       <form method="get" action="{{ url_for('case_tracker.home') }}" class="search">
+        <input type="hidden" name="state" value="{{ case_tracker.state }}">{# search the state the drop-down shows, not the tracker's remembered one #}
         <input type="search" name="q" autocomplete="off" data-suggest placeholder="Search court cases by party, case number, hospital or advocate" aria-label="Search court cases">
         <button type="submit">Search</button>
       </form>
@@ -269,7 +271,7 @@
       clearTimeout(timer);
       timer = setTimeout(async () => {
         try {
-          const r = await fetch('{{ url_for("case_tracker.suggest") }}?q=' + encodeURIComponent(box.value));
+          const r = await fetch('{{ url_for("case_tracker.suggest") }}?' + new URLSearchParams({q: box.value, state: box.form.elements.state.value}));
           if (r.ok) list.replaceChildren(...(await r.json()).map(v => Object.assign(document.createElement('option'), {value: v})));
         } catch (e) {}
       }, 150);
