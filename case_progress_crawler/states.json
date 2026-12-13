@@ -64,6 +64,14 @@
     {"state": "Assam", "state_id": 18, "capital": "Guwahati",
      "council": {"name": "Assam Council of Medical Registration", "url": "https://acmr.in/", "checked": "December 2026", "verdict": "This Council is opaque.", "finding": "Its website publishes no list of the complaints it receives or its hearings, only notices removing names from its register or restoring them."}},
     {"state": "Haryana", "state_id": 6, "capital": "Panchkula",
-     "council": {"name": "Haryana Medical Council", "url": "https://haryanamedicalcouncil.org/", "checked": "December 2026", "verdict": "This Council is opaque.", "finding": "Its website offers a complaint form, but publishes no list of the complaints it receives, its hearings or the outcomes."}}
+     "council": {"name": "Haryana Medical Council", "url": "https://haryanamedicalcouncil.org/", "checked": "December 2026", "verdict": "This Council is opaque.", "finding": "Its website offers a complaint form, but publishes no list of the complaints it receives, its hearings or the outcomes."}},
+    {"state": "Punjab", "state_id": 3, "capital": "Chandigarh", "spellings": {"Malerkolta": "Malerkotla", "Sas Nagar Mohali": "SAS Nagar Mohali"}},
+    {"state": "Uttarakhand", "state_id": 5, "capital": "Dehradun", "spellings": {"Rudrapyag": "Rudraprayag"},
+     "council": {"name": "Uttarakhand Medical Council", "url": "https://www.ukmedicalcouncil.org/", "checked": "December 2026", "verdict": "This Council is opaque.", "finding": "Its website takes complaints online, but publishes no list of the complaints it receives, its hearings or the outcomes."}},
+    {"state": "Himachal Pradesh", "state_id": 2, "capital": "Shimla", "spellings": {"Lahul & Spiti": "Lahaul & Spiti"},
+     "council": {"name": "Himachal Pradesh Medical Council", "url": "https://www.hpsmc.org/", "checked": "December 2026", "verdict": "This Council is opaque.", "finding": "Its website publishes no list of the complaints it receives, its hearings or the outcomes."}},
+    {"state": "Tripura", "state_id": 16, "capital": "Agartala", "capital_pattern": "west tripura",
+     "council": {"name": "Tripura State Medical Council", "url": "https://tsmc.tripura.gov.in/", "checked": "December 2026", "verdict": "This Council is opaque.", "finding": "Its website publishes no list of the complaints it receives, its hearings or the outcomes."}},
+    {"state": "Meghalaya", "state_id": 17, "capital": "Shillong", "capital_pattern": "east khasi", "spellings": {"Jainita Hills": "Jaintia Hills"}}
   ]
 }
