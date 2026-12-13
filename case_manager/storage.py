@@ -2208,8 +2208,18 @@ def create_session(user_id: int, token_hash: str, expires_at: datetime) -> None:
 
 def get_session_user(token_hash: str) -> dict | None:
     """{"id", "email", "password_hash"} of the user a still-unexpired
-    session belongs to, else None."""
+    session belongs to, else None. Also notes that they were just active, at
+    most once a minute so that most requests write nothing."""
     with _cursor() as cur:
+        cur.execute(
+            """
+            UPDATE users u SET last_active_at = now()
+            FROM user_sessions s
+            WHERE s.token_hash = %s AND s.expires_at > now() AND u.id = s.user_id
+              AND (u.last_active_at IS NULL OR u.last_active_at < now() - interval '1 minute')
+            """,
+            (token_hash,),
+        )
         cur.execute(
             """
             SELECT u.id, u.email, u.password_hash, u.show_advanced, u.is_admin, u.is_content_creator, u.email_verified_at
@@ -2853,13 +2863,16 @@ def unlink_from(kind: str, object_id: str, target_kind: str, target_id: str) -> 
 # ---------------------------------------------------------------------------
 
 def _disk_usage_bytes(storage_dir: str) -> int | None:
-    """Total bytes on disk under this user's storage folder, or None if the
-    active backend isn't local disk (e.g. S3 -- there's no cheap way to sum
-    an object store's sizes here, so the admin page just shows "n/a")."""
+    """Total bytes on disk (encrypted files, as stored) under this user's
+    storage/<storage_dir>/ folder, or None if the active backend isn't local
+    disk (e.g. S3 -- there's no cheap way to sum an object store's sizes here,
+    so the admin page just shows "n/a")."""
     backend = get_storage_backend()
+    # get_storage_backend() always wraps the real backend in EncryptedStorage.
+    backend = getattr(backend, "inner", backend)
     if not isinstance(backend, LocalFilesystemStorage):
         return None
-    root = backend.root / storage_dir
+    root = backend.root / "storage" / storage_dir
     if not root.is_dir():
         return 0
     return sum(f.stat().st_size for f in root.rglob("*") if f.is_file())
@@ -2867,13 +2880,13 @@ def _disk_usage_bytes(storage_dir: str) -> int | None:
 
 def admin_list_users() -> list[dict]:
     """Every user, oldest first, with {"id", "email", "is_admin",
-    "is_content_creator", "created_at", "causes", "cases", "allegations",
+    "is_content_creator", "created_at", "last_active_at", "causes", "cases", "allegations",
     "documents", "reports", "disk_usage_bytes"} -- the counts are of objects
     this user owns (not merely shared with them), matching list_owned_objects."""
     with _cursor() as cur:
         cur.execute(
             """
-            SELECT u.id, u.email, u.is_admin, u.is_content_creator, u.storage_dir, u.created_at,
+            SELECT u.id, u.email, u.is_admin, u.is_content_creator, u.storage_dir, u.created_at, u.last_active_at,
                    (SELECT count(*) FROM user_causes uc WHERE uc.user_id = u.id AND uc.role = 'owner') AS causes,
                    (SELECT count(*) FROM user_cases uc WHERE uc.user_id = u.id AND uc.role = 'owner') AS cases,
                    (SELECT count(*) FROM user_allegations ua WHERE ua.user_id = u.id AND ua.role = 'owner') AS allegations,
@@ -2887,7 +2900,7 @@ def admin_list_users() -> list[dict]:
     return [
         {
             "id": r["id"], "email": _dec_text(r["email"]), "is_admin": r["is_admin"], "is_content_creator": r["is_content_creator"],
-            "created_at": _iso(r["created_at"]),
+            "created_at": _iso(r["created_at"]), "last_active_at": _iso(r["last_active_at"]),
             "causes": r["causes"], "cases": r["cases"], "allegations": r["allegations"],
             "documents": r["documents"], "reports": r["reports"],
             "disk_usage_bytes": _disk_usage_bytes(r["storage_dir"]),

@@ -64,7 +64,7 @@
   window.addEventListener("hashchange", () => showTab(location.hash.slice(1)));
 
   // ---------------------------------------------------------------------
-  // Users: disk usage formatting + role toggles
+  // Users: last-active and disk usage formatting + role toggles
   // ---------------------------------------------------------------------
   function fmtBytes(n) {
     if (n === 0) return "0 B";
@@ -77,8 +77,28 @@
     return n.toFixed(i === 0 ? 0 : 1) + " " + units[i];
   }
 
+  // "Active now" allows for the server noting activity only once a minute.
+  function fmtLastActive(when) {
+    const minutes = Math.floor((Date.now() - when) / 60000);
+    const ago = (n, unit) => n + " " + unit + (n === 1 ? "" : "s") + " ago";
+    if (minutes < 5) return "Active now";
+    if (minutes < 60) return ago(minutes, "minute");
+    if (minutes < 24 * 60) return ago(Math.floor(minutes / 60), "hour");
+    return ago(Math.floor(minutes / (24 * 60)), "day");
+  }
+
+  $$("#usersTableBody td[data-last-active]").forEach((cell) => {
+    if (!cell.dataset.lastActive) {
+      cell.textContent = "not recorded";
+      return;
+    }
+    const when = new Date(cell.dataset.lastActive);
+    cell.textContent = fmtLastActive(when);
+    cell.title = when.toLocaleString();
+  });
+
   $$("#usersTableBody tr").forEach((row) => {
-    const cell = $$("td", row)[7];
+    const cell = $("td[data-disk-bytes]", row);
     const raw = cell.dataset.diskBytes;
     cell.textContent = raw === "" ? "n/a" : fmtBytes(Number(raw));
   });

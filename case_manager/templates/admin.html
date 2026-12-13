@@ -57,7 +57,7 @@
     <table class="admin-users">
       <thead>
         <tr>
-          <th>Email</th><th>Joined</th>
+          <th>Email</th><th>Joined</th><th>Last active</th>
           <th>Causes</th><th>Cases</th><th>Allegations</th><th>Documents</th><th>Reports</th><th>Disk used</th>
           <th>Admin</th><th>Content creator</th>
         </tr>
@@ -67,6 +67,7 @@
         <tr data-user-id="{{ u.id }}">
           <td class="email-col">{{ u.email }}</td>
           <td>{{ u.created_at[:10] }}</td>
+          <td data-last-active="{{ u.last_active_at or '' }}">&mdash;</td>
           <td>{{ u.causes }}</td>
           <td>{{ u.cases }}</td>
           <td>{{ u.allegations }}</td>
