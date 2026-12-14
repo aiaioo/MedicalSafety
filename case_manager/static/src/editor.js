@@ -14,8 +14,9 @@ import { ParagraphSpacing, hasStandardSpacing, tightenParagraphs } from "./parag
 import { handleTabCharacter } from "./tabKey.js";
 import { Link } from "@tiptap/extension-link";
 import { setupLinkAndImage } from "./linkImage.js";
-import { Fragment } from "@tiptap/pm/model";
-import { ResizableImage, SnippetRef, SnippetRefGroups, setSelectedImageAlign, isImageSelected, setSnippetRefs, snippetSource } from "./resizableImage.js";
+import { Fragment, Slice } from "@tiptap/pm/model";
+import { dropPoint } from "@tiptap/pm/transform";
+import { ResizableImage, SnippetRef, SnippetRefGroups, setSelectedImageAlign, isImageSelected, setSnippetRefs, snippetSource, refKey } from "./resizableImage.js";
 import {
   OrderedList,
   ListItem,
@@ -936,6 +937,7 @@ import { TableTools, setupTableToolbar, handleTableTab } from "./tableTools.js";
     content: "",
     editorProps: {
       attributes: { class: "tiptap-content" },
+      handleDrop: (view, event) => dropSnippet(view, event),
     },
     onUpdate: () => { markDirty(); try { localizeForeignImages(); } catch (e) { /* editor not ready yet */ } },
     onCreate: () => {
@@ -1422,6 +1424,7 @@ import { TableTools, setupTableToolbar, handleTableTab } from "./tableTools.js";
       if (!res.ok) throw new Error(await res.text());
       dirty = false;
       setStatus("Saved");
+      savedRefKeys = refKeysIn(payload.doc);
       refreshSnippetRefs();
     } finally {
       saving = false;
@@ -1644,15 +1647,26 @@ import { TableTools, setupTableToolbar, handleTableTab } from "./tableTools.js";
     }
   }
 
+  // The snippets in the report as last saved. The server annexes them on save,
+  // so only for these does its answer say whether one is in the annexure.
+  let savedRefKeys = new Set();
+  function refKeysIn(node, keys = new Set()) {
+    const source = node.attrs && snippetSource(node.attrs.src);
+    if (source) keys.add(refKey(source));
+    (node.content || []).forEach((child) => refKeysIn(child, keys));
+    return keys;
+  }
+
   // Annexure references show the annexure's current numbering, so refetch it
   // on load, after a save (the saved snippets decide which documents are
   // annexed) and whenever the user comes back from the Annexures page.
   async function refreshSnippetRefs() {
+    const asked = savedRefKeys; // as of this request; a later save may add more
     try {
       const res = await fetch(`${reportUrl}/annexure/refs`);
       if (res.ok) {
         const data = await res.json();
-        setSnippetRefs(data, document.getElementById("annexureLink")?.href);
+        setSnippetRefs(data, document.getElementById("annexureLink")?.href, asked);
         await loadAnnexedDocs(data.meta || {});
       }
     } catch (e) {
@@ -1744,10 +1758,10 @@ import { TableTools, setupTableToolbar, handleTableTab } from "./tableTools.js";
   }));
   if (!canEdit) insertStyleInputs.forEach((el) => { el.disabled = true; }); // it only restyles the report's snippets
 
-  // Puts a snippet image (or its reference) into the report in the chosen
-  // style. `rect` is the snippet's fractional rect on its page (default the
-  // whole page); `scale` shrinks it from its physical size.
-  function insertSnippet(url, alt, pageInfo, rect, scale = 1) {
+  // The attributes of a snippet entering the report, in the chosen style.
+  // `rect` is the snippet's fractional rect on its page (default the whole
+  // page); `scale` shrinks it from its physical size.
+  function snippetAttrs(url, alt, pageInfo, rect, scale = 1) {
     const attrs = { src: url, alt };
     // Snippet PNGs are rasterized at a fixed export DPI (300, see
     // api_create_snippet in app.py) that's higher than the ~150dpi a
@@ -1762,9 +1776,20 @@ import { TableTools, setupTableToolbar, handleTableTab } from "./tableTools.js";
       attrs.height = Math.round(rect.h * pageInfo.height * PT_TO_PX * scale);
     }
     attrs.refStyle = insertStyle();
+    return attrs;
+  }
+
+  // An inline reference node; it keeps the size for a later switch to an image.
+  function snippetRefContent({ src, alt, width, height }) {
+    return { type: "snippetRef", attrs: { src, alt, width, height } };
+  }
+
+  // Puts a snippet image (or its reference) into the report at the cursor.
+  function insertSnippet(url, alt, pageInfo, rect, scale) {
+    const attrs = snippetAttrs(url, alt, pageInfo, rect, scale);
     if (attrs.refStyle === "reference") {
       // Inline, so the reference can sit within a line of text.
-      editor.chain().focus().insertContent({ type: "snippetRef", attrs: { src: url, alt, width: attrs.width, height: attrs.height } }).run();
+      editor.chain().focus().insertContent(snippetRefContent(attrs)).run();
     } else {
       // Inserting a block image mid-paragraph splits the paragraph; note
       // which sides had text so "Only reference" can rejoin them.
@@ -1775,6 +1800,29 @@ import { TableTools, setupTableToolbar, handleTableTab } from "./tableTools.js";
       }
       editor.chain().focus().setImage(attrs).run();
     }
+  }
+
+  // A snippet card's image dragged into the report gets the same size and style
+  // as with Insert. (The browser's own drop would carry no size, showing the
+  // PNG at its raw 300 DPI pixel size.)
+  const SNIPPET_DRAG_TYPE = "application/x-report-snippet";
+
+  function dropSnippet(view, event) {
+    const data = event.dataTransfer && event.dataTransfer.getData(SNIPPET_DRAG_TYPE);
+    if (!data) return false; // anything else drops as usual
+    event.preventDefault();
+    const at = view.posAtCoords({ left: event.clientX, top: event.clientY });
+    if (!at) return true;
+    const { url, alt, pageInfo, rect } = JSON.parse(data);
+    const attrs = snippetAttrs(url, alt, pageInfo, rect);
+    const node = view.state.schema.nodeFromJSON(
+      attrs.refStyle === "reference" ? snippetRefContent(attrs) : { type: "image", attrs });
+    // A block image lands between blocks rather than splitting the one under the pointer.
+    const point = dropPoint(view.state.doc, at.pos, new Slice(Fragment.from(node), 0, 0));
+    const pos = point == null ? at.pos : point;
+    editor.chain().focus().insertContentAt(pos, node.toJSON()).run();
+    markDirty();
+    return true;
   }
 
   // Annexed documents: pick a range of each one's annexure pages (labelled
@@ -1941,6 +1989,10 @@ import { TableTools, setupTableToolbar, handleTableTab } from "./tableTools.js";
             <a class="tag" href="${annotationUrl}" title="Open page ${s.page} in annotations">${label} &middot; p${s.page}</a>
             <button type="button" class="insert-snippet" title="Inserts a visual (image) or textual reference to this snippet into the report, as chosen under Snippet style">&lt;&lt; Insert</button>
           </div>`;
+        card.querySelector("img").addEventListener("dragstart", (e) => {
+          e.dataTransfer.setData(SNIPPET_DRAG_TYPE, JSON.stringify(
+            { url: s.url, alt: `${label} from page ${s.page}`, pageInfo: pages[s.page - 1], rect: s.rect }));
+        });
         card.querySelector(".insert-snippet").addEventListener("click", () => {
           insertSnippet(s.url, `${label} from page ${s.page}`, pages[s.page - 1], s.rect);
           markDirty();
@@ -1981,6 +2033,7 @@ import { TableTools, setupTableToolbar, handleTableTab } from "./tableTools.js";
       if (data.doc && data.doc.type === "doc") loadChain.setContent(data.doc);
       else loadChain.setContent(data.html || "");
       loadChain.run();
+      savedRefKeys = refKeysIn(editor.getJSON());
       const combo = data.source_doc ? `${data.source_doc}|${data.source_type}` : "";
       sourceSelect.value = combo;
       if (sourceSelect.value !== combo) sourceSelect.value = "";

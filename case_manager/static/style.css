@@ -416,7 +416,7 @@ a.tag:hover { background: #d7deec; }
 .editor .tiptap-content .list-marker { display: inline-block; min-width: 1.6em; margin-right: 0.3em; text-align: right; }
 /* A snippet image is rendered by a ProseMirror NodeView (see
    static/src/resizableImage.js) as <span class="img-wrap"><img
-   class="doc-snippet">, plus four resize-handle spans>. Unlike the old
+   class="doc-snippet"> in a .img-frame with its resize handles. Unlike the old
    contenteditable editor -- where a wrapper element got left behind
    because native image drag detaches only the bare <img> node (see the old
    static/document.js's cleanLegacyDocFigures comment for the full history)
@@ -433,6 +433,9 @@ a.tag:hover { background: #d7deec; }
 .editor .tiptap-content .img-wrap.img-wrap-page {
   display: inline-block; vertical-align: top; margin: 8px 8px 8px 0;
 }
+.editor .tiptap-content .img-wrap .img-frame {
+  display: block; position: relative; width: fit-content;
+}
 .editor .tiptap-content .img-wrap img.doc-snippet {
   display: block; border: 1px solid #e0e2e8;
 }
@@ -440,14 +443,26 @@ a.tag:hover { background: #d7deec; }
   outline: 2px solid #2266dd; outline-offset: 1px;
 }
 
-/* Resize handles: absolutely positioned within their own .img-wrap (a
-   `position: relative` NodeView wrapper -- see resizableImage.js), shown on
-   hover/selection rather than always visible. */
+/* Resize handles: absolutely positioned on the corners and edges of the
+   image's .img-frame (see resizableImage.js), shown on hover/selection
+   rather than always visible. */
 .editor .tiptap-content .img-wrap .resize-handle {
   position: absolute; width: 10px; height: 10px; margin: -5px;
   background: #2266dd; border: 1px solid white; border-radius: 2px;
-  display: none;
+  display: none; touch-action: none;
 }
+/* Edges: a strip along the whole side, seen only while the pointer is on it. */
+.editor .tiptap-content .img-wrap .resize-edge { margin: 0; border: 0; border-radius: 0; background: transparent; }
+.editor .tiptap-content .img-wrap .resize-edge:hover,
+.editor .tiptap-content .img-wrap .resize-edge:active { background: rgba(34, 102, 221, 0.5); }
+.editor .tiptap-content .img-wrap .resize-handle-n,
+.editor .tiptap-content .img-wrap .resize-handle-s { left: 0; width: 100%; height: 8px; cursor: ns-resize; }
+.editor .tiptap-content .img-wrap .resize-handle-e,
+.editor .tiptap-content .img-wrap .resize-handle-w { top: 0; width: 8px; height: 100%; cursor: ew-resize; }
+.editor .tiptap-content .img-wrap .resize-handle-n { top: -4px; }
+.editor .tiptap-content .img-wrap .resize-handle-s { bottom: -4px; }
+.editor .tiptap-content .img-wrap .resize-handle-e { right: -4px; }
+.editor .tiptap-content .img-wrap .resize-handle-w { left: -4px; }
 .editor .tiptap-content .img-wrap .resize-handle-nw { top: 0; left: 0; cursor: nwse-resize; }
 .editor .tiptap-content .img-wrap .resize-handle-ne { top: 0; right: 0; cursor: nesw-resize; }
 .editor .tiptap-content .img-wrap .resize-handle-sw { bottom: 0; left: 0; cursor: nesw-resize; }

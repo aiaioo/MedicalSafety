@@ -26,7 +26,9 @@ import { Image as BaseImage } from "@tiptap/extension-image";
 // follows the annexure as it changes; the server resolves it the same way
 // on export.
 const MISSING_REF = "[not in annexure]";
+const PENDING_REF = "\u2026"; // the server hasn't answered for this snippet yet
 let refs = {};
+let answered = new Set(); // "docId/page" of the snippets `refs` answers for
 let refMeta = {};
 let annexureUrl = "";
 const views = new Set();
@@ -39,12 +41,23 @@ export function snippetSource(src) {
 }
 
 // `next` is {texts: {docId: {page: text}}, meta: {docId: {label, order, pages: {page: {pos, number}}}}}.
-export function setSnippetRefs(next, annexureHref) {
+// `asked` holds the refKeys of the snippets in the saved report the server was
+// asked about: only one of those can be called missing from the annexure.
+export function setSnippetRefs(next, annexureHref, asked) {
+  answered = asked;
   refs = (next && next.texts) || {};
   refMeta = (next && next.meta) || {};
   if (annexureHref) annexureUrl = annexureHref;
   views.forEach((render) => render());
   refListeners.forEach((fn) => fn());
+}
+
+export function refKey({ docId, page }) {
+  return `${docId}/${page}`;
+}
+
+function refText(source) {
+  return (refs[source.docId] || {})[source.page] || (answered.has(refKey(source)) ? MISSING_REF : PENDING_REF);
 }
 
 // Where a reference points: the document's annotation page, at that page. Null if unknown.
@@ -266,6 +279,7 @@ function applyWrapperAttrs(wrapper, img, attrs) {
   const source = snippetSource(attrs.src);
   const style = source && (attrs.refStyle === "both" || attrs.refStyle === "reference") ? attrs.refStyle : "image";
   img.style.display = style === "reference" ? "none" : "";
+  img.parentElement.style.display = img.style.display; // no resize handles without an image
   wrapper.classList.toggle("img-wrap-ref-only", style === "reference");
   // Whole annexed pages sit side by side, as many as fit a line.
   wrapper.classList.toggle("img-wrap-page", /\/p\d+_page\.png$/.test((attrs.src || "").split("?")[0]));
@@ -280,11 +294,11 @@ function applyWrapperAttrs(wrapper, img, attrs) {
   }
   const caption = wrapper.querySelector(".snippet-ref");
   if (caption) {
-    const text = style === "image" ? "" : (refs[source.docId] || {})[source.page] || MISSING_REF;
+    const text = style === "image" ? "" : refText(source);
     caption.style.display = text ? "" : "none";
     caption.textContent = text;
     caption.classList.toggle("missing", text === MISSING_REF);
-    if (text && text !== MISSING_REF) markRef(caption, source.docId, source.page);
+    if (text && text !== MISSING_REF && text !== PENDING_REF) markRef(caption, source.docId, source.page);
     else caption.classList.remove("snippet-ref-clickable");
   }
 
@@ -301,7 +315,8 @@ function applyWrapperAttrs(wrapper, img, attrs) {
   }
 }
 
-const RESIZE_CORNERS = ["nw", "ne", "sw", "se"];
+// Edges first, so the corner handles sit on top of their ends.
+const RESIZE_HANDLES = ["n", "e", "s", "w", "nw", "ne", "sw", "se"];
 const MIN_SIZE = 24;
 
 export const ResizableImage = BaseImage.extend({
@@ -349,9 +364,13 @@ export const ResizableImage = BaseImage.extend({
       const wrapper = document.createElement("span");
       wrapper.className = "img-wrap";
 
+      // The handles go round the image alone, not the reference below it.
+      const frame = document.createElement("span");
+      frame.className = "img-frame";
+      wrapper.appendChild(frame);
       const img = document.createElement("img");
       img.className = "doc-snippet";
-      wrapper.appendChild(img);
+      frame.appendChild(img);
       const caption = document.createElement("span");
       caption.className = "snippet-ref";
       wrapper.appendChild(caption);
@@ -360,32 +379,42 @@ export const ResizableImage = BaseImage.extend({
       views.add(render);
 
       const handles = {};
-      RESIZE_CORNERS.forEach((corner) => {
+      RESIZE_HANDLES.forEach((side) => {
         const h = document.createElement("span");
-        h.className = `resize-handle resize-handle-${corner}`;
-        h.addEventListener("pointerdown", (e) => startResize(e, corner));
-        wrapper.appendChild(h);
-        handles[corner] = h;
+        h.className = `resize-handle resize-handle-${side}${side.length === 1 ? " resize-edge" : ""}`;
+        h.addEventListener("pointerdown", (e) => startResize(e, side));
+        frame.appendChild(h);
+        handles[side] = h;
       });
 
       function setHandlesVisible(visible) {
-        RESIZE_CORNERS.forEach((c) => (handles[c].style.display = visible ? "block" : "none"));
+        RESIZE_HANDLES.forEach((s) => (handles[s].style.display = visible ? "block" : "none"));
       }
       setHandlesVisible(false);
       wrapper.addEventListener("mouseenter", () => setHandlesVisible(true));
       wrapper.addEventListener("mouseleave", () => setHandlesVisible(false));
 
-      function startResize(e, corner) {
+      // Dragging an edge or corner scales the image; its aspect ratio never changes.
+      function startResize(e, side) {
         e.preventDefault();
         e.stopPropagation();
         const handle = e.currentTarget;
-        const startRect = img.getBoundingClientRect();
-        const aspect = startRect.width / (startRect.height || 1);
+        // The CSS size (what style.width sets), without the border; the true
+        // ratio comes from the picture itself, so it can't drift with rounding.
+        const computed = getComputedStyle(img);
+        const startWidth = parseFloat(computed.width);
+        const aspect = img.naturalWidth && img.naturalHeight
+          ? img.naturalWidth / img.naturalHeight
+          : startWidth / (parseFloat(computed.height) || 1);
         const startX = e.clientX;
-        const signX = corner.endsWith("e") ? 1 : -1;
+        const startY = e.clientY;
+        const signX = side.includes("e") ? 1 : -1;
+        const signY = side.includes("s") ? 1 : -1;
+        const vertical = side === "n" || side === "s"; // corners follow the horizontal movement
 
         function onMove(ev) {
-          const newWidth = Math.max(MIN_SIZE, startRect.width + (ev.clientX - startX) * signX);
+          const grow = vertical ? (ev.clientY - startY) * signY * aspect : (ev.clientX - startX) * signX;
+          const newWidth = Math.max(MIN_SIZE, startWidth + grow);
           img.style.width = newWidth + "px";
           img.style.height = newWidth / aspect + "px";
         }
@@ -494,10 +523,10 @@ export const SnippetRef = Node.create({
       dom.className = "snippet-ref-inline";
       const render = () => {
         const source = snippetSource(currentNode.attrs.src);
-        const text = source && (refs[source.docId] || {})[source.page];
-        dom.textContent = text || MISSING_REF;
-        dom.classList.toggle("missing", !text);
-        if (text) markRef(dom, source.docId, source.page);
+        const text = source ? refText(source) : MISSING_REF;
+        dom.textContent = text;
+        dom.classList.toggle("missing", text === MISSING_REF);
+        if (text !== MISSING_REF && text !== PENDING_REF) markRef(dom, source.docId, source.page);
         else dom.classList.remove("snippet-ref-clickable");
       };
       render();
