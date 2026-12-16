@@ -77,6 +77,13 @@
     {"state": "Arunachal Pradesh", "state_id": 12, "capital": "Itanagar", "capital_pattern": "papum pare", "spellings": {"Tirap (Khonsa)": "Tirap"}},
     {"state": "Nagaland", "state_id": 13, "capital": "Kohima", "capital_pattern": "kohima"},
     {"state": "Mizoram", "state_id": 15, "capital": "Aizawl", "capital_pattern": "aizawl", "spellings": {"Lawntlai": "Lawngtlai"}},
-    {"state": "Sikkim", "state_id": 11, "capital": "Gangtok", "capital_pattern": "east"}
+    {"state": "Sikkim", "state_id": 11, "capital": "Gangtok", "capital_pattern": "east"},
+    {"state": "Manipur", "state_id": 14, "capital": "Imphal", "capital_pattern": "imphal"},
+    {"state": "Chandigarh", "state_id": 4, "capital": "Chandigarh"},
+    {"state": "Lakshadweep", "state_id": 31, "capital": "Kavaratti", "capital_pattern": "lakshadweep"},
+    {"state": "Puducherry", "state_id": 34, "capital": "Puducherry", "capital_pattern": "pondicherry"},
+    {"state": "Andaman and Nicobar Islands", "state_id": 35, "capital": "Port Blair", "capital_pattern": "andaman"},
+    {"state": "Ladakh", "state_id": 37, "capital": "Leh", "capital_pattern": "leh ladakh"},
+    {"state": "Dadra and Nagar Haveli and Daman and Diu", "state_id": 38, "capital": "Daman"}
   ]
 }
