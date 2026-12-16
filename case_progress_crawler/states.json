@@ -72,6 +72,11 @@
      "council": {"name": "Himachal Pradesh Medical Council", "url": "https://www.hpsmc.org/", "checked": "December 2026", "verdict": "This Council is opaque.", "finding": "Its website publishes no list of the complaints it receives, its hearings or the outcomes."}},
     {"state": "Tripura", "state_id": 16, "capital": "Agartala", "capital_pattern": "west tripura",
      "council": {"name": "Tripura State Medical Council", "url": "https://tsmc.tripura.gov.in/", "checked": "December 2026", "verdict": "This Council is opaque.", "finding": "Its website publishes no list of the complaints it receives, its hearings or the outcomes."}},
-    {"state": "Meghalaya", "state_id": 17, "capital": "Shillong", "capital_pattern": "east khasi", "spellings": {"Jainita Hills": "Jaintia Hills"}}
+    {"state": "Meghalaya", "state_id": 17, "capital": "Shillong", "capital_pattern": "east khasi", "spellings": {"Jainita Hills": "Jaintia Hills"}},
+    {"state": "Jammu and Kashmir", "state_id": 1, "capital": "Jammu", "capital_pattern": "jammu"},
+    {"state": "Arunachal Pradesh", "state_id": 12, "capital": "Itanagar", "capital_pattern": "papum pare", "spellings": {"Tirap (Khonsa)": "Tirap"}},
+    {"state": "Nagaland", "state_id": 13, "capital": "Kohima", "capital_pattern": "kohima"},
+    {"state": "Mizoram", "state_id": 15, "capital": "Aizawl", "capital_pattern": "aizawl", "spellings": {"Lawntlai": "Lawngtlai"}},
+    {"state": "Sikkim", "state_id": 11, "capital": "Gangtok", "capital_pattern": "east"}
   ]
 }
