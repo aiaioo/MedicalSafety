@@ -4,7 +4,7 @@
 {% if not public %}<p><a href="{{ url_for('case_tracker.home', court='all', state=state) }}">&larr; All cases</a></p>{% endif %}
 <h1>Advocates</h1>
 {% include "case_tracker/_period_nav.html" %}
-<p><a href="{{ url_for('case_tracker.hospitals', state=state) }}">Hospitals &rarr;</a></p>
+<p><a href="{{ url_for('case_tracker.hospitals', state=state) }}">Hospitals &rarr;</a>{% if may_bookmark() %} &middot; <a href="{{ url_for('case_tracker.bookmarks') }}">Bookmarked cases &rarr;</a>{% endif %}</p>
 <p class="muted">{{ total }} advocates and law firms named in the consumer cases, on the cause lists and in the case details.
   The hospital/doctor side of each case is worked out from the party names (hospital, clinic, Dr. ...); where neither side looks medical the respondent is assumed, and where both do it is left unclear. Cases labelled not medical negligence are not counted. Names are as the court prints them, so one advocate may still appear under a spelling that was not merged.</p>
 <form class="search" method="get" action="{{ url_for('case_tracker.advocates') }}">

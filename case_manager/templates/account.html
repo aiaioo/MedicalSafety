@@ -20,6 +20,16 @@
   .photo-editor-controls { display: flex; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
   .photo-editor-controls input[type=range] { width: 160px; }
   .ok-message { color: #1d6b34; }
+  .profession { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin: 14px 0; font-size: 13px; color: #46536b; }
+  .profession label { display: flex; align-items: center; cursor: pointer; }
+  .profession a[hidden] { display: none; }
+  #certificateDelete { margin-right: auto; }
+  #certificateDelete, .certificate-head button { color: #b3261e; }
+  .certificate-head { display: flex; justify-content: space-between; align-items: center; margin: 14px 0 6px; font-size: 13px; color: #46536b; }
+  .affirm { display: flex; align-items: flex-start; gap: 8px; margin: 14px 0; font-size: 13px; color: #46536b; cursor: pointer; }
+  .affirm input { flex: none; margin: 2px 0 0; }
+  #certificateViewer .modal { width: 800px; max-height: 90vh; overflow: auto; }
+  #certificatePages img { display: block; width: 100%; margin-bottom: 10px; border: 1px solid #d5dae3; }
 </style>
 </head>
 <body>
@@ -59,6 +69,14 @@
         <button type="button" class="btn" id="photoCancel">Cancel</button>
       </div>
     </div>
+    {% for key, p in professions.items() %}{% set has = key in certificates %}
+    <div class="profession" data-profession="{{ key }}" data-one="{{ p.one }}" data-upload="{{ p.upload }}"
+         data-url="/account/certificate/{{ key }}" data-api="{{ url_for('api_account_certificate', profession=key) }}" data-certificates='{{ certificates.get(key, [])|tojson }}'>
+      <label><input type="checkbox" class="switch" role="switch" id="{{ key }}" autocomplete="off"{% if has %} checked{% endif %}> I am {{ p.label }}</label>
+      <a href="#" class="view"{% if not has %} hidden{% endif %}>View certificates</a>
+    </div>
+    {% endfor %}
+    <p class="error-message" id="professionError" role="alert" style="display:none"></p>
     <form id="detailsForm" autocomplete="off">
       <label class="modal-field">Name
         <input type="text" id="fullName" maxlength="100" value="{{ profile.full_name }}">
@@ -104,6 +122,36 @@
     </form>
   </section>
 </main>
+
+<div class="modal-overlay" id="certificateUpload" role="dialog" aria-modal="true" aria-labelledby="certificateUploadTitle">
+  <form class="modal" id="certificateForm">
+    <h3 id="certificateUploadTitle">Upload your certificates</h3>
+    <p class="modal-hint" id="certificateHint"></p>
+    <label class="modal-field">Certificates
+      <input type="file" id="certificateFile" accept="image/*,application/pdf" multiple required>
+    </label>
+    <label class="affirm"><input type="checkbox" id="certificateAffirm" required>
+      <span id="certificateAffirmText"></span></label>
+    <p class="error-message" id="certificateError" role="alert" style="display:none"></p>
+    <div class="modal-actions">
+      <button type="button" id="certificateCancel">Cancel</button>
+      <button type="submit" id="certificateSave">Upload</button>
+    </div>
+  </form>
+</div>
+
+<div class="modal-overlay" id="certificateViewer" role="dialog" aria-modal="true" aria-labelledby="certificateViewerTitle">
+  <div class="modal">
+    <h3 id="certificateViewerTitle">Your certificates</h3>
+    <div id="certificatePages"></div>
+    <p class="error-message" id="viewerError" role="alert" style="display:none"></p>
+    <div class="modal-actions">
+      <button type="button" id="certificateDelete">Delete all</button>
+      <button type="button" id="certificateAdd">Add certificate</button>
+      <button type="button" id="certificateClose">Close</button>
+    </div>
+  </div>
+</div>
 <script>
 (function () {
   const $ = id => document.getElementById(id);
@@ -245,6 +293,121 @@
   $("photoRemove").addEventListener("click", async () => {
     try { await api({{ url_for('api_account_photo')|tojson }}, "DELETE"); setPhoto(false); }
     catch (e) { show($("detailsError"), e.message); }
+  });
+
+  // Advocate, doctor: a switch goes on only once a certificate is uploaded.
+  const popup = (id, open) => $(id).classList.toggle("open", open);
+  let uploading = false, current = null;  // current: the profession's row the upload popup is for
+  const parts = row => ({box: row.querySelector("input"), link: row.querySelector("a"), ...row.dataset});
+  function setCertificates(row, list) {
+    row.dataset.certificates = JSON.stringify(list);
+    parts(row).box.checked = list.length > 0;
+    parts(row).link.hidden = !list.length;
+  }
+  const certificatesOf = row => JSON.parse(row.dataset.certificates);
+  let fromViewer = false;  // the upload popup was opened from the one listing the certificates, and goes back to it
+  function closeUpload() {
+    popup("certificateUpload", false);
+    if (fromViewer) viewCertificates(current);
+    fromViewer = false;
+  }
+  function askForCertificate(row) {
+    const {one, upload} = parts(row);
+    current = row;
+    $("certificateForm").reset(); show($("certificateError"), "");
+    $("certificateHint").textContent = `To show that you are ${one}, upload ${upload}: images or PDFs, of at most 10 MB and 10 pages in all. You can choose more than one file.`;
+    $("certificateAffirmText").textContent = `I affirm that I am ${one}, and that what I am uploading is proof of my right to practise as one.`;
+    popup("certificateUpload", true); $("certificateFile").focus();
+  }
+  // Deleting certificates, one or all from the popup showing them, or all by turning the switch off. The switch
+  // goes off when none is left. Without an id, all are deleted. False if the user thought better of it.
+  async function deleteCertificates(row, id) {
+    const {box, one, api: url} = parts(row);
+    const left = id ? certificatesOf(row).filter(c => c.id !== id) : [];
+    const question = id ? "Delete this certificate?" : "Delete all your certificates?";
+    show($("professionError"), ""); show($("viewerError"), "");
+    if (box.disabled || !confirm(question + (left.length ? "" : ` This also turns off “I am ${one}”.`))) return false;
+    box.disabled = true;
+    try {
+      await api(id ? `${url}/${id}` : url, "DELETE");
+      setCertificates(row, left);
+    } catch (e) {
+      show($($("certificateViewer").classList.contains("open") ? "viewerError" : "professionError"), e.message);
+      box.disabled = false;
+      return false;
+    }
+    box.disabled = false;
+    return true;
+  }
+  // The popup's list: each certificate's pages, under its own Delete button.
+  function listCertificates(row) {
+    const {url} = parts(row), list = certificatesOf(row);
+    $("certificatePages").replaceChildren(...list.map((c, n) => {
+      const item = document.createElement("div"), head = document.createElement("div"), name = document.createElement("strong");
+      const button = document.createElement("button");
+      head.className = "certificate-head";
+      name.textContent = `Certificate ${n + 1} of ${list.length}`;
+      button.type = "button"; button.className = "btn"; button.textContent = "Delete";
+      button.setAttribute("aria-label", `Delete certificate ${n + 1}`);
+      button.addEventListener("click", async () => {
+        if (!await deleteCertificates(row, c.id)) return;
+        if (certificatesOf(row).length) listCertificates(row); else popup("certificateViewer", false);
+      });
+      head.append(name, button);
+      item.append(head, ...Array.from({length: c.pages}, (_, i) =>
+        Object.assign(new Image(), {src: `${url}/${c.id}?page=${i + 1}`, alt: `Certificate ${n + 1}, page ${i + 1}`})));
+      return item;
+    }));
+  }
+  function viewCertificates(row) {
+    current = row;
+    show($("viewerError"), "");
+    listCertificates(row);
+    popup("certificateViewer", true); $("certificateClose").focus();
+  }
+  for (const row of document.querySelectorAll(".profession")) {
+    const box = row.querySelector("input");
+    box.addEventListener("change", () => {
+      const turnedOn = box.checked;
+      box.checked = !turnedOn;  // until the certificate is really there, or gone
+      show($("professionError"), "");
+      if (turnedOn) askForCertificate(row); else deleteCertificates(row);
+    });
+    row.querySelector(".view").addEventListener("click", ev => { ev.preventDefault(); viewCertificates(row); });
+  }
+  $("certificateForm").addEventListener("submit", async ev => {
+    ev.preventDefault();
+    const files = [...$("certificateFile").files], row = current;
+    if (!files.length) return;
+    show($("certificateError"), "");
+    if (files.reduce((n, f) => n + f.size, 0) > 10 * 1024 * 1024) { show($("certificateError"), "An upload must be at most 10 MB in all."); return; }
+    const fd = new FormData(); files.forEach(f => fd.append("certificate", f));
+    if ($("certificateAffirm").checked) fd.append("affirm", "yes");
+    uploading = true; $("certificateSave").disabled = $("certificateCancel").disabled = true;
+    try {
+      setCertificates(row, (await api(parts(row).api, "POST", null, fd)).certificates);
+      closeUpload();
+    } catch (e) { show($("certificateError"), e.message); }
+    uploading = false; $("certificateSave").disabled = $("certificateCancel").disabled = false;
+  });
+  $("certificateCancel").addEventListener("click", closeUpload);
+  $("certificateAdd").addEventListener("click", () => {
+    fromViewer = true;
+    popup("certificateViewer", false);
+    askForCertificate(current);
+  });
+  $("certificateDelete").addEventListener("click", async () => {
+    if (await deleteCertificates(current)) popup("certificateViewer", false);
+  });
+  $("certificateClose").addEventListener("click", () => popup("certificateViewer", false));
+  for (const id of ["certificateUpload", "certificateViewer"])  // a click outside the box closes it
+    $(id).addEventListener("click", ev => {
+      if (ev.target !== $(id) || uploading) return;
+      if (id === "certificateUpload") closeUpload(); else popup(id, false);
+    });
+  document.addEventListener("keydown", ev => {
+    if (ev.key !== "Escape" || uploading) return;
+    if ($("certificateUpload").classList.contains("open")) closeUpload(); else popup("certificateViewer", false);
   });
 
   // Email verification

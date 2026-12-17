@@ -40,7 +40,7 @@
 {% if stats.total %}
 <section class="panel">
   <h2>At a glance <span class="muted">({{ stats.total }} cases{{ ' filed ' ~ plabel|lower if plabel }})</span></h2>
-  {% if may_list %}<p style="margin:.2rem 0 .6rem"><a href="{{ url_for('case_tracker.home', state=link_state, court='all') }}#cases">All cases &rarr;</a></p>
+  {% if may_list %}<p style="margin:.2rem 0 .6rem"><a href="{{ url_for('case_tracker.home', state=link_state, court='all') }}#cases">All cases &rarr;</a>{% if may_bookmark() %} &middot; <a href="{{ url_for('case_tracker.bookmarks') }}">Bookmarked cases &rarr;</a>{% endif %}</p>
   {% else %}<p style="margin:.2rem 0 .6rem"><a href="{{ url_for('auth.signin', next=request.full_path.rstrip('?')) }}">Login to view cases</a></p>{% endif %}
   <div class="panel-grid">
   {% for c in stats.courts %}

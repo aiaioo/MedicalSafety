@@ -1757,6 +1757,23 @@ def set_show_advanced(user_id: int, show: bool) -> None:
         cur.execute("UPDATE users SET show_advanced = %s WHERE id = %s", (show, user_id))
 
 
+# Bookmarked cases of the case tracker (db/migrations/063_case_bookmarks.sql).
+
+def case_bookmarks(user_id: int) -> list[str]:
+    """The keys of the tracker cases this user has bookmarked, the latest bookmark first."""
+    with _cursor() as cur:
+        cur.execute("SELECT case_key FROM case_bookmarks WHERE user_id = %s ORDER BY created_at DESC, case_key", (user_id,))
+        return [r["case_key"] for r in cur.fetchall()]
+
+
+def set_case_bookmark(user_id: int, case_key: str, on: bool) -> None:
+    with _cursor() as cur:
+        if on:
+            cur.execute("INSERT INTO case_bookmarks (user_id, case_key) VALUES (%s, %s) ON CONFLICT DO NOTHING", (user_id, case_key))
+        else:
+            cur.execute("DELETE FROM case_bookmarks WHERE user_id = %s AND case_key = %s", (user_id, case_key))
+
+
 # Hearing alerts (db/migrations/052_hearing_alerts.sql; the logic is in hearing_alerts.py).
 
 def cases_with_numbers() -> list[dict]:
@@ -1921,6 +1938,52 @@ def set_photo(user_id: int, photo: bytes | None) -> None:
     with _cursor() as cur:
         cur.execute("UPDATE users SET photo = %s WHERE id = %s",
                     (None if photo is None else encryptor.encrypt_bytes(photo), user_id))
+
+
+# The certificates of users who say they are advocates or doctors (db/migrations/064_professional_certificates.sql).
+
+def list_certificates(user_id: int) -> dict[str, list[dict]]:
+    """{profession: [{"id", "pages"}, in the order uploaded]} for the professions this user has certificates for."""
+    with _cursor() as cur:
+        cur.execute("SELECT id, profession, pages FROM user_certificates WHERE user_id = %s ORDER BY id", (user_id,))
+        found = {}
+        for r in cur.fetchall():
+            found.setdefault(r["profession"], []).append({"id": r["id"], "pages": r["pages"]})
+    return found
+
+
+def get_certificate(user_id: int, profession: str, certificate_id: int) -> tuple[bytes, int] | None:
+    """(one of the user's certificates, its number of pages), or None if they have no such certificate."""
+    with _cursor() as cur:
+        cur.execute("SELECT certificate, pages FROM user_certificates WHERE id = %s AND user_id = %s AND profession = %s",
+                    (certificate_id, user_id, profession))
+        row = cur.fetchone()
+    return (encryptor.decrypt_bytes(bytes(row["certificate"])), row["pages"]) if row else None
+
+
+def add_certificates(user_id: int, profession: str, certificates: list[tuple[bytes, int]], max_pages: int) -> list[dict] | None:
+    """Keeps the certificates [(data, pages)] the user has just affirmed (see the upload in app.py), beside any they
+    have for this profession. Returns all of them as list_certificates does, or None, keeping none of the new ones,
+    if that would be more than `max_pages` pages in all."""
+    encrypted = [(encryptor.encrypt_bytes(data), pages) for data, pages in certificates]
+    with _cursor() as cur:
+        cur.execute("SELECT id FROM users WHERE id = %s FOR UPDATE", (user_id,))  # so that two uploads at once can't pass the limit
+        cur.execute("SELECT COALESCE(sum(pages), 0) AS n FROM user_certificates WHERE user_id = %s AND profession = %s",
+                    (user_id, profession))
+        if cur.fetchone()["n"] + sum(pages for _, pages in encrypted) > max_pages:
+            return None
+        for data, pages in encrypted:
+            cur.execute("INSERT INTO user_certificates (user_id, profession, certificate, pages) VALUES (%s, %s, %s, %s)",
+                        (user_id, profession, data, pages))
+        cur.execute("SELECT id, pages FROM user_certificates WHERE user_id = %s AND profession = %s ORDER BY id", (user_id, profession))
+        return [dict(r) for r in cur.fetchall()]
+
+
+def delete_certificates(user_id: int, profession: str, certificate_id: int | None = None) -> None:
+    """Removes one of the user's certificates for a profession, or with no id all of them."""
+    with _cursor() as cur:
+        cur.execute("DELETE FROM user_certificates WHERE user_id = %s AND profession = %s AND (%s::bigint IS NULL OR id = %s)",
+                    (user_id, profession, certificate_id, certificate_id))
 
 
 def set_password_hash(user_id: int, password_hash: str, keep_token_hash: str) -> None:

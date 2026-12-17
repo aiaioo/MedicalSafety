@@ -1,6 +1,6 @@
 {% extends "case_tracker/base.html" %}
 {% block title %}{{ c.enquiry_id }}{% endblock %}
-{% from 'case_tracker/_macros.html' import label_badge %}
+{% from 'case_tracker/_macros.html' import label_badge, bookmark %}
 {% macro order_block(items, raw_text=none) %}
   {% for o in items %}
   <p><b>Order:</b> <a href="{{ url_for('case_tracker.order_file', case_key=c.case_key, name=o.name) }}" target="_blank" rel="noopener noreferrer">{{ o.label }} ({{ o.ext|upper }})</a></p>
@@ -17,7 +17,7 @@
 {% endmacro %}
 {% block body %}
 <p><a href="{{ url_for('case_tracker.home', year=c.year, state=state) }}">&larr; {{ c.year }} cases</a></p>
-<h1>{{ c.enquiry_id }} <span class="badge {{ c.status }}">{{ c.status }}</span> {{ label_badge(c) }}</h1>
+<h1>{{ bookmark(c.case_key) }}{{ c.enquiry_id }} <span class="badge {{ c.status }}">{{ c.status }}</span> {{ label_badge(c) }}</h1>
 {% if c.status_since %}<p class="muted">Status since {{ c.status_since }}</p>{% endif %}
 {% if c.label_reason %}<p class="muted">Labelled {{ c.label.replace('_', ' ') }}: {{ c.label_reason }}</p>{% endif %}
 <p><b>Complainant(s):</b> {{ c.complainants|join('; ') or '—' }}<br>

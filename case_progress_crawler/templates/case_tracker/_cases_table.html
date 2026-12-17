@@ -1,4 +1,4 @@
-{% from 'case_tracker/_macros.html' import label_badge %}
+{% from 'case_tracker/_macros.html' import label_badge, bookmark %}
 <div id="case-list" data-list>
 {% set pg = paginate(cases) %}
 {% macro pager() %}{% if pg.pages > 1 %}<p class="pager muted">{{ pg.first }}–{{ pg.last }} of {{ pg.total }} ·
@@ -11,7 +11,8 @@
   {% for c in pg["items"] %}
   {% set cl = links.get(c.case_key, []) %}
   <tr>
-    <td><a href="{{ url_for('case_tracker.case', case_key=c.case_key) }}">{{ c.enquiry_id }}</a>{% if selected == 'all' %} <span class="tag">{{ c.court_label }}</span>{% endif %} {{ label_badge(c) }}</td>
+    {% set st = c.state if all_states else none %}{# a list over several states: its links choose the case's state #}
+    <td>{{ bookmark(c.case_key) }}<a href="{{ url_for('case_tracker.case', case_key=c.case_key, state=st) }}">{{ c.enquiry_id }}</a>{% if all_states or selected == 'all' %} <span class="tag">{{ c.court_label }}</span>{% endif %}{% if all_states %} <span class="tag">{{ c.state }}</span>{% endif %} {{ label_badge(c) }}</td>
     <td class="muted">{{ c.complainants|join('; ') }}{% if c.respondents %} <b>v.</b> {{ c.respondents|join('; ') }}{% endif %}
       {% set jl = judgement_line(c) %}{% if jl %}{% set jh = judgement_href(c, jl[0]) %}<div>Judgement: <a href="{{ jh[0] }}" target="_blank" rel="noopener">{{ jh[1] }}</a> <span class="muted">({{ jl[1] }})</span></div>{% endif %}
       {% set dl = dismissal_line(c) %}{% if dl %}<div>Dismissed: <span class="muted">{{ dl|lower }}</span></div>{% endif %}
@@ -23,7 +24,7 @@
       {% endfor %}
     </ul></details>{% endif %}</td>
     <td><span class="badge {{ c.status }}">{{ c.status }}</span>{% if c.status_since %}<div class="muted">since {{ c.status_since }}</div>{% endif %}</td>
-    <td>{% if c.last_hearing %}<a href="{{ url_for('case_tracker.day', date=c.last_hearing) }}">{{ c.last_hearing }}</a>{% endif %}</td>
+    <td>{% if c.last_hearing %}<a href="{{ url_for('case_tracker.day', date=c.last_hearing, state=st) }}">{{ c.last_hearing }}</a>{% endif %}</td>
     {% if sides %}<td>{% for r in sides.get(c.case_key, []) %}{{ r }} ({{ {'hospital': 'hospital/doctor', 'patient': 'patient', 'insurer': 'insurer', 'organisation': 'organisation/official', 'mixed': 'mixed parties', 'not_medical': 'not a medical case'}.get(represents(c, r), 'unclear') }}){{ '; ' if not loop.last }}{% endfor %}</td>{% endif %}
   </tr>
   {% else %}

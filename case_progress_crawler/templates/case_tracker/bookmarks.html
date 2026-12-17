@@ -1,0 +1,13 @@
+{% extends "case_tracker/base.html" %}
+{% block title %}Bookmarked cases{% endblock %}
+{% block nav %}{% endblock %}
+{% block body %}
+<p><a href="{{ url_for('case_tracker.home') }}">&larr; Cases</a></p>
+<h1>Bookmarked cases</h1>
+{% if cases %}
+<p class="muted">{{ cases|length }} case{{ 's' if cases|length != 1 }}, the latest bookmark first.</p>
+{% include "case_tracker/_cases_table.html" %}
+{% else %}
+<p class="muted">No bookmarked cases yet. Click the bookmark icon beside a case to add it here.</p>
+{% endif %}
+{% endblock %}

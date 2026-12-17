@@ -272,6 +272,7 @@ def _mount_case_tracker() -> None:
 
     global case_tracker_viewer
     case_tracker_viewer = viewer
+    viewer.bookmark_store = storage  # signed-in users can bookmark cases; the bookmarks are kept with their accounts
     app.register_blueprint(viewer.bp, url_prefix="/case_tracker")
 
 
@@ -3015,6 +3016,16 @@ def api_document_sections():
 
 ACCOUNT_FIELD_MAX_CHARS = 100
 PHOTO_MAX_PIXELS = 512
+CERTIFICATE_MAX_BYTES = 10 * 1024 * 1024
+CERTIFICATE_MAX_PAGES = 10
+CERTIFICATE_MAX_PIXELS = 2000  # the longer side of an uploaded image, or of a PDF page as shown
+# What a user can say they are on the My account page, by uploading what shows it (one file or several, kept
+# together). "one" is how it reads in a sentence, "label" beside the switch.
+PROFESSIONS = {
+    "advocate": {"one": "an advocate", "label": "an advocate (lawyer)",
+                 "upload": "your credentials as one, such as your enrolment certificate"},
+    "doctor": {"one": "a doctor", "label": "a doctor", "upload": "your medical registration certificates"},
+}
 DEFAULT_COUNTRY = "India"
 COUNTRIES = [
     "Afghanistan", "Albania", "Algeria", "Andorra", "Angola", "Antigua and Barbuda", "Argentina", "Armenia",
@@ -3050,7 +3061,8 @@ def account_view():
     # A country saved earlier as free text stays selectable, so it isn't silently replaced.
     options = COUNTRIES if country in COUNTRIES or country == "Other" else [country] + COUNTRIES
     return render_template("account.html", profile=profile, countries=options, country=country, cities=CITIES_BY_COUNTRY,
-                           default_cities=DEFAULT_CITY_BY_COUNTRY)
+                           default_cities=DEFAULT_CITY_BY_COUNTRY,
+                           professions=PROFESSIONS, certificates=storage.list_certificates(g.user.id))
 
 
 @app.route("/account/photo")
@@ -3092,6 +3104,87 @@ def api_account_photo():
     img.save(out, "JPEG", quality=88)  # re-encoding also drops any metadata or embedded payload
     storage.set_photo(g.user.id, out.getvalue())
     return jsonify({"ok": True})
+
+
+def _certificate_from(data: bytes) -> tuple[bytes, int]:
+    """(what to keep of an uploaded advocate's certificate, its number of pages): a PDF as it is, an image re-encoded as
+    a JPEG. Whether it really is a certificate is not checked."""
+    unreadable = DocumentError("That file can't be read. Please upload a PDF, or a JPEG or PNG image.", 400)
+    if data.startswith(b"%PDF-"):
+        try:
+            with fitz.open(stream=data, filetype="pdf") as d:
+                if d.needs_pass:
+                    raise DocumentError("That PDF needs a password. Please upload one without a password.", 400)
+                pages = d.page_count
+                if not 1 <= pages <= CERTIFICATE_MAX_PAGES:
+                    raise DocumentError(f"A certificate may have at most {CERTIFICATE_MAX_PAGES} pages.", 400)
+                for page in d:  # every page must be one that can be shown
+                    page.get_pixmap(matrix=fitz.Matrix(0.1, 0.1))
+        except DocumentError:
+            raise
+        except Exception:
+            raise unreadable
+        finally:
+            fitz.TOOLS.store_shrink(100)
+        return data, pages
+    try:
+        img = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGB")
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
+        raise unreadable
+    img.thumbnail((CERTIFICATE_MAX_PIXELS, CERTIFICATE_MAX_PIXELS))
+    out = io.BytesIO()
+    img.save(out, "JPEG", quality=90)
+    return out.getvalue(), 1
+
+
+@app.route("/account/certificate/<profession>/<int:certificate_id>")
+def account_certificate(profession, certificate_id):
+    """One page (?page=N) of one of the signed-in user's own certificates, as an image."""
+    found = storage.get_certificate(g.user.id, profession, certificate_id)
+    page = request.args.get("page", 1, type=int)
+    if found is None or not 1 <= page <= found[1]:
+        abort(404)
+    data, mimetype = found[0], "image/jpeg"
+    if data.startswith(b"%PDF-"):
+        with fitz.open(stream=data, filetype="pdf") as d:
+            rect = d[page - 1].rect
+            zoom = min(2.0, CERTIFICATE_MAX_PIXELS / max(rect.width, rect.height))
+            data, mimetype = d[page - 1].get_pixmap(matrix=fitz.Matrix(zoom, zoom)).tobytes("png"), "image/png"
+        fitz.TOOLS.store_shrink(100)
+    return Response(data, mimetype=mimetype, headers={"Cache-Control": "private, no-store"})
+
+
+@app.route("/api/account/certificate/<profession>", methods=["POST", "DELETE"])
+@app.route("/api/account/certificate/<profession>/<int:certificate_id>", methods=["DELETE"])
+def api_account_certificate(profession, certificate_id=None):
+    """Uploading certificates is how a user says they are an advocate or a doctor; deleting the last of them (one by
+    one, or all at once) takes that back."""
+    if profession not in PROFESSIONS:
+        abort(404)
+    if request.method == "DELETE":
+        storage.delete_certificates(g.user.id, profession, certificate_id)
+        return jsonify({"ok": True})
+    if request.form.get("affirm") != "yes":
+        raise DocumentError(f"Please affirm that you are {PROFESSIONS[profession]['one']} and that this proves your right to practise as one.", 400)
+    uploads = request.files.getlist("certificate")
+    if not uploads:
+        raise DocumentError("Please choose your certificate.", 400)
+    if len(uploads) > CERTIFICATE_MAX_PAGES:
+        raise DocumentError("Too many files were chosen.", 400)
+    files, left = [], CERTIFICATE_MAX_BYTES
+    for upload in uploads:
+        data = upload.stream.read(left + 1)
+        if not data:
+            raise DocumentError("Please choose your certificate: one of the files is empty.", 400)
+        if len(data) > left:
+            raise DocumentError(f"An upload must be at most {CERTIFICATE_MAX_BYTES // (1024 * 1024)} MB in all.", 400)
+        left -= len(data)
+        files.append(data)
+    parts = [_certificate_from(data) for data in files]
+    kept = storage.add_certificates(g.user.id, profession, parts, CERTIFICATE_MAX_PAGES)
+    if kept is None:
+        raise DocumentError(f"Your certificates as {PROFESSIONS[profession]['one']} may have at most {CERTIFICATE_MAX_PAGES} pages in all.", 400)
+    return jsonify({"ok": True, "certificates": kept})
 
 
 @app.route("/api/account/password", methods=["POST"])

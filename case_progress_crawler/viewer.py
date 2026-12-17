@@ -1959,6 +1959,52 @@ def case(case_key):
     return render_template("case_tracker/case.html", c=c, hearings=hearings, links=court_links().get(case_key, []), orders=orders)
 
 
+bookmark_store = None  # set by the case manager (its storage module); run on its own, the viewer has no users, so no bookmarks
+
+
+@bp.app_template_global()
+def may_bookmark():
+    """Is there a signed-in account to keep bookmarks for? (A key-session guest has none.)"""
+    user = getattr(g, "user", None)
+    return bookmark_store is not None and user is not None and not user.is_guest
+
+
+@bp.app_template_global()
+def is_bookmarked(case_key):
+    if "bookmarks" not in g:  # read once for the request
+        g.bookmarks = set(bookmark_store.case_bookmarks(g.user.id))
+    return case_key in g.bookmarks
+
+
+@bp.route("/bookmarks/")
+def bookmarks():
+    """The cases the user has bookmarked, of every state and court, the latest bookmark first."""
+    if not may_bookmark():
+        abort(404)
+    cases = cases_by_key(bookmark_store.case_bookmarks(g.user.id))
+    links = {}
+    if can_manage_links():
+        for court in {c["court"] for c in cases}:
+            links.update(storage.load_links(court))
+    if wants_list():
+        return list_only("case_tracker/_cases_table.html", cases=cases, links=links, all_states=True)
+    return render_template("case_tracker/bookmarks.html", cases=cases, links=links, all_states=True)
+
+
+@bp.post("/bookmark/<case_key>")
+def set_bookmark(case_key):
+    """Adds or removes one bookmark: JSON {"on": true or false}. Only JSON is taken, which another site's form cannot send."""
+    if not may_bookmark():
+        abort(403)
+    on = (request.get_json(silent=True) or {}).get("on")
+    if not isinstance(on, bool):
+        abort(400)
+    if on and case_data(case_key) is None:
+        abort(404)
+    bookmark_store.set_case_bookmark(g.user.id, case_key, on)
+    return "", 204
+
+
 def _link_from_form():
     url = request.form.get("url", "").strip()
     if "://" not in url:
