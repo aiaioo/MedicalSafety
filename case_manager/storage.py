@@ -1069,7 +1069,7 @@ def list_reports(user_id: int) -> list[dict]:
             SELECT r.id, r.name, r.source_document_id, d.doc_type AS source_doc_type,
                    r.created_at, r.updated_at, ur.role, {links},
                    (SELECT count(*) FROM report_snippets rs WHERE rs.report_id = r.id) AS snippet_count,
-                   r.thumbnail_url
+                   r.thumbnail_url, r.created_by
             FROM reports r
             JOIN eff_user_reports ur ON ur.report_id = r.id AND ur.user_id = %s
             LEFT JOIN documents d ON d.id = r.source_document_id
@@ -1088,12 +1088,20 @@ def list_reports(user_id: int) -> list[dict]:
             "cause_ids": list(r["cause_ids"]),
             "case_ids": list(r["case_ids"]),
             "role": r["role"],
+            "created_by": r["created_by"],
             "snippet_count": r["snippet_count"],
             "thumbnail_url": r["thumbnail_url"],
             "created_at": _iso(r["created_at"]),
             "updated_at": _iso(r["updated_at"]),
         })
     return items
+
+
+def get_report_creator(report_id: str) -> int | None:
+    with _cursor() as cur:
+        cur.execute("SELECT created_by FROM reports WHERE id = %s", (report_id,))
+        row = cur.fetchone()
+    return row["created_by"] if row else None
 
 
 def report_exists(report_id: str) -> bool:
@@ -1150,8 +1158,9 @@ def save_report(report_id: str, data: dict, owner_id: int | None = None,
         data = {**data, "doc": _heal_split_refs(cur, data["doc"])}
         cur.execute(
             """
-            INSERT INTO reports (id, name, doc_enc, thumbnail_url, source_document_id, margins, page_numbers, created_at, updated_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            INSERT INTO reports (id, name, doc_enc, thumbnail_url, source_document_id, margins, page_numbers, created_at, updated_at,
+                                 created_by)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (id) DO UPDATE SET
                 name = EXCLUDED.name, doc_enc = EXCLUDED.doc_enc, thumbnail_url = EXCLUDED.thumbnail_url,
                 doc = NULL, source_document_id = EXCLUDED.source_document_id,
@@ -1160,7 +1169,8 @@ def save_report(report_id: str, data: dict, owner_id: int | None = None,
             (report_id, _enc_text(data["name"]), encrypt_report_doc(data["doc"]), _first_image_src(data["doc"]),
              data["source_doc"] or None,
              psycopg2.extras.Json(data["margins"]), psycopg2.extras.Json(data["pageNumbers"]),
-             data["created_at"], data["updated_at"]),
+             data["created_at"], data["updated_at"],
+             editor_id if editor_id is not None else owner_id),  # only an insert records it: a save leaves it alone
         )
         # Refs to snippets that no longer exist (a broken image) are dropped by the join.
         refs = sorted(_snippet_refs(data["doc"]))

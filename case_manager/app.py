@@ -4506,7 +4506,10 @@ def api_reports():
 @app.route("/api/report/<report_id>", methods=["GET", "POST", "DELETE"])
 def api_report(report_id):
     check_report_id(report_id)
-    require_role("report", report_id, {"GET": "viewer", "DELETE": "owner"}.get(request.method, "editor"))
+    role = require_role("report", report_id, "editor" if request.method == "POST" else "viewer")
+    # As for a document: its owner may delete a report, and so may whoever created it, while they still have access.
+    if request.method == "DELETE" and role != "owner" and storage.get_report_creator(report_id) != g.user.id:
+        raise DocumentError("You don't have permission to delete this report", 403)
     existing = storage.get_report(report_id)
     if existing is None:
         raise DocumentError(f"No report with id {report_id!r}", 404)

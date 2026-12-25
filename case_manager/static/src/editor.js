@@ -306,7 +306,8 @@ import { TableTools, setupTableToolbar, handleTableTab } from "./tableTools.js";
     card.href = `/reports?report=${encodeURIComponent(r.id)}`;
     const sourceLabel = r.source_doc ? `${r.source_doc} (${r.source_type})` : "No source document";
     const causes = (r.cause_titles || []).join(", ") || "None";
-    const delBtn = (cls) => r.role === "owner" ? `<button type="button" class="${cls} card-delete-btn" title="Delete report">✕</button>` : "";
+    const mayDelete = r.role === "owner" || String(r.created_by) === appEl.dataset.userId; // the server checks too
+    const delBtn = (cls) => mayDelete ? `<button type="button" class="${cls} card-delete-btn" title="Delete report">✕</button>` : "";
     if (withThumbnail) {
       card.className = "article-card";
       const thumbnail = r.thumbnail_url ? `<img class="thumbnail" draggable="false" loading="lazy" src="${escapeHtml(r.thumbnail_url + (r.thumbnail_url.includes("?") ? "&" : "?") + "thumb=1")}" alt="">` : "";
@@ -348,6 +349,8 @@ import { TableTools, setupTableToolbar, handleTableTab } from "./tableTools.js";
         if (onDeleted) onDeleted();
       } catch (err) {
         window.alert("Could not delete report: " + err.message);
+        deleteBtn.classList.remove("confirming");
+        deleteBtn.textContent = "✕";
       }
     });
     container.appendChild(card);
