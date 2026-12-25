@@ -22,6 +22,8 @@ what the case manager's `deploy/README.md` ("Case tracker") already asks for.
   (`case_details/consumer/<case>/orders/`) into the store but keeps the old ones; once the deployed tracker shows
   its orders, delete them to free the space (not while a crawl is running):
   `sudo bash -c 'cd /opt/case_progress_crawler; set -a; . /etc/case-manager/case-manager.env; set +a; runuser -u case-manager -- /opt/case_manager/.venv/bin/python migrate_orders_to_store.py --remove-originals'`
+- **Missing orders:** an order that failed to download (the portal answering 503, say) is fetched again by the
+  crawl's `retry_orders.py` step, for up to 60 minutes a run. `retry_orders.py --dry-run` counts what is missing.
 - **Run it now:** `sudo systemctl start --no-block case-progress-crawl`
 - **See what happened:** `systemctl list-timers case-progress-crawl.timer`,
   `systemctl status case-progress-crawl`, `journalctl -u case-progress-crawl -e`
