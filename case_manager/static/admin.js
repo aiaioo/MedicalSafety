@@ -109,7 +109,8 @@
     const adminBox = $(".role-admin", row);
     const ccBox = $(".role-content-creator", row);
     const aiBox = $(".role-ai-user", row);
-    [adminBox, ccBox, aiBox].forEach((box) => {
+    const agentBox = $(".role-agent-user", row);
+    [adminBox, ccBox, aiBox, agentBox].forEach((box) => {
       box.addEventListener("change", async () => {
         show(rolesError, "");
         try {
@@ -117,6 +118,7 @@
             is_admin: adminBox.checked,
             is_content_creator: ccBox.checked,
             ai_user: aiBox.checked,
+            agent_user: agentBox.checked,
           });
         } catch (e) {
           box.checked = !box.checked; // put back the one that was just clicked

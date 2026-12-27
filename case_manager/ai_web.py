@@ -126,8 +126,24 @@ def api_ocr_check():
 def api_jobs():
     if request.method == "POST":
         return _create()
-    return jsonify({"jobs": [_summary(row, storage.ai_job_content(row)) for row in storage.ai_job_rows(g.user.id)],
+    jobs = [(row, storage.ai_job_content(row)) for row in storage.ai_job_rows(g.user.id)]
+    threads = _threads(jobs)
+    return jsonify({"jobs": [{**_summary(row, content), "thread": threads[row["id"]]} for row, content in jobs],
                     "usage": storage.ai_usage(), "ceiling": ai_jobs.USAGE_CEILING})
+
+
+def _threads(jobs: list) -> dict:
+    """{job id: the id of the question its thread began with}, for jobs given newest first: a follow-up or report
+    belongs with what it was asked from. One made before this was recorded is matched by the exchange it carries."""
+    found, threads = {}, {}
+    for row, content in reversed(jobs):
+        history = content.get("history")
+        thread = content.get("thread") or (history and found.get((history[-1]["question"], history[-1]["answer"]))) \
+            or row["id"]
+        threads[row["id"]] = thread
+        if content["answer"]:
+            found[content["question"], content["answer"]["text"][:12_000]] = thread
+    return threads
 
 
 def _question(data: dict) -> str:
@@ -204,7 +220,8 @@ def _follow(job_id: str, question: str):
     new_id = ai_jobs.create(g.user.id, row["storage_owner"], question, content["scope"], documents, reports,
                             content["model"], [], blackouts,
                             content.get("history", []) + [ai_jobs.exchange(content)], content["notes"],
-                            target=_app.report_target(content["scope"]["id"]))
+                            target=_app.report_target(content["scope"]["id"]),
+                            thread=content.get("thread") or (None if content.get("history") else row["id"]))
     return jsonify({"id": new_id}), 201
 
 

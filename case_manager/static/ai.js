@@ -288,7 +288,8 @@
             .then(refresh).catch(function (e) { problem(e.message); });
         } })]));
     }
-    if (job.answer) {
+    // A report says it all: its link is enough, without the summary and sources here too.
+    if (job.answer && !job.report) {
       var sources = job.answer.citations.length ? citations(job) : null;
       children.push(markdown(job.answer.text, sources && sources.show));
       if (sources) children.push(sources.node);
@@ -332,9 +333,9 @@
                              onclick: function () {
         write.disabled = true;
         problem('');
-        call('/ai/api/job/' + job.id + '/report', { method: 'POST', body: {} }).then(function () {
+        call('/ai/api/job/' + job.id + '/report', { method: 'POST', body: {} }).then(function (made) {
+          goTo = made.id;
           refresh();
-          $('jobs').scrollIntoView({ behavior: 'smooth' });
         }).catch(function (e) { write.disabled = false; problem(e.message); $('problem').scrollIntoView({ block: 'center' }); });
       } });
     }
@@ -345,11 +346,11 @@
         if (!more.value.trim()) return;
         send.disabled = true;
         problem('');
-        call('/ai/api/job/' + job.id + '/follow-up', { method: 'POST', body: { question: more.value } }).then(function () {
+        call('/ai/api/job/' + job.id + '/follow-up', { method: 'POST', body: { question: more.value } }).then(function (made) {
+          goTo = made.id;
           more.value = '';
           form.hidden = true;
           refresh();
-          $('jobs').scrollIntoView({ behavior: 'smooth' });
         }).catch(function (e) { complaint.textContent = e.message; }).then(function () { send.disabled = false; });
       } });
       var complaint = el('p', { 'class': 'ai-muted', role: 'alert' });
@@ -373,10 +374,17 @@
   }
 
   // A box is rebuilt only when its job has changed, so that a reply being typed and pictures already shown stay.
-  var shown = {};
+  var shown = {}, threads = {};
+  var goTo = null;  // the follow-up or report just asked for, to bring into view
+
+  // Each thread (a question, then what was asked from it) reads downwards; the one last added to comes first.
   function showJobs(jobs) {
-    var holder = $('jobs'), seen = {};
-    jobs.forEach(function (job, i) {
+    var holder = $('jobs'), seen = {}, order = [], members = {};
+    jobs.forEach(function (job) {
+      if (!members[job.thread]) { members[job.thread] = []; order.push(job.thread); }
+      members[job.thread].unshift(job);
+    });
+    jobs.forEach(function (job) {
       var key = JSON.stringify(job);
       var old = shown[job.id];
       if (!old || old.key !== key) {
@@ -389,11 +397,25 @@
         shown[job.id] = { key: key, box: box };
       }
       seen[job.id] = true;
-      if (holder.children[i] !== shown[job.id].box) holder.insertBefore(shown[job.id].box, holder.children[i] || null);
+    });
+    order.forEach(function (id, i) {
+      var thread = threads[id] || (threads[id] = el('section', { 'class': 'ai-thread' }));
+      members[id].forEach(function (job, n) {
+        var box = shown[job.id].box;
+        if (thread.children[n] !== box) thread.insertBefore(box, thread.children[n] || null);
+      });
+      if (holder.children[i] !== thread) holder.insertBefore(thread, holder.children[i] || null);
     });
     Object.keys(shown).forEach(function (id) {
       if (!seen[id]) { shown[id].box.remove(); delete shown[id]; }
     });
+    Object.keys(threads).forEach(function (id) {
+      if (!members[id]) { threads[id].remove(); delete threads[id]; }
+    });
+    if (goTo && shown[goTo]) {
+      shown[goTo].box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      goTo = null;
+    }
   }
 
   // The subscription's allowances, as Claude reported them while last answering.

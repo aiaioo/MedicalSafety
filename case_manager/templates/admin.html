@@ -53,13 +53,13 @@
   </div>
 
   <section class="admin-panel active" id="tab-users">
-    <p class="modal-hint">Everyone who has signed up, what they own, and how much of their storage they're using. Tick Admin or Content creator to grant that role, and AI user to allow the AI features (OCR).</p>
+    <p class="modal-hint">Everyone who has signed up, what they own, and how much of their storage they're using. Tick Admin or Content creator to grant that role, AI user to allow the AI features (OCR), and Agent user (for an AI user) to allow the full analysis by several agents.</p>
     <table class="admin-users">
       <thead>
         <tr>
           <th>Email</th><th>Joined</th><th>Last active</th>
           <th>Causes</th><th>Cases</th><th>Allegations</th><th>Documents</th><th>Reports</th><th>Disk used</th>
-          <th>Admin</th><th>Content creator</th><th>AI user</th>
+          <th>Admin</th><th>Content creator</th><th>AI user</th><th>Agent user</th>
         </tr>
       </thead>
       <tbody id="usersTableBody">
@@ -77,6 +77,7 @@
           <td><input type="checkbox" class="role-admin" {{ 'checked' if u.is_admin }}></td>
           <td><input type="checkbox" class="role-content-creator" {{ 'checked' if u.is_content_creator }}></td>
           <td><input type="checkbox" class="role-ai-user" {{ 'checked' if u.ai_user }}></td>
+          <td><input type="checkbox" class="role-agent-user" {{ 'checked' if u.agent_user }}></td>
         </tr>
         {% endfor %}
       </tbody>

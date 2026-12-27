@@ -6917,7 +6917,7 @@ def api_admin_user_roles(user_id):
     is_content_creator = bool(body.get("is_content_creator"))
     if not is_admin and user_id == g.user.id and storage.count_admins() <= 1:
         raise DocumentError("You can't remove your own administrator access while you're the only administrator", 400)
-    storage.set_user_roles(user_id, is_admin, is_content_creator, bool(body.get("ai_user")))
+    storage.set_user_roles(user_id, is_admin, is_content_creator, bool(body.get("ai_user")), bool(body.get("agent_user")))
     return jsonify({"ok": True})
 
 

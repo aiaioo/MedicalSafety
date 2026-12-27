@@ -2412,7 +2412,7 @@ def create_user(email: str, password_hash: str) -> dict | None:
 def get_user_by_email(email: str) -> dict | None:
     with _cursor() as cur:
         cur.execute(
-            "SELECT id, email, password_hash, is_admin, is_content_creator, ai_user, email_verified_at FROM users WHERE email_hash = %s",
+            "SELECT id, email, password_hash, is_admin, is_content_creator, ai_user, agent_user, email_verified_at FROM users WHERE email_hash = %s",
             (_email_hash(email),),
         )
         row = cur.fetchone()
@@ -2446,7 +2446,7 @@ def get_session_user(token_hash: str) -> dict | None:
         )
         cur.execute(
             """
-            SELECT u.id, u.email, u.password_hash, u.show_advanced, u.is_admin, u.is_content_creator, u.ai_user, u.email_verified_at
+            SELECT u.id, u.email, u.password_hash, u.show_advanced, u.is_admin, u.is_content_creator, u.ai_user, u.agent_user, u.email_verified_at
             FROM user_sessions s JOIN users u ON u.id = s.user_id
             WHERE s.token_hash = %s AND s.expires_at > now()
             """,
@@ -3104,13 +3104,13 @@ def _disk_usage_bytes(storage_dir: str) -> int | None:
 
 def admin_list_users() -> list[dict]:
     """Every user, oldest first, with {"id", "email", "is_admin",
-    "is_content_creator", "ai_user", "created_at", "last_active_at", "causes", "cases", "allegations",
+    "is_content_creator", "ai_user", "agent_user", "created_at", "last_active_at", "causes", "cases", "allegations",
     "documents", "reports", "disk_usage_bytes"} -- the counts are of objects
     this user owns (not merely shared with them), matching list_owned_objects."""
     with _cursor() as cur:
         cur.execute(
             """
-            SELECT u.id, u.email, u.is_admin, u.is_content_creator, u.ai_user, u.storage_dir, u.created_at, u.last_active_at,
+            SELECT u.id, u.email, u.is_admin, u.is_content_creator, u.ai_user, u.agent_user, u.storage_dir, u.created_at, u.last_active_at,
                    (SELECT count(*) FROM user_causes uc WHERE uc.user_id = u.id AND uc.role = 'owner') AS causes,
                    (SELECT count(*) FROM user_cases uc WHERE uc.user_id = u.id AND uc.role = 'owner') AS cases,
                    (SELECT count(*) FROM user_allegations ua WHERE ua.user_id = u.id AND ua.role = 'owner') AS allegations,
@@ -3124,7 +3124,7 @@ def admin_list_users() -> list[dict]:
     return [
         {
             "id": r["id"], "email": _dec_text(r["email"]), "is_admin": r["is_admin"], "is_content_creator": r["is_content_creator"],
-            "ai_user": r["ai_user"],
+            "ai_user": r["ai_user"], "agent_user": r["agent_user"],
             "created_at": _iso(r["created_at"]), "last_active_at": _iso(r["last_active_at"]),
             "causes": r["causes"], "cases": r["cases"], "allegations": r["allegations"],
             "documents": r["documents"], "reports": r["reports"],
@@ -3140,11 +3140,11 @@ def count_admins() -> int:
         return cur.fetchone()["n"]
 
 
-def set_user_roles(user_id: int, is_admin: bool, is_content_creator: bool, ai_user: bool) -> None:
+def set_user_roles(user_id: int, is_admin: bool, is_content_creator: bool, ai_user: bool, agent_user: bool) -> None:
     with _cursor() as cur:
         cur.execute(
-            "UPDATE users SET is_admin = %s, is_content_creator = %s, ai_user = %s WHERE id = %s",
-            (is_admin, is_content_creator, ai_user, user_id),
+            "UPDATE users SET is_admin = %s, is_content_creator = %s, ai_user = %s, agent_user = %s WHERE id = %s",
+            (is_admin, is_content_creator, ai_user, agent_user, user_id),
         )
 
 
