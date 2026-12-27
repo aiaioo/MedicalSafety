@@ -240,7 +240,7 @@ def list_documents(user_id: int) -> list[dict]:
     with _cursor() as cur:
         cur.execute(
             """
-            SELECT d.id, d.doc_type, d.title, d.description, d.rotation_rev, d.created_by, us.role, {links},
+            SELECT d.id, d.doc_type, d.title, d.description, d.rotation_rev, d.text_kind, d.created_by, us.role, {links},
                    (SELECT count(*) FROM snippets s WHERE s.document_id = d.id) AS snippet_count,
                    EXISTS (SELECT 1 FROM document_annotations a WHERE a.document_id = d.id) AS annotated
             FROM documents d JOIN eff_user_sources us ON us.document_id = d.id AND us.user_id = %s
@@ -251,11 +251,18 @@ def list_documents(user_id: int) -> list[dict]:
         rows = cur.fetchall()
     return [
         {"id": r["id"], "type": r["doc_type"], "title": _dec_text(r["title"]), "description": _dec_text(r["description"]),
-         "rev": r["rotation_rev"], "role": r["role"], "created_by": r["created_by"],
+         "rev": r["rotation_rev"], "role": r["role"], "created_by": r["created_by"], "text_kind": r["text_kind"],
          "cause_ids": list(r["cause_ids"]), "case_ids": list(r["case_ids"]),
          "snippet_count": r["snippet_count"], "annotated": r["annotated"]}
         for r in rows
     ]
+
+
+def set_document_text_kind(document_id: str, kind: str, rev: int) -> None:
+    """Records whether the document's PDF has text (see db/migrations/068). `rev` is get_document_rev() from before
+    it was read, so that a file replaced meanwhile isn't labelled with what the old one was."""
+    with _cursor() as cur:
+        cur.execute("UPDATE documents SET text_kind = %s WHERE id = %s AND rotation_rev = %s", (kind, document_id, rev))
 
 
 def get_document_rev(document_id: str) -> int:
@@ -397,7 +404,7 @@ def replace_document_pdf(document_id: str, temp_name: str, expected_rev: int, bl
         backend.write_bytes(_blocks_key(key), blocks)
         with ocr_temp_open(document_id, temp_name) as new:
             backend.write_stream(key, _chunks(new))
-        cur.execute("UPDATE documents SET rotation_rev = rotation_rev + 1, pre_ocr_original = TRUE WHERE id = %s",
+        cur.execute("UPDATE documents SET rotation_rev = rotation_rev + 1, pre_ocr_original = TRUE, text_kind = NULL WHERE id = %s",
                     (document_id,))
 
 

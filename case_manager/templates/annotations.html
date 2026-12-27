@@ -37,7 +37,7 @@
           <a class="report-card" data-doc-id="{{ d.id }}" href="{{ url_for('page_view') }}?doc={{ d.id }}&type={{ d.type }}&page=1">
             {% if d.role == "owner" or d.created_by == g.user.id %}<button type="button" class="report-card-delete card-delete-btn doc-card-delete" title="Delete document" data-doc-id="{{ d.id }}">&#10005;</button>{% endif %}
             <div class="report-card-name">{{ d.title }}</div>
-            <div class="report-card-meta">{{ d.type }}{% if d.annotated %}<span class="annot-flag">&#9998; Annotated</span>{% endif %}</div>
+            <div class="report-card-meta">{{ d.type }}<span class="text-kind" data-kind="{{ d.text_kind or "" }}" data-url="{{ url_for('api_doc_text_kind', doc_id=d.id, type=d.type) }}"></span>{% if d.annotated %}<span class="annot-flag">&#9998; Annotated</span>{% endif %}</div>
             <div class="report-card-meta">{{ d.snippet_count }} {{ "snippet" if d.snippet_count == 1 else "snippets" }}</div>
             <div class="report-card-meta" title="{{ d.cause_titles | join(", ") }}">Cause: {{ d.cause_titles | join(", ") or "None" }}</div>
             {% if d.role in ("owner", "editor") %}<button type="button" class="card-cases-btn" data-doc-id="{{ d.id }}" data-cause-ids="{{ d.cause_ids | join(",") }}" data-case-ids="{{ d.case_ids | join(",") }}">Cases…</button>{% endif %}

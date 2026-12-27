@@ -4114,6 +4114,41 @@ def _black_out_for_ocr(doc_id, pdf):
     return any_blackout
 
 
+def _text_kind(doc_id):
+    """'text', 'image' or 'mixed': whether all, none or some of the PDF's pages have text. It is read from its own
+    open file, not the page cache, so listing many documents doesn't push out the one being viewed."""
+    import pypdfium2 as pdfium
+    with storage.open_document_pdf(doc_id) as f:
+        with _pdfium_lock:
+            doc = pdfium.PdfDocument(f)
+            count = len(doc)
+        try:
+            seen = set()
+            for i in range(count):
+                with _pdfium_lock:  # a page at a time, so that pages can still be drawn meanwhile
+                    page = doc[i]
+                    textpage = page.get_textpage()
+                    seen.add(textpage.count_chars() > 0)
+                    textpage.close()
+                    page.close()
+                if len(seen) == 2:
+                    return "mixed"
+        finally:
+            with _pdfium_lock:
+                doc.close()
+    return "text" if seen == {True} else "image"
+
+
+@app.route("/api/doc/<doc_id>/text-kind")
+def api_doc_text_kind(doc_id):
+    """For the documents page, which asks for one document at a time where this isn't recorded yet."""
+    _check_pdf_access(doc_id, request.args.get("type", "pdf"), "viewer")
+    rev = storage.get_document_rev(doc_id)
+    kind = _text_kind(doc_id)
+    storage.set_document_text_kind(doc_id, kind, rev)
+    return jsonify({"kind": kind})
+
+
 @app.route("/api/doc/<doc_id>/ocr", methods=["GET", "POST"])
 def api_doc_ocr(doc_id):
     """GET: whether the document has text, which of its pages have none, and how an OCR job is going. POST (owner):

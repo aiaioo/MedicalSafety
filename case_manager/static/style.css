@@ -551,6 +551,8 @@ a.tag:hover { background: #d7deec; }
 .report-card:hover { box-shadow: 0 2px 8px rgba(0,0,0,0.14); border-color: #cfd4e0; }
 .report-card-name { font-weight: 600; margin-bottom: 4px; margin-right: 22px; word-break: break-word; }
 .report-card-meta { font-size: 12px; color: #8a92a5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.text-kind:not(:empty) { margin-left: 8px; padding: 0 6px; border: 1px solid #d5dae3; border-radius: 8px; color: #46536b; }
+.text-kind[data-kind="text"] { border-color: #a9c4f5; background: #eef4ff; color: #1d4fa8; }
 .report-card-delete { position: absolute; top: 8px; right: 8px; }
 .landing-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .report-sections { display: flex; flex-direction: column; gap: 4px; }

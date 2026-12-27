@@ -332,6 +332,29 @@
     });
   }
 
+  // Text or image PDF, on each card. The server works it out the first time (one at a time: it reads the file).
+  const TEXT_KINDS = {
+    text: ["\u2261 Text", "Text PDF: every page has text that can be searched and selected"],
+    image: ["\u25a8 Image", "Image PDF: the pages are pictures, with no text to search"],
+    mixed: ["\u25e7 Part text", "Some pages have text; others are only pictures"],
+  };
+  const showKind = (el, kind) => {
+    const [label, title] = TEXT_KINDS[kind] || ["", ""];
+    el.dataset.kind = kind;
+    el.textContent = label;
+    el.title = title;
+  };
+  const kindEls = Array.from(document.querySelectorAll(".text-kind"));
+  kindEls.forEach((el) => showKind(el, el.dataset.kind));
+  (async () => {
+    for (const el of kindEls.filter((e) => !e.dataset.kind)) {
+      try {
+        const res = await fetch(el.dataset.url);
+        if (res.ok) showKind(el, (await res.json()).kind);
+      } catch (e) { /* left unmarked */ }
+    }
+  })();
+
   document.querySelectorAll(".doc-card-delete").forEach((btn) => {
     wireConfirmDelete(btn, async () => {
       const docId = btn.dataset.docId;
