@@ -52,7 +52,10 @@ records it for re-rendering, and "Rotate Page 180°" adds 180 to it so that it s
 The "Show text" button draws the PDF's own text layer (for an OCR'd scan, the invisible text behind the picture)
 visibly over the page, between the image and the annotation canvas; off by default, not remembered. The text comes
 from `GET /api/doc/<id>/text/<page>` (PDFium, through the open-document cache) as runs with fractional boxes, and is
-fetched only for pages near the viewport, so the browser's Ctrl+F finds only those (use the search box). With the Select tool the canvas
+fetched only for pages near the viewport.
+A page with the OCR engine's own blocks (see "Show blocks") shows their text in their places instead, without the
+boxes, as it reads better; search marks still follow the print, not this reflowed text. Text is fetched only for
+pages near the viewport, so the browser's Ctrl+F finds only those (use the search box). With the Select tool the canvas
 lets the mouse through to the text except over an annotation (by hover, so a finger tap on an annotation does not
 select it while text is shown). For Share-link visitors, characters under blackouts are not sent.
 

@@ -739,9 +739,16 @@
       if (textWanted || !d) return;
       textWanted = true;
       try {
-        const res = await fetch(textUrlBase.replace("/0?", `/${pageNum}?`));
-        if (!res.ok) throw new Error(res.status);
-        const runs = await res.json();
+        const get = async (base) => {
+          const res = await fetch(base.replace("/0?", `/${pageNum}?`));
+          if (!res.ok) throw new Error(res.status);
+          return res.json();
+        };
+        // OCR's own blocks read much better than the lines of the text layer, so where a page has them their text
+        // is shown, laid out as in "Show blocks" but without the boxes. (Only they have a "kind".)
+        const blocks = await get(appEl.dataset.blocksUrlBase);
+        const ocrBlocks = blocks.some((b) => b.kind);
+        const runs = ocrBlocks ? [] : await get(textUrlBase);
         const layer = document.createElement("div");
         layer.className = "text-layer";
         layer.style.width = d.width + "px"; // one CSS px per PDF point, then scaled to the page's size on screen
@@ -760,11 +767,22 @@
           span.style.transform = `rotate(${r.rot}deg) scaleX(${natural ? length / natural : 1})`;
           layer.appendChild(span);
         }
-        layer.hidden = !textShown;
+        const boxes = (ocrBlocks ? blocks : []).map((b) => {
+          const box = document.createElement("div");
+          box.className = "plain-block";
+          const words = document.createElement("span"); // the white backing goes behind the words only
+          words.textContent = b.text;
+          box.appendChild(words);
+          Object.assign(box.style, { left: b.x * d.width + "px", top: b.y * d.height + "px", width: b.w * d.width + "px", height: b.h * d.height + "px" });
+          layer.appendChild(box);
+          return box;
+        });
         sheet.insertBefore(layer, sheet.querySelector(".search-hit") || canvas);
         controller.textLayer = layer;
         scaleTextLayer();
-        if (!runs.length && textShown && pageNum === currentPage) setStatus("This page has no text to show", true);
+        boxes.forEach(fitText); // measured while shown
+        layer.hidden = !textShown;
+        if (!runs.length && !boxes.length && textShown && pageNum === currentPage) setStatus("This page has no text to show", true);
       } catch (err) {
         setStatus("Could not load the text of page " + pageNum, true);
       }

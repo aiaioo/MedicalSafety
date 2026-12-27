@@ -115,6 +115,16 @@ a.tag:hover { background: #d7deec; }
   position: absolute; white-space: pre; line-height: 1; font-family: sans-serif; transform-origin: 50% 50%;
   color: #0b2a6f; background: rgba(255, 255, 255, 0.93); cursor: text; user-select: text;
 }
+/* "Show text" for a page with OCR blocks: the same text in the same places, without the boxes. */
+.plain-block {
+  position: absolute; box-sizing: border-box; overflow: auto; padding: 1px 2px; border: 1px solid transparent;
+  white-space: pre-wrap; tab-size: 4; overflow-wrap: anywhere; line-height: 1.15; font-family: sans-serif;
+  color: #0b2a6f; pointer-events: none;
+}
+.text-layer .plain-block span {
+  position: static; white-space: inherit; line-height: inherit; transform: none; pointer-events: auto;
+  background: rgba(255, 255, 255, 0.93); box-decoration-break: clone; -webkit-box-decoration-break: clone;
+}
 .text-block {
   position: absolute; box-sizing: border-box; overflow: auto; padding: 1px 2px;
   white-space: pre-wrap; tab-size: 4; overflow-wrap: anywhere; line-height: 1.15; font-family: sans-serif;
