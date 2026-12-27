@@ -123,16 +123,22 @@ def _write_segment(split: dict, index: int, first: int, last: int) -> None:
                 raise ValueError(f"The document has {total} pages, not {split['plan']['page_count']}.")
             del pdf.pages[last:]
             del pdf.pages[:first - 1]
-            for key in _PAGE_REFERRING_ROOT_KEYS:
-                if key in pdf.Root:
-                    del pdf.Root[key]
-            for page in pdf.pages:
-                _drop_internal_links(page)
-                if "/B" in page.obj:
-                    del page.obj["/B"]
+            drop_page_references(pdf)
             storage.split_write_segment(split, index, stream_pikepdf(pdf))
     finally:
         src_file.close()
+
+
+def drop_page_references(pdf) -> None:
+    """Removes everything outside the pages that can point at a page, so that a page taken out of the document
+    (cut away, or replaced by a redacted copy) is not carried into the saved file all the same."""
+    for key in _PAGE_REFERRING_ROOT_KEYS:
+        if key in pdf.Root:
+            del pdf.Root[key]
+    for page in pdf.pages:
+        _drop_internal_links(page)
+        if "/B" in page.obj:
+            del page.obj["/B"]
 
 
 def _drop_internal_links(page) -> None:

@@ -305,6 +305,70 @@ def rotate_document_page(document_id: str, page: int, annotations: list) -> list
     return turned
 
 
+def _pre_ocr_key(pdf_key: str) -> str:
+    return pdf_key[:-len(".pdf")] + ".preocr.pdf"
+
+
+def _ocr_temp_key(document_id: str, name: str) -> str:
+    """A working file of an OCR job, in a temporary folder of the folder the document's files are kept under."""
+    return f"{_document_pdf_key(document_id).rsplit('/documents/', 1)[0]}/ocr_tmp/{document_id}.{name}.pdf"
+
+
+def ocr_temp_write(document_id: str, name: str, chunks) -> None:
+    """Stores a working file of an OCR job, encrypted as the chunks arrive."""
+    get_storage_backend().write_stream(_ocr_temp_key(document_id, name), chunks)
+
+
+def ocr_temp_open(document_id: str, name: str):
+    """The working file as a seekable decrypting file object (close it when done)."""
+    return get_storage_backend().open_read(_ocr_temp_key(document_id, name))
+
+
+def ocr_temp_delete(document_id: str, *names: str) -> None:
+    for name in names:
+        get_storage_backend().delete(_ocr_temp_key(document_id, name))
+
+
+def _chunks(f):
+    while chunk := f.read(1 << 20):
+        yield chunk
+
+
+def replace_document_pdf(document_id: str, temp_name: str, expected_rev: int) -> None:
+    """Makes the OCR working file `temp_name` the document's PDF; it must have the same pages, as annotations and
+    snippets are kept. The file it replaces is kept as the pre-OCR original (the first one only, if done again).
+    Refused if the document has gone, is being split, or has had a page rotated since `expected_rev` was read. The
+    row stays locked while the files are written, a chunk at a time, and each appears whole or not at all."""
+    key = _document_pdf_key(document_id)
+    backend = get_storage_backend()
+    with _cursor() as cur:
+        cur.execute("SELECT splitting, rotation_rev, pre_ocr_original FROM documents WHERE id = %s FOR UPDATE",
+                    (document_id,))
+        row = cur.fetchone()
+        if row is None:
+            raise StorageError("The document has been deleted")
+        if row["splitting"] or row["rotation_rev"] != expected_rev:
+            raise StorageError("The document was changed in the meantime, so it has been left as it was")
+        if not row["pre_ocr_original"]:
+            with backend.open_read(key) as old:
+                backend.write_stream(_pre_ocr_key(key), _chunks(old))
+        with ocr_temp_open(document_id, temp_name) as new:
+            backend.write_stream(key, _chunks(new))
+        cur.execute("UPDATE documents SET rotation_rev = rotation_rev + 1, pre_ocr_original = TRUE WHERE id = %s",
+                    (document_id,))
+
+
+def has_pre_ocr_original(document_id: str) -> bool:
+    with _cursor() as cur:
+        cur.execute("SELECT pre_ocr_original FROM documents WHERE id = %s", (document_id,))
+        row = cur.fetchone()
+    return bool(row and row["pre_ocr_original"])
+
+
+def open_pre_ocr_original(document_id: str):
+    return get_storage_backend().open_read(_pre_ocr_key(_document_pdf_key(document_id)))
+
+
 def document_exists(document_id: str) -> bool:
     return _exists("documents", document_id)
 
@@ -450,6 +514,8 @@ def delete_document(document_id: str) -> None:
     # delete fails afterwards the worst case is a stray file, never a row
     # whose file is missing.
     get_storage_backend().delete(document_storage_key(document_id, doc_type, owner))
+    if doc_type == "pdf":  # not there unless OCR replaced the file
+        get_storage_backend().delete(_pre_ocr_key(document_storage_key(document_id, doc_type, owner)))
 
 
 def _document_pdf_key(document_id: str) -> str:

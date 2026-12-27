@@ -39,6 +39,9 @@ import restart_notice
 import mailer
 import memlog
 import memtrim
+import ocr
+import ocr_job
+import pikepdf
 import splitter
 import storage
 from pdf_stream import stream_pikepdf as _stream_pikepdf
@@ -752,6 +755,87 @@ def _pdfium_render_region(f, page, zoom, clip=None, doc_id=None, max_pixels=None
                 doc.close()
 
 
+def _pdfium_page_text(doc_id, page, hidden=()):
+    """The text of 1-based `page` as runs for the annotator's text layer: {"t": text, "x", "y", "w", "h" as
+    fractions of the page as displayed, "rot": 0/90/180/270 clockwise, the way the writing runs}. A run ends at
+    a line break, a change of direction or a wide gap (the next table column). Characters touching a rectangle
+    in `hidden` (blackout annotations) are left out. None if `page` is out of range."""
+    import ctypes
+    import pypdfium2.raw as pdfium_c
+    scale = 1_000_000  # FPDF_PageToDevice answers in whole device units
+    with _pdfium_lock:
+        doc = _pdfium_cached_doc(doc_id)
+        if not (1 <= page <= len(doc)):
+            return None
+        pg = doc[page - 1]
+        textpage = None
+        try:
+            textpage = pg.get_textpage()
+
+            def shown(x, y):  # page coordinates to fractions of the page as displayed (crop box and /Rotate applied)
+                dx, dy = ctypes.c_int(), ctypes.c_int()
+                pdfium_c.FPDF_PageToDevice(pg.raw, 0, 0, scale, scale, 0, x, y, dx, dy)
+                return dx.value / scale, dy.value / scale
+
+            w_pt, h_pt = pg.get_size()
+            runs, run = [], None
+
+            def finish():
+                nonlocal run
+                if run and run["t"].strip():
+                    x0, y0, x1, y1 = run["box"]
+                    dx, dy = (run["last"][0] - run["first"][0]) * w_pt, (run["last"][1] - run["first"][1]) * h_pt
+                    if abs(dx) >= abs(dy):
+                        rot = 180 if dx < 0 else 0
+                    else:
+                        rot = 90 if dy > 0 else 270
+                    runs.append({"t": run["t"].strip(), "rot": rot, "x": round(x0, 5), "y": round(y0, 5),
+                                 "w": round(x1 - x0, 5), "h": round(y1 - y0, 5)})
+                run = None
+
+            rect = pdfium_c.FS_RECTF()
+            for i in range(textpage.count_chars()):
+                code = pdfium_c.FPDFText_GetUnicode(textpage.raw, i)
+                if code in (10, 13):
+                    finish()
+                    continue
+                char = chr(code) if code >= 32 and not 0xD800 <= code <= 0xDFFF else " "
+                if char.isspace():
+                    if run:
+                        run["t"] += " "
+                    continue
+                if not pdfium_c.FPDFText_GetLooseCharBox(textpage.raw, i, rect):
+                    continue
+                (ax, ay), (bx, by) = shown(rect.left, rect.top), shown(rect.right, rect.bottom)
+                box = (min(ax, bx), min(ay, by), max(ax, bx), max(ay, by))
+                if any(box[0] < a["x"] + a["w"] and box[2] > a["x"] and box[1] < a["y"] + a["h"] and box[3] > a["y"]
+                       for a in hidden):
+                    finish()
+                    continue
+                centre = ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
+                angle = round(pdfium_c.FPDFText_GetCharAngle(textpage.raw, i), 1)
+                if run:
+                    old = run["box"]
+                    gap_x = max(box[0] - old[2], old[0] - box[2], 0) * w_pt
+                    gap_y = max(box[1] - old[3], old[1] - box[3], 0) * h_pt
+                    size = max(min((box[2] - box[0]) * w_pt, (box[3] - box[1]) * h_pt), 4)
+                    if angle != run["angle"] or max(gap_x, gap_y) > 3 * size:
+                        finish()
+                if run:
+                    old = run["box"]
+                    run["box"] = (min(old[0], box[0]), min(old[1], box[1]), max(old[2], box[2]), max(old[3], box[3]))
+                    run["t"] += char
+                    run["last"] = centre
+                else:
+                    run = {"t": char, "box": box, "first": centre, "last": centre, "angle": angle}
+            finish()
+            return runs
+        finally:
+            if textpage is not None:
+                textpage.close()
+            pg.close()
+
+
 def _pdfium_page_sizes(f):
     import pypdfium2 as pdfium
     with _pdfium_lock:
@@ -1374,22 +1458,51 @@ def redact_under_blackouts(page, annotations, page_rect):
             page_rect.x0 + (a["x"] + a["w"]) * page_rect.width,
             page_rect.y0 + (a["y"] + a["h"]) * page_rect.height,
         )
-        page.add_redact_annot(visible * page.derotation_matrix)  # annotation rects are in unrotated page space
+        page.add_redact_annot(visible)  # the page's rotation is off (see draw_annotations_on_page)
     page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_PIXELS, graphics=fitz.PDF_REDACT_LINE_ART_REMOVE_IF_TOUCHED,
                           text=fitz.PDF_REDACT_TEXT_REMOVE)
 
 
-def draw_annotations_on_page(page, annotations, page_rect):
+def _on_unrotated_page(annotations, rotation):
+    """Annotations (fractions of the page as displayed) as fractions of the page before its `rotation`."""
+    def turned(x, y):
+        return {90: (y, 1 - x), 180: (1 - x, 1 - y), 270: (1 - y, x)}[rotation]
+
+    out = []
+    for a in annotations:
+        a = dict(a)
+        if a["kind"] == "freehand":
+            a["points"] = [list(turned(x, y)) for x, y in a["points"]]
+        else:
+            (ax, ay), (bx, by) = turned(a["x"], a["y"]), turned(a["x"] + a["w"], a["y"] + a["h"])
+            a["x"], a["y"], a["w"], a["h"] = min(ax, bx), min(ay, by), abs(bx - ax), abs(by - ay)
+            if a["kind"] == "text":
+                a["rot"] = (a.get("rot", 0) - rotation) % 360
+        out.append(a)
+    return out
+
+
+def draw_annotations_on_page(page, annotations, page_rect, line_width=None):
     """Burn sanitized annotations into a fitz page's content stream (in memory only,
     never saved back to disk) so a subsequent get_pixmap() render includes them
     as sharp vector shapes at whatever DPI is requested."""
     if not annotations:
         return
+    line_width = line_width or max(1.2, page_rect.width * 0.0025)
+    if page.rotation:
+        # Drawn, and redacted, with the rotation taken off for the moment. (PyMuPDF's remove_rotation and
+        # derotation_matrix both go wrong on a cropped page, leaving text under a blackout.)
+        rotation = page.rotation
+        page.set_rotation(0)
+        try:
+            draw_annotations_on_page(page, _on_unrotated_page(annotations, rotation), page.rect, line_width)
+        finally:
+            page.set_rotation(rotation)
+        return
     user = getattr(g, "user", None)
     if user is not None and user.is_guest:
         redact_under_blackouts(page, annotations, page_rect)
     shape = page.new_shape()
-    line_width = max(1.2, page_rect.width * 0.0025)
     for a in annotations:
         color = _hex_to_rgb01(a["color"])
         if a["kind"] == "rect":
@@ -3280,6 +3393,9 @@ def page_view():
         can_split=has_role("source", doc_id, "owner") and not g.user.is_guest,
         split_url=url_for("api_doc_split", doc_id=doc_id),
         splitting=storage.is_document_splitting(doc_id),
+        has_pre_ocr=storage.has_pre_ocr_original(doc_id),
+        ocr_label=ocr.get_engine().label if ocr.get_engine().available() else "",
+        ocr_notice=ocr.get_engine().notice,
         shared_with_me=is_shared_with_me("source", doc_id),
         owner_link_id=owner_link_id("source", doc_id),
         has_reports=bool(in_viewed_account("report", storage.list_reports(g.user.id))),
@@ -3850,6 +3966,7 @@ def api_delete_document(doc_id):
         raise DocumentError("You don't have permission to delete this document", 403)
     if storage.get_document_type(doc_id) is None:
         raise DocumentError(f"No document with id {doc_id!r}", 404)
+    _refuse_during_ocr(doc_id)
 
     storage.delete_document(doc_id)
     _pdfium_forget(doc_id)
@@ -3890,6 +4007,7 @@ def api_doc_split(doc_id):
     points = body.get("points")
     if not isinstance(points, list):
         raise DocumentError("Body must contain a 'points' list of page numbers", 400)
+    _refuse_during_ocr(doc_id)
     page_count, _ = _page_count(doc_id, request.args.get("type", "pdf"))
     try:
         split = storage.begin_split(doc_id, points, page_count, g.user.id)
@@ -3900,6 +4018,166 @@ def api_doc_split(doc_id):
     response = jsonify(_split_response(split))
     response.status_code = 202
     return response
+
+
+def _forget_cached_pdf(doc_id):
+    _pdfium_forget(doc_id)
+    _page_png_cache_forget(doc_id)
+
+
+def _refuse_during_ocr(doc_id):
+    if ocr_job.is_running(doc_id):
+        raise DocumentError("This document is being OCR'd. Try again when that is done.", 409)
+
+
+_text_pages_cache = collections.OrderedDict()  # (doc_id, rev) -> 0-based pages with no text
+_TEXT_PAGES_CACHE_MAX = 200
+
+
+def _pages_without_text(doc_id):
+    """(0-based pages with no text, page count), reading the document a page at a time."""
+    key = (doc_id, storage.get_document_rev(doc_id))
+    found = _text_pages_cache.get(key)
+    if found is None:
+        with _pdfium_lock:
+            doc = _pdfium_cached_doc(doc_id)
+            missing, count = [], len(doc)
+        for i in range(count):
+            with _pdfium_lock:  # a page at a time, so that pages can still be drawn meanwhile
+                page = _pdfium_cached_doc(doc_id)[i]
+                textpage = page.get_textpage()
+                if not textpage.count_chars():
+                    missing.append(i)
+                textpage.close()
+                page.close()
+        found = _text_pages_cache[key] = (missing, count)
+        while len(_text_pages_cache) > _TEXT_PAGES_CACHE_MAX:
+            _text_pages_cache.popitem(last=False)
+    return found
+
+
+def _black_out_for_ocr(doc_id, pdf):
+    """Removes from the pikepdf document `pdf` what is under the document's blackouts, and draws them, before it
+    is sent to be read. Returns False if there are none."""
+    any_blackout = False
+    for key, raw in storage.get_all_annotations(doc_id).items():
+        if not key.isdigit() or not 1 <= int(key) <= len(pdf.pages):
+            continue
+        blackouts = annexure_annotations_to_draw(raw, "blackouts")
+        if not blackouts:
+            continue
+        one = pikepdf.new()
+        one.pages.append(pdf.pages[int(key) - 1])
+        buf = io.BytesIO()
+        one.save(buf)
+        one.close()
+        with fitz.open(stream=buf.getvalue(), filetype="pdf") as d:
+            page = d[0]
+            rotation = page.rotation
+            page.set_rotation(0)
+            shown = _on_unrotated_page(blackouts, rotation) if rotation else blackouts
+            redact_under_blackouts(page, shown, page.rect)
+            for a in shown:
+                page.draw_rect(fitz.Rect(a["x"] * page.rect.width, a["y"] * page.rect.height,
+                                         (a["x"] + a["w"]) * page.rect.width, (a["y"] + a["h"]) * page.rect.height),
+                               color=None, fill=(0, 0, 0))
+            page.set_rotation(rotation)
+            done = d.tobytes(garbage=3, deflate=True)
+        new = pikepdf.open(io.BytesIO(done))
+        pdf.pages.insert(int(key) - 1, new.pages[0])
+        del pdf.pages[int(key)]
+        any_blackout = True
+    if any_blackout:
+        splitter.drop_page_references(pdf)
+    return any_blackout
+
+
+@app.route("/api/doc/<doc_id>/ocr", methods=["GET", "POST"])
+def api_doc_ocr(doc_id):
+    """GET: whether the document has text, which of its pages have none, and how an OCR job is going. POST (owner):
+    makes it searchable. Those pages are read by the OCR service, from a copy with blacked-out parts removed, and
+    the document is replaced by one with the text added as an invisible layer; the old file is kept."""
+    _check_pdf_access(doc_id, request.args.get("type", "pdf"), "viewer" if request.method == "GET" else "owner")
+    if request.method == "GET":
+        job = ocr_job.status(doc_id) or {"state": None}
+        missing, count = _pages_without_text(doc_id)
+        return jsonify({**job, "missing": len(missing), "pages": count, "has_text": len(missing) < count})
+    if g.user.is_guest:
+        raise DocumentError("You don't have permission to OCR this document", 403)
+    if storage.is_document_splitting(doc_id):
+        raise DocumentError("This document is being split.", 409)
+    engine = ocr.get_engine()
+    if not engine.available():
+        raise DocumentError("OCR isn't set up on this server", 503)
+    missing, _ = _pages_without_text(doc_id)
+    if not missing:
+        raise DocumentError("Every page of this document already has text", 400)
+    try:
+        ocr_job.start(doc_id, engine, missing, _black_out_for_ocr, _heavy_lock, _pdfium_lock, _forget_cached_pdf)
+    except ocr_job.Busy as exc:
+        raise DocumentError(str(exc), 409) from exc
+    log_activity("save", "source", doc_id, f"Sent to {engine.label} for OCR")
+    response = jsonify(ocr_job.status(doc_id))
+    response.status_code = 202
+    return response
+
+
+_search_cache = collections.OrderedDict()  # (doc_id, rev) -> each page's text runs
+_SEARCH_CACHE_MAX = 2
+_SEARCH_MAX_HITS = 500
+
+
+def _document_runs(doc_id):
+    """Each page's text runs (see _pdfium_page_text). For a Share-link visitor, without what is blacked out."""
+    guest = g.user.is_guest
+    key = (doc_id, storage.get_document_rev(doc_id))
+    if not guest and key in _search_cache:
+        _search_cache.move_to_end(key)
+        return _search_cache[key]
+    _, count = _pages_without_text(doc_id)
+    hidden = storage.get_all_annotations(doc_id) if guest else {}
+    pages = [_pdfium_page_text(doc_id, n, annexure_annotations_to_draw(hidden.get(str(n), []), "blackouts"))
+             for n in range(1, count + 1)]
+    if not guest:
+        _search_cache[key] = pages
+        while len(_search_cache) > _SEARCH_CACHE_MAX:
+            _search_cache.popitem(last=False)
+    return pages
+
+
+def _part_of_run(run, start, end):
+    """The box of characters start..end of a run, taking its characters to be equally wide."""
+    a, b = start / len(run["t"]), end / len(run["t"])
+    if run["rot"] in (180, 270):
+        a, b = 1 - b, 1 - a
+    box = {k: run[k] for k in ("x", "y", "w", "h")}
+    pos, size = ("y", "h") if run["rot"] % 180 else ("x", "w")
+    box[pos], box[size] = run[pos] + a * run[size], (b - a) * run[size]
+    return {k: round(v, 5) for k, v in box.items()}
+
+
+@app.route("/api/doc/<doc_id>/search")
+def api_doc_search(doc_id):
+    """Where `q` occurs in the document's text, ignoring case and allowing it to run from one line into the next:
+    {"hits": [{"page": n, "boxes": [...]}, ...], "more": whether there were too many to list}."""
+    _check_pdf_access(doc_id, request.args.get("type", "pdf"))
+    words = request.args.get("q", "").split()
+    if not words or len(" ".join(words)) > 200:
+        return jsonify({"hits": [], "more": False})
+    pattern = re.compile(r"\s+".join(map(re.escape, words)), re.IGNORECASE)
+    hits = []
+    for number, runs in enumerate(_document_runs(doc_id), start=1):
+        text, starts = "", []
+        for run in runs:
+            starts.append(len(text))
+            text += run["t"] + " "
+        for match in pattern.finditer(text):
+            boxes = [_part_of_run(run, max(match.start() - s, 0), min(match.end() - s, len(run["t"])))
+                     for run, s in zip(runs, starts) if match.start() < s + len(run["t"]) and match.end() > s]
+            hits.append({"page": number, "boxes": boxes})
+            if len(hits) >= _SEARCH_MAX_HITS:
+                return jsonify({"hits": hits, "more": True})
+    return jsonify({"hits": hits, "more": False})
 
 
 def _render_region_png(f, page, zoom, annotations, clip=None, load_bytes=None, doc_id=None, png_level=6, max_pixels=None):
@@ -4060,6 +4338,22 @@ def api_render(doc_id, page):
     return resp
 
 
+@app.route("/api/doc/<doc_id>/text/<int:page>")
+def api_page_text(doc_id, page):
+    """A page's text layer (e.g. from OCR), for the annotator's "Show text". Someone in through a Share link
+    does not get the text under blackouts, as in what they download."""
+    _check_pdf_access(doc_id, request.args.get("type", "pdf"))
+    hidden = []
+    if g.user.is_guest:
+        hidden = annexure_annotations_to_draw(storage.get_page_annotations(doc_id, page), "blackouts")
+    runs = _pdfium_page_text(doc_id, page, hidden)
+    if runs is None:
+        raise DocumentError("Page out of range", 404)
+    resp = jsonify(runs)
+    resp.headers["Cache-Control"] = "private, no-store"
+    return resp
+
+
 # ---------------------------------------------------------------------------
 # API: annotations (rectangles + freehand strokes)
 # ---------------------------------------------------------------------------
@@ -4106,6 +4400,7 @@ def api_rotate_page(doc_id, page):
     check_doc_id(doc_id)
     raw_type = request.args.get("type", "pdf")
     _check_pdf_access(doc_id, raw_type, "editor")
+    _refuse_during_ocr(doc_id)
     try:
         anns = storage.rotate_document_page(doc_id, page, sanitize_annotations(storage.get_page_annotations(doc_id, page)))
     except storage.StorageError as exc:
@@ -4256,8 +4551,6 @@ def _annotated_single_page(src, index, annotations):
     one.close()
     with fitz.open(stream=buf.getvalue(), filetype="pdf") as d:
         p = d[0]
-        if p.rotation:
-            p.remove_rotation()  # annotations are fractions of the page as displayed, so draw on it unrotated
         draw_annotations_on_page(p, annotations, p.rect)
         done = d.tobytes(garbage=3, deflate=True)
     return pikepdf.open(io.BytesIO(done))
@@ -4366,6 +4659,8 @@ def _annotated_pdf_response(doc_id, annotated_only):
                 raise DocumentError("This document has no annotated or snippet pages.", 400)
         for index, annotations in annotated.items():
             _burn_annotations_into_page(src, index, annotations)
+        if g.user.is_guest:  # so no bookmark or link carries an unredacted page into the file
+            splitter.drop_page_references(src)
         if keep is not None:
             for index in reversed(range(page_count)):
                 if index not in keep:
@@ -4400,6 +4695,23 @@ def api_download_original(doc_id):
         raise DocumentError("The original PDF can't be downloaded through a Share link", 403)
     f, _ = _open_pdf(doc_id, request.args.get("type", "pdf"))
     log_activity("download", "source", doc_id, "Original PDF")
+    return _file_response(f, f"{_download_stem(doc_id)}.pdf")
+
+
+@app.route("/api/doc/<doc_id>/download-pre-ocr")
+def api_download_pre_ocr(doc_id):
+    """The file as it was before OCR replaced it. For the owner: it holds whatever has been blacked out since."""
+    _check_pdf_access(doc_id, request.args.get("type", "pdf"), "owner")
+    if g.user.is_guest:
+        raise DocumentError("The original PDF can't be downloaded through a Share link", 403)
+    if not storage.has_pre_ocr_original(doc_id):
+        raise DocumentError("This document has no pre-OCR original", 404)
+    log_activity("download", "source", doc_id, "Pre-OCR original PDF")
+    return _file_response(storage.open_pre_ocr_original(doc_id), f"{_download_stem(doc_id)}-pre-ocr.pdf")
+
+
+def _file_response(f, filename):
+    """Sends the open (decrypting) file `f` as a download, and closes it."""
 
     def stream():  # decrypted a few chunks at a time, never the whole file
         try:
@@ -4412,7 +4724,7 @@ def api_download_original(doc_id):
     resp.headers["Content-Length"] = str(f.seek(0, io.SEEK_END))
     f.seek(0)
     resp.headers["Cache-Control"] = "no-store"
-    resp.headers["Content-Disposition"] = f'attachment; filename="{_download_stem(doc_id)}.pdf"'
+    resp.headers["Content-Disposition"] = f'attachment; filename="{filename}"'
     return resp
 
 

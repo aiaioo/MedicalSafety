@@ -85,6 +85,7 @@
      data-page-count="{{ page_count }}"
      data-info-url="{{ url_for('api_doc_info', doc_id=doc_id) }}?type={{ doc_type }}"
      data-render-url-base="{{ render_url_base }}"
+     data-text-url-base="{{ url_for('api_page_text', doc_id=doc_id, page=0) }}?type={{ doc_type }}"
      data-annotations-all-url="{{ url_for('api_all_annotations', doc_id=doc_id) }}?type={{ doc_type }}"
      data-annotations-url-base="{{ annotations_url_base }}"
      data-snippet-url-base="{{ snippet_url_base }}"
@@ -97,6 +98,9 @@
      data-description-url="{{ description_url }}"
      data-split-url="{{ split_url }}"
      data-can-split="{{ '1' if can_split and page_count > 1 else '' }}"
+     data-ocr-url="{{ url_for('api_doc_ocr', doc_id=doc_id) }}?type={{ doc_type }}"
+     data-search-url="{{ url_for('api_doc_search', doc_id=doc_id) }}?type={{ doc_type }}"
+     data-download-pre-ocr-url="{{ url_for('api_download_pre_ocr', doc_id=doc_id) }}?type={{ doc_type }}"
      data-splitting="{{ '1' if splitting else '' }}"
 >
   <div class="app-head">
@@ -124,11 +128,13 @@
       <div class="menu-dropdown" id="fileMenuDropdown">
         <button type="button" id="pageSetupBtn" title="Choose paper size, margins and page numbering for downloads">Page setup&hellip;</button>
         <button type="button" id="splitDocBtn" {% if not can_split %}disabled title="Only the owner can split this document"{% elif page_count < 2 %}disabled title="A one-page document can't be split"{% else %}title="Split this document into smaller documents at page numbers you choose"{% endif %}>Split document&hellip;</button>
+        <button type="button" id="ocrMenuBtn" {% if not can_split %}disabled title="Only the owner can do this"{% elif not ocr_label %}disabled title="OCR isn't set up on this server"{% else %}title="Read a scanned document with OCR so that its text can be shown, searched and copied"{% endif %}>Make searchable (OCR)&hellip;</button>
         {% if can_transfer %}<button type="button" id="transferOwnerBtn" title="Make the owner of this workspace the owner of this document. This can't be undone by you.">Transfer ownership to workspace owner&hellip;</button>{% endif %}
         <hr>
         <button type="button" id="downloadBtn" title="Download the whole document with your annotations drawn on it">Download annotated PDF</button>
         <button type="button" id="downloadPagesBtn" disabled title="Download only the pages that have annotations or snippets">Download annotated pages only</button>
         <button type="button" id="downloadOriginalBtn" {% if g.user.is_guest %}disabled title="Not available through a Share link"{% endif %}>Download original PDF</button>
+        <button type="button" id="downloadPreOcrBtn" {% if not has_pre_ocr %}hidden{% endif %} {% if not can_split %}disabled title="Only the owner can do this"{% else %}title="Download the file as it was before OCR, without annotations"{% endif %}>Download pre-OCR original</button>
       </div>
     </nav>
     <button type="button" class="btn" id="shareBtn" {{ 'title="Share this document with a secret key"' if can_edit and not g.user.is_guest else 'disabled title="Only the owner, or a collaborator with edit access, can share this"' }}>Share&hellip;</button>
@@ -166,11 +172,21 @@
       <button type="button" id="zoomInBtn" title="Zoom in (Ctrl and plus, or pinch)" aria-label="Zoom in">+</button>
     </span>
     <span class="toolbar-sep"></span>
+    <button type="button" id="ocrBtn" hidden data-notice="{{ ocr_notice }}" {% if not can_split %}data-blocked="Only the owner can OCR this document"{% elif not ocr_label %}data-blocked="OCR isn't set up on this server"{% endif %} title="This document has pages that are only pictures: read them with OCR, so their text can be searched and copied">OCR&hellip;</button>
+    <span class="search-group" id="searchGroup" hidden>
+      <input type="search" id="searchInput" placeholder="Search text" maxlength="200" aria-label="Search the text of this document" title="Press Enter to search; Enter again for the next match, Shift+Enter for the one before">
+      <button type="button" id="searchPrevBtn" title="Previous match" aria-label="Previous match" disabled>&#8249;</button>
+      <button type="button" id="searchNextBtn" title="Next match" aria-label="Next match" disabled>&#8250;</button>
+      <span id="searchCount" class="hint"></span>
+    </span>
+    <button type="button" id="textLayerBtn" aria-pressed="false" title="Show the text of a searchable (OCR) PDF over the page, under your annotations. With the Select tool you can then select and copy it">Show text</button>
+    <span class="toolbar-sep"></span>
     <button type="button" id="saveBtn" class="save-btn" title="Save annotations, title and description">Save</button>
     <button type="button" id="prevAnnBtn" hidden title="Select the previous annotation (by page, then oldest first)">&lt; Prev Annotation</button>
     <button type="button" id="nextAnnBtn" hidden title="Select the next annotation (by page, then oldest first)">Next Annotation &gt;</button>
     <span id="statusMsg" class="status-msg" style="margin-left: 0;"></span>
     <span id="modeHint" class="hint"></span>
+    <span id="ocrProgress" class="load-progress" hidden><progress id="ocrProgressBar"></progress> <span id="ocrProgressText"></span></span>
     <span id="loadProgress" class="load-progress" hidden title="Loading pages"><progress id="loadProgressBar" max="1" value="0"></progress> <span id="loadProgressText"></span></span>
   </div>
 

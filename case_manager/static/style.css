@@ -109,6 +109,20 @@ a.tag:hover { background: #d7deec; }
 /* The page inside its wrap: viewer.js turns this when the view of a page is turned. */
 .page-sheet { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
 .page-wrap img.hires { position: absolute; width: auto; height: auto; pointer-events: none; }
+/* "Show text": the page's text layer, between its picture and the annotation canvas. Laid out in PDF points and scaled as one. */
+.text-layer { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.text-layer span {
+  position: absolute; white-space: pre; line-height: 1; font-family: sans-serif; transform-origin: 50% 50%;
+  color: #0b2a6f; background: rgba(255, 255, 255, 0.93); cursor: text; user-select: text;
+}
+.toolbar #textLayerBtn[aria-pressed="true"] { background: #2266dd; border-color: #2266dd; color: white; }
+#ocrProgress[hidden] { display: none; }
+.search-group { display: inline-flex; align-items: center; gap: 2px; }
+.search-group[hidden] { display: none; }
+.search-group input { width: 170px; padding: 5px 8px; }
+.toolbar .search-group button { padding: 6px 10px; min-width: 30px; }
+.search-hit { position: absolute; background: rgba(255, 214, 0, 0.45); pointer-events: none; }
+.search-hit.current { background: rgba(255, 120, 0, 0.5); outline: 2px solid #d35400; }
 .zoom-group { display: inline-flex; align-items: center; gap: 2px; }
 .toolbar .zoom-group button { padding: 6px 10px; min-width: 32px; }
 .toolbar #zoomResetBtn { min-width: 56px; font-variant-numeric: tabular-nums; }

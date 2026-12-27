@@ -53,6 +53,12 @@
   const prevLink = document.getElementById("prevLink");
   const nextLink = document.getElementById("nextLink");
   const continuousToggle = document.getElementById("continuousToggle");
+  const textLayerBtn = document.getElementById("textLayerBtn");
+  const textUrlBase = appEl.dataset.textUrlBase;
+  let textShown = false; // "Show text"
+  let hits = []; // search matches, {page, boxes}; hitIndex is the one gone to
+  let hitIndex = -1;
+  const measureCtx = document.createElement("canvas").getContext("2d");
 
   const BLACKOUT_COLOR = "#000000";
   // Page images are rendered by the server. BASE_DPI is the resolution of the whole-page picture; when the
@@ -116,6 +122,7 @@
     const cursor = newMode === null ? "default" : "crosshair";
     for (const controller of mounted.values()) {
       controller.canvas.style.cursor = cursor;
+      controller.passThrough();
       // Only a page with a shape half-drawn needs resetting and repainting; redrawing every page
       // made the tool buttons take a second to respond in a long document.
       if (controller.liveRect || controller.currentStroke || controller.drawing) {
@@ -538,6 +545,7 @@
       ctx,
       state,
       drawing: false,
+      textLayer: null,
       startFrac: null,
       currentStroke: null,
       liveRect: null,
@@ -600,9 +608,98 @@
       sheet.style.left = (targetW - sheetW) / 2 + "px";
       sheet.style.top = (targetH - sheetH) / 2 + "px";
       sheet.style.transform = turn ? `rotate(${turn}deg)` : "";
+      scaleTextLayer();
       if (controller.editing) positionEditor();
     }
     controller.layout = layout;
+
+    // ---- the text layer ("Show text"): fetched when first wanted, shown under the annotation canvas ----
+    function scaleTextLayer() {
+      const d = pageDims[pageNum - 1];
+      if (controller.textLayer && d) controller.textLayer.style.transform = `scale(${parseFloat(sheet.style.width) / d.width})`;
+    }
+    // While the text is shown, the Select tool lets the mouse through the canvas to the text, except over an annotation.
+    controller.passThrough = (over) => {
+      canvas.style.pointerEvents = textShown && mode === null && !over ? "none" : "";
+    };
+    const overAnnotation = (e) => {
+      const [x, y] = clientToFrac(canvas, e.clientX, e.clientY);
+      return hitTestAnnotations(canvas, state.annotations, x, y) >= 0;
+    };
+    sheet.addEventListener("pointermove", (e) => {
+      if (textShown && mode === null && !e.buttons) controller.passThrough(overAnnotation(e));
+    });
+    sheet.addEventListener("pointerdown", (e) => {
+      if (!textShown || mode !== null || e.target === canvas || e.target.tagName === "TEXTAREA") return;
+      setCurrentPage(pageNum);
+      if (selected) { // a click beside the annotations unselects, as it does with the text hidden
+        const was = selected.controller;
+        selected = null;
+        was.redraw();
+      }
+    });
+
+    // Search matches on this page.
+    controller.markHits = () => {
+      sheet.querySelectorAll(".search-hit").forEach((el) => el.remove());
+      hits.forEach((hit, i) => {
+        if (hit.page !== pageNum) return;
+        for (const box of hit.boxes) {
+          const mark = document.createElement("div");
+          mark.className = i === hitIndex ? "search-hit current" : "search-hit";
+          Object.assign(mark.style, { left: box.x * 100 + "%", top: box.y * 100 + "%", width: box.w * 100 + "%", height: box.h * 100 + "%" });
+          sheet.insertBefore(mark, canvas);
+        }
+      });
+    };
+
+    let textWanted = false;
+    controller.showText = async () => {
+      if (!textShown) {
+        if (controller.textLayer) controller.textLayer.hidden = true;
+        controller.passThrough();
+        return;
+      }
+      controller.passThrough();
+      if (controller.textLayer) {
+        controller.textLayer.hidden = false;
+        return;
+      }
+      const d = pageDims[pageNum - 1];
+      if (textWanted || !d) return;
+      textWanted = true;
+      try {
+        const res = await fetch(textUrlBase.replace("/0?", `/${pageNum}?`));
+        if (!res.ok) throw new Error(res.status);
+        const runs = await res.json();
+        const layer = document.createElement("div");
+        layer.className = "text-layer";
+        layer.style.width = d.width + "px"; // one CSS px per PDF point, then scaled to the page's size on screen
+        layer.style.height = d.height + "px";
+        for (const r of runs) {
+          const sideways = r.rot % 180 !== 0;
+          const length = sideways ? r.h * d.height : r.w * d.width;
+          const size = sideways ? r.w * d.width : r.h * d.height;
+          measureCtx.font = "100px sans-serif";
+          const natural = (measureCtx.measureText(r.t).width * size) / 100;
+          const span = document.createElement("span");
+          span.textContent = r.t;
+          span.style.fontSize = size + "px";
+          span.style.left = (r.x + r.w / 2) * d.width - natural / 2 + "px";
+          span.style.top = (r.y + r.h / 2) * d.height - size / 2 + "px";
+          span.style.transform = `rotate(${r.rot}deg) scaleX(${natural ? length / natural : 1})`;
+          layer.appendChild(span);
+        }
+        layer.hidden = !textShown;
+        sheet.insertBefore(layer, sheet.querySelector(".search-hit") || canvas);
+        controller.textLayer = layer;
+        scaleTextLayer();
+        if (!runs.length && textShown && pageNum === currentPage) setStatus("This page has no text to show", true);
+      } catch (err) {
+        setStatus("Could not load the text of page " + pageNum, true);
+      }
+      textWanted = false;
+    };
 
     // The bitmap the annotations are drawn on, sized for `dpi` (all drawing is in fractions of it).
     controller.canvasDpi = 0;
@@ -653,7 +750,7 @@
           hiImg.className = "hires";
           hiImg.alt = "";
           hiImg.draggable = false;
-          sheet.insertBefore(hiImg, canvas);
+          sheet.insertBefore(hiImg, sheet.querySelector(".text-layer, .search-hit") || canvas);
         }
         hiImg.src = url;
         hiImg.style.left = want.x0 * 100 + "%";
@@ -681,6 +778,8 @@
       img.src = controller.blobUrl;
     };
     controller.wantImage = (want) => {
+      controller.near = want;
+      if (want && textShown) controller.showText();
       if (want && controller.imgState === "idle") {
         controller.imgState = "pending";
         pendingImages.add(controller);
@@ -1120,6 +1219,7 @@
       pageObserver.observe(controller.wrap);
       imageObserver.observe(controller.wrap);
       controller.layout();
+      controller.markHits();
     }
     updateCurrentPageHighlight();
   }
@@ -1135,6 +1235,17 @@
     renderSnippetSidebar();
     snippetsHeading.textContent = continuousMode ? "Snippets" : "Snippets on this page";
   }
+
+  textLayerBtn.addEventListener("click", () => {
+    textShown = !textShown;
+    textLayerBtn.setAttribute("aria-pressed", String(textShown));
+    textLayerBtn.textContent = textShown ? "Hide text" : "Show text";
+    // Pages off screen fetch theirs when they are scrolled near (see wantImage).
+    for (const controller of mounted.values()) {
+      if (!textShown || controller.near || controller.textLayer) controller.showText();
+      else controller.passThrough();
+    }
+  });
 
   continuousToggle.checked = continuousMode;
   continuousToggle.addEventListener("change", () => {
@@ -1952,6 +2063,154 @@
       setStatus("Rotate failed: " + e.message, true);
     }
   });
+
+  // ---- OCR: the server does it in the background and replaces the PDF with a searchable copy ----
+  const ocrBtn = document.getElementById("ocrBtn");
+  const ocrMenuBtn = document.getElementById("ocrMenuBtn");
+  const ocrUrl = appEl.dataset.ocrUrl;
+  const searchGroup = document.getElementById("searchGroup");
+
+  const ocrProgress = document.getElementById("ocrProgress");
+  const ocrProgressBar = document.getElementById("ocrProgressBar");
+  const ocrProgressText = document.getElementById("ocrProgressText");
+
+  function showOcrProgress(job) {
+    ocrProgress.hidden = !job;
+    if (!job) return;
+    if (job.read) {
+      ocrProgressBar.max = job.total;
+      ocrProgressBar.value = job.read;
+    } else {
+      ocrProgressBar.removeAttribute("value"); // nothing back yet: shown as busy
+    }
+    const time = `${Math.floor(job.seconds / 60)}:${String(job.seconds % 60).padStart(2, "0")}`;
+    ocrProgressText.textContent = `OCR: ${job.message} (${time})`;
+  }
+
+  function setOcrDisabled(disabled) {
+    ocrBtn.disabled = ocrMenuBtn.disabled = disabled;
+  }
+
+  // Shows the OCR button if pages are only pictures, and the search box if there is text to search.
+  async function checkOcr(wasRunning) {
+    let info;
+    try {
+      const res = await fetch(ocrUrl);
+      if (!res.ok) throw new Error(res.status);
+      info = await res.json();
+    } catch (e) {
+      if (wasRunning) setTimeout(() => checkOcr(true), 5000); // a passing network fault
+      return;
+    }
+    searchGroup.hidden = !info.has_text;
+    ocrBtn.hidden = !info.missing;
+    if (info.state === "running") {
+      setOcrDisabled(true);
+      showOcrProgress(info);
+      setTimeout(() => checkOcr(true), 2000);
+      return;
+    }
+    showOcrProgress(null);
+    const blocked = ocrBtn.dataset.blocked;
+    setOcrDisabled(!!blocked || !info.missing);
+    if (blocked) ocrBtn.title = blocked;
+    else if (!info.missing) ocrMenuBtn.title = "Every page of this document already has text";
+    if (!wasRunning) return;
+    if (info.state === "done") {
+      window.alert(info.message);
+      window.location.reload(); // unsaved annotations are caught by beforeunload
+    } else {
+      statusMsg.textContent = info.message || "OCR stopped before finishing (the server restarted). The document is unchanged.";
+      statusMsg.style.color = "#c0392b";
+    }
+  }
+
+  async function startOcr() {
+    if (!window.confirm(`${ocrBtn.dataset.notice}\n\n` +
+        "The stored PDF will be replaced by a copy with the text added. Annotations and snippets are kept, and so is " +
+        "the original (File > Download pre-OCR original).\n\nDo you want to proceed?")) return;
+    setOcrDisabled(true);
+    showOcrProgress({ message: "Starting…", seconds: 0 });
+    try {
+      const dirtyPages = Array.from(pageState.entries()).filter(([, s]) => s.dirty).map(([p]) => p);
+      await Promise.all(dirtyPages.map(saveOnePage)); // a blackout just drawn must be on the server
+      const res = await fetch(ocrUrl, { method: "POST" });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+      checkOcr(true);
+    } catch (e) {
+      showOcrProgress(null);
+      setOcrDisabled(false);
+      setStatus(e.message, true);
+    }
+  }
+  ocrBtn.addEventListener("click", startOcr);
+  ocrMenuBtn.addEventListener("click", startOcr);
+  checkOcr(false);
+
+  document.getElementById("downloadPreOcrBtn").addEventListener("click", () => {
+    window.location.href = appEl.dataset.downloadPreOcrUrl;
+  });
+
+  // ---- search: the server finds the matches, and they are marked on the pages ----
+  const searchInput = document.getElementById("searchInput");
+  const searchCount = document.getElementById("searchCount");
+  const searchPrevBtn = document.getElementById("searchPrevBtn");
+  const searchNextBtn = document.getElementById("searchNextBtn");
+  let searchedFor = "";
+  let searchSeq = 0;
+
+  function showHit(i) {
+    hitIndex = (i + hits.length) % hits.length;
+    searchCount.textContent = `${hitIndex + 1} of ${hits.length}${hits.more ? "+" : ""}`;
+    const page = hits[hitIndex].page;
+    if (!continuousMode && page !== currentPage) showPageInPlace(page);
+    else setCurrentPage(page);
+    for (const controller of mounted.values()) controller.markHits();
+    const mark = mounted.get(page)?.wrap.querySelector(".search-hit.current");
+    if (mark) mark.scrollIntoView({ block: "center", inline: "nearest" });
+  }
+
+  async function search() {
+    const q = searchInput.value.trim();
+    const seq = ++searchSeq;
+    searchedFor = q;
+    hits = [];
+    hitIndex = -1;
+    searchPrevBtn.disabled = searchNextBtn.disabled = true;
+    for (const controller of mounted.values()) controller.markHits();
+    searchCount.textContent = q ? "Searching…" : "";
+    if (!q) return;
+    try {
+      const res = await fetch(`${appEl.dataset.searchUrl}&q=${encodeURIComponent(q)}`);
+      if (!res.ok) throw new Error(res.status);
+      const found = await res.json();
+      if (seq !== searchSeq) return;
+      hits = found.hits;
+      hits.more = found.more;
+    } catch (e) {
+      if (seq === searchSeq) searchCount.textContent = "Search failed";
+      searchedFor = "";
+      return;
+    }
+    if (!hits.length) {
+      searchCount.textContent = "No matches";
+      return;
+    }
+    searchPrevBtn.disabled = searchNextBtn.disabled = false;
+    const first = hits.findIndex((h) => h.page >= currentPage); // from where the reader is
+    showHit(first < 0 ? 0 : first);
+  }
+
+  searchInput.addEventListener("keydown", (e) => {
+    e.stopPropagation(); // Delete and the like are for the box, not the selected annotation
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    if (searchInput.value.trim() !== searchedFor) search();
+    else if (hits.length) showHit(hitIndex + (e.shiftKey ? -1 : 1));
+  });
+  searchInput.addEventListener("input", () => { if (!searchInput.value) search(); });
+  searchPrevBtn.addEventListener("click", () => showHit(hitIndex - 1));
+  searchNextBtn.addEventListener("click", () => showHit(hitIndex + 1));
 
   // Unsaved annotations are saved first so they appear in the download.
   function bindAnnotatedDownload(btnId, url) {

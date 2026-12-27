@@ -41,6 +41,7 @@ CREATE TABLE documents (
     title       TEXT NOT NULL DEFAULT '',        -- user-editable display title; defaults to id in the app
     description TEXT NOT NULL DEFAULT '',        -- optional user-entered description (feeds the annexure's List of Documents)
     rotation_rev INTEGER NOT NULL DEFAULT 0,     -- bumped when a page is rotated, to refresh cached page images
+    pre_ocr_original BOOLEAN NOT NULL DEFAULT FALSE,  -- OCR replaced the file and kept the one it replaced
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );

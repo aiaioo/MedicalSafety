@@ -47,6 +47,39 @@ clockwise) so that it prints running the same way as the sideways print it was w
 (or Rectangle) cut from a turned view is saved turned the same way, so it is upright: `snippets.turn`
 records it for re-rendering, and "Rotate Page 180°" adds 180 to it so that it stays upright.
 
+## Show text
+
+The "Show text" button draws the PDF's own text layer (for an OCR'd scan, the invisible text behind the picture)
+visibly over the page, between the image and the annotation canvas; off by default, not remembered. The text comes
+from `GET /api/doc/<id>/text/<page>` (PDFium, through the open-document cache) as runs with fractional boxes, and is
+fetched only for pages near the viewport, so the browser's Ctrl+F finds only those (use the search box). With the Select tool the canvas
+lets the mouse through to the text except over an annotation (by hover, so a finger tap on an annotation does not
+select it while text is shown). For Share-link visitors, characters under blackouts are not sent.
+
+## Make searchable (OCR), and search
+
+The toolbar's "OCR…" button (shown when some page has no text) and File > "Make searchable (OCR)…", both owner only,
+replace a scanned PDF with the same PDF plus an invisible text layer. `ocr/` holds the engine interface
+(`OcrEngine.recognise(file, pages)` yielding each page's words), the Datalab engine and the engine-independent
+writing of the layer; `ocr_job.py` runs one job at a time in a thread, and its progress is shown in the toolbar. To
+change provider, add an `OcrEngine` subclass to `ocr.ENGINES` and set `OCR_ENGINE`.
+
+- The document is never held whole in memory: pikepdf and PDFium read it from its encrypted file as needed, and new
+  files are written encrypted a chunk at a time. Only the added text is built in memory.
+- If anything is blacked out, a copy with what is under the blackouts removed is what gets sent. It and the new file
+  are kept, encrypted, in `ocr_tmp/` beside `documents/` until the job ends. No plaintext is written to disk.
+- Datalab: the file is uploaded once and read 10 pages per request; results and upload are then deleted there.
+  Engines give no writing direction, so words much taller than wide are written sideways (up or down by their order).
+- The new file is checked (page count and sizes, text present) before it replaces the document. The first file
+  replaced is kept as `documents/<id>.preocr.pdf` (`documents.pre_ocr_original`), downloadable by the owner from
+  File. It is not split with the document.
+- Rotating, splitting and deleting are refused while a job runs; a restart drops the job and leaves the document as it was.
+
+The search box (shown when there is text) asks `GET /api/doc/<id>/search?q=`, which matches across lines, ignoring
+case, and returns boxes by page; Share-link visitors' searches skip what is blacked out.
+
+`GET /api/doc/<id>/ocr` says which pages lack text and how a job is going; `POST` starts one.
+
 ## Routes
 
 | Route | Method | Purpose |
