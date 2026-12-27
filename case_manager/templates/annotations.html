@@ -85,6 +85,7 @@
      data-page-count="{{ page_count }}"
      data-info-url="{{ url_for('api_doc_info', doc_id=doc_id) }}?type={{ doc_type }}"
      data-render-url-base="{{ render_url_base }}"
+     data-blocks-url-base="{{ url_for('api_page_blocks', doc_id=doc_id, page=0) }}?type={{ doc_type }}"
      data-text-url-base="{{ url_for('api_page_text', doc_id=doc_id, page=0) }}?type={{ doc_type }}"
      data-annotations-all-url="{{ url_for('api_all_annotations', doc_id=doc_id) }}?type={{ doc_type }}"
      data-annotations-url-base="{{ annotations_url_base }}"
@@ -100,6 +101,7 @@
      data-can-split="{{ '1' if can_split and page_count > 1 else '' }}"
      data-ocr-url="{{ url_for('api_doc_ocr', doc_id=doc_id) }}?type={{ doc_type }}"
      data-search-url="{{ url_for('api_doc_search', doc_id=doc_id) }}?type={{ doc_type }}"
+     data-download-ocr-files-url="{{ url_for('api_download_ocr_files', doc_id=doc_id) }}?type={{ doc_type }}"
      data-download-pre-ocr-url="{{ url_for('api_download_pre_ocr', doc_id=doc_id) }}?type={{ doc_type }}"
      data-splitting="{{ '1' if splitting else '' }}"
 >
@@ -135,6 +137,7 @@
         <button type="button" id="downloadPagesBtn" disabled title="Download only the pages that have annotations or snippets">Download annotated pages only</button>
         <button type="button" id="downloadOriginalBtn" {% if g.user.is_guest %}disabled title="Not available through a Share link"{% endif %}>Download original PDF</button>
         <button type="button" id="downloadPreOcrBtn" {% if not has_pre_ocr %}hidden{% endif %} {% if not can_split %}disabled title="Only the owner can do this"{% else %}title="Download the file as it was before OCR, without annotations"{% endif %}>Download pre-OCR original</button>
+        <button type="button" id="downloadOcrFilesBtn" {% if not has_ocr_files %}hidden{% endif %} {% if not can_split %}disabled title="Only the owner can do this"{% else %}title="Everything the OCR returned: Markdown, HTML, JSON and pictures, as a zip"{% endif %}>Download OCR results</button>
       </div>
     </nav>
     <button type="button" class="btn" id="shareBtn" {{ 'title="Share this document with a secret key"' if can_edit and not g.user.is_guest else 'disabled title="Only the owner, or a collaborator with edit access, can share this"' }}>Share&hellip;</button>
@@ -180,6 +183,7 @@
       <span id="searchCount" class="hint"></span>
     </span>
     <button type="button" id="textLayerBtn" aria-pressed="false" disabled title="Show the text of a searchable (OCR) PDF over the page, under your annotations. With the Select tool you can then select and copy it">Show text</button>
+    <button type="button" id="blocksBtn" hidden aria-pressed="false" title="Show the text in blocks over the page, under your annotations. Click a block, or Tab through them, to bring it to the front">Show blocks</button>
     <span class="toolbar-sep"></span>
     <button type="button" id="saveBtn" class="save-btn" title="Save annotations, title and description">Save</button>
     <button type="button" id="prevAnnBtn" hidden title="Select the previous annotation (by page, then oldest first)">&lt; Prev Annotation</button>

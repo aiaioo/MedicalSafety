@@ -56,10 +56,20 @@ fetched only for pages near the viewport, so the browser's Ctrl+F finds only tho
 lets the mouse through to the text except over an annotation (by hover, so a finger tap on an annotation does not
 select it while text is shown). For Share-link visitors, characters under blackouts are not sent.
 
+## Show blocks
+
+The "Show blocks" button (when there is text; not at the same time as "Show text") draws the text in translucent
+boxes under the annotations; clicking one or tabbing to it brings it to the front. `GET /api/doc/<id>/blocks/<page>`
+gives the OCR engine's own blocks, kept at OCR time in the encrypted `documents/<id>.blocks.json` (turned to match
+if the page has been rotated since; split with the document). Other text, and pages with blackouts seen through a
+Share link, get lines grouped by closeness instead.
+
 ## Make searchable (OCR), and search
 
 The toolbar's "OCR…" button (shown when some page has no text) and File > "Make searchable (OCR)…", both owner only,
-replace a scanned PDF with the same PDF plus an invisible text layer. `ocr/` holds the engine interface
+replace a scanned PDF with the same PDF plus an invisible text layer. A document can be OCR'd once: not again
+after it has a pre-OCR original, except one OCR'd before blocks were kept, which may be run once more (from
+that original, turned as the pages are now). `ocr/` holds the engine interface
 (`OcrEngine.recognise(file, pages)` yielding each page's words), the Datalab engine and the engine-independent
 writing of the layer; `ocr_job.py` runs one job at a time in a thread, and its progress is shown in the toolbar. To
 change provider, add an `OcrEngine` subclass to `ocr.ENGINES` and set `OCR_ENGINE`.
@@ -73,6 +83,9 @@ change provider, add an `OcrEngine` subclass to `ocr.ENGINES` and set `OCR_ENGIN
 - The new file is checked (page count and sizes, text present) before it replaces the document. The first file
   replaced is kept as `documents/<id>.preocr.pdf` (`documents.pre_ocr_original`), downloadable by the owner from
   File. It is not split with the document.
+- Everything the engine returns is kept, encrypted, in `documents/<id>.ocr/` (names listed in the blocks file), and
+  the owner can download it as a zip from File. It is what was read at the time: not updated by later blackouts or
+  rotation, and not split with the document.
 - Rotating, splitting and deleting are refused while a job runs; a restart drops the job and leaves the document as it was.
 
 The search box (shown when there is text) asks `GET /api/doc/<id>/search?q=`, which matches across lines, ignoring

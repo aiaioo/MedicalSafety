@@ -56,6 +56,8 @@
   const textLayerBtn = document.getElementById("textLayerBtn");
   const textUrlBase = appEl.dataset.textUrlBase;
   let textShown = false; // "Show text"
+  let blocksShown = false; // "Show blocks"; never both
+  const blocksBtn = document.getElementById("blocksBtn");
   let hits = []; // search matches, {page, boxes}; hitIndex is the one gone to
   let hitIndex = -1;
   const measureCtx = document.createElement("canvas").getContext("2d");
@@ -546,6 +548,7 @@
       state,
       drawing: false,
       textLayer: null,
+      blockLayer: null,
       startFrac: null,
       currentStroke: null,
       liveRect: null,
@@ -609,6 +612,7 @@
       sheet.style.top = (targetH - sheetH) / 2 + "px";
       sheet.style.transform = turn ? `rotate(${turn}deg)` : "";
       scaleTextLayer();
+      scaleBlockLayer();
       if (controller.editing) positionEditor();
     }
     controller.layout = layout;
@@ -620,17 +624,17 @@
     }
     // While the text is shown, the Select tool lets the mouse through the canvas to the text, except over an annotation.
     controller.passThrough = (over) => {
-      canvas.style.pointerEvents = textShown && mode === null && !over ? "none" : "";
+      canvas.style.pointerEvents = (textShown || blocksShown) && mode === null && !over ? "none" : "";
     };
     const overAnnotation = (e) => {
       const [x, y] = clientToFrac(canvas, e.clientX, e.clientY);
       return hitTestAnnotations(canvas, state.annotations, x, y) >= 0;
     };
     sheet.addEventListener("pointermove", (e) => {
-      if (textShown && mode === null && !e.buttons) controller.passThrough(overAnnotation(e));
+      if ((textShown || blocksShown) && mode === null && !e.buttons) controller.passThrough(overAnnotation(e));
     });
     sheet.addEventListener("pointerdown", (e) => {
-      if (!textShown || mode !== null || e.target === canvas || e.target.tagName === "TEXTAREA") return;
+      if (!(textShown || blocksShown) || mode !== null || e.target === canvas || e.target.tagName === "TEXTAREA") return;
       setCurrentPage(pageNum);
       if (selected) { // a click beside the annotations unselects, as it does with the text hidden
         const was = selected.controller;
@@ -638,6 +642,72 @@
         was.redraw();
       }
     });
+
+    // ---- "Show blocks": the text in boxes, one of which can be brought to the front ----
+    function scaleBlockLayer() {
+      const d = pageDims[pageNum - 1];
+      if (controller.blockLayer && d) controller.blockLayer.style.transform = `scale(${parseFloat(sheet.style.width) / d.width})`;
+    }
+
+    // The largest type, up to 12pt, at which the block's text fits its box (below 3pt it scrolls instead).
+    function fitText(box) {
+      let low = 3, high = 12;
+      for (let i = 0; i < 7; i++) {
+        const mid = (low + high) / 2;
+        box.style.fontSize = mid + "px";
+        if (box.scrollHeight <= box.clientHeight && box.scrollWidth <= box.clientWidth) low = mid;
+        else high = mid;
+      }
+      box.style.fontSize = low + "px";
+    }
+
+    let blocksWanted = false;
+    controller.showBlocks = async () => {
+      controller.passThrough();
+      if (!blocksShown) {
+        if (controller.blockLayer) controller.blockLayer.hidden = true;
+        return;
+      }
+      if (controller.blockLayer) {
+        controller.blockLayer.hidden = false;
+        return;
+      }
+      const d = pageDims[pageNum - 1];
+      if (blocksWanted || !d) return;
+      blocksWanted = true;
+      try {
+        const res = await fetch(appEl.dataset.blocksUrlBase.replace("/0?", `/${pageNum}?`));
+        if (!res.ok) throw new Error(res.status);
+        const blocks = await res.json();
+        const layer = document.createElement("div");
+        layer.className = "text-layer block-layer";
+        layer.style.width = d.width + "px";
+        layer.style.height = d.height + "px";
+        const boxes = blocks.map((b) => {
+          const box = document.createElement("div");
+          box.className = "text-block";
+          box.tabIndex = 0;
+          box.textContent = b.text;
+          box.title = b.kind.replace(/([a-z])([A-Z])/g, "$1 $2");
+          Object.assign(box.style, { left: b.x * d.width + "px", top: b.y * d.height + "px", width: b.w * d.width + "px", height: b.h * d.height + "px" });
+          box.addEventListener("keydown", (e) => {
+            if (e.key === "Escape") box.blur();
+            if (e.key === "Delete" || e.key === "Backspace") e.stopPropagation(); // not the selected annotation
+          });
+          layer.appendChild(box);
+          return box;
+        });
+        sheet.insertBefore(layer, sheet.querySelector(".search-hit") || canvas);
+        controller.blockLayer = layer;
+        scaleBlockLayer();
+        boxes.forEach(fitText); // measured while shown
+        layer.hidden = !blocksShown;
+        if (!blocks.length && blocksShown && pageNum === currentPage) setStatus("This page has no text to show", true);
+      } catch (err) {
+        setStatus("Could not load the text of page " + pageNum, true);
+      }
+      blocksWanted = false;
+    };
 
     // Search matches on this page.
     controller.markHits = () => {
@@ -750,7 +820,7 @@
           hiImg.className = "hires";
           hiImg.alt = "";
           hiImg.draggable = false;
-          sheet.insertBefore(hiImg, sheet.querySelector(".text-layer, .search-hit") || canvas);
+          sheet.insertBefore(hiImg, sheet.querySelector(".text-layer, .block-layer, .search-hit") || canvas);
         }
         hiImg.src = url;
         hiImg.style.left = want.x0 * 100 + "%";
@@ -780,6 +850,7 @@
     controller.wantImage = (want) => {
       controller.near = want;
       if (want && textShown) controller.showText();
+      if (want && blocksShown) controller.showBlocks();
       if (want && controller.imgState === "idle") {
         controller.imgState = "pending";
         pendingImages.add(controller);
@@ -1236,16 +1307,23 @@
     snippetsHeading.textContent = continuousMode ? "Snippets" : "Snippets on this page";
   }
 
-  textLayerBtn.addEventListener("click", () => {
-    textShown = !textShown;
-    textLayerBtn.setAttribute("aria-pressed", String(textShown));
-    textLayerBtn.textContent = textShown ? "Hide text" : "Show text";
+  // "Show text" and "Show blocks" are two views of the same text, so only one is on at a time.
+  function setTextViews(text, blocks) {
+    textShown = text;
+    blocksShown = blocks;
+    textLayerBtn.setAttribute("aria-pressed", String(text));
+    textLayerBtn.textContent = text ? "Hide text" : "Show text";
+    blocksBtn.setAttribute("aria-pressed", String(blocks));
+    blocksBtn.textContent = blocks ? "Hide blocks" : "Show blocks";
     // Pages off screen fetch theirs when they are scrolled near (see wantImage).
     for (const controller of mounted.values()) {
-      if (!textShown || controller.near || controller.textLayer) controller.showText();
-      else controller.passThrough();
+      if (!text || controller.near || controller.textLayer) controller.showText();
+      if (!blocks || controller.near || controller.blockLayer) controller.showBlocks();
+      controller.passThrough();
     }
-  });
+  }
+  textLayerBtn.addEventListener("click", () => setTextViews(!textShown, false));
+  blocksBtn.addEventListener("click", () => setTextViews(false, !blocksShown));
 
   continuousToggle.checked = continuousMode;
   continuousToggle.addEventListener("change", () => {
@@ -2111,9 +2189,13 @@
       else setHasText(true); // not known: leave the button usable
       return;
     }
-    searchGroup.hidden = !info.has_text;
+    searchGroup.hidden = blocksBtn.hidden = !info.has_text;
     setHasText(info.has_text);
-    ocrBtn.hidden = !info.missing;
+    // Once only, even if some pages came out with no text; "redo": OCR'd before blocks were kept, so once more.
+    const wanted = info.redo || (info.missing > 0 && !info.done_before);
+    ocrBtn.hidden = !wanted;
+    ocrBtn.textContent = info.redo ? "OCR again\u2026" : "OCR\u2026";
+    if (info.redo) ocrBtn.title = "Read this document with OCR once more, from its original, to get its text blocks";
     if (info.state === "running") {
       setOcrDisabled(true);
       showOcrProgress(info);
@@ -2122,8 +2204,9 @@
     }
     showOcrProgress(null);
     const blocked = ocrBtn.dataset.blocked;
-    setOcrDisabled(!!blocked || !info.missing);
+    setOcrDisabled(!!blocked || !wanted);
     if (blocked) ocrBtn.title = blocked;
+    else if (info.done_before) ocrMenuBtn.title = "This document has already been OCR'd";
     else if (!info.missing) ocrMenuBtn.title = "Every page of this document already has text";
     if (!wasRunning) return;
     if (info.state === "done") {
@@ -2169,6 +2252,10 @@
 
   document.getElementById("downloadPreOcrBtn").addEventListener("click", () => {
     window.location.href = appEl.dataset.downloadPreOcrUrl;
+  });
+
+  document.getElementById("downloadOcrFilesBtn").addEventListener("click", () => {
+    window.location.href = appEl.dataset.downloadOcrFilesUrl;
   });
 
   // ---- search: the server finds the matches, and they are marked on the pages ----

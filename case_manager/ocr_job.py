@@ -10,7 +10,10 @@ One job at a time. Jobs are not kept across a restart: the document is then simp
 
 from __future__ import annotations
 
+import functools
+import json
 import logging
+import re
 import threading
 import time
 
@@ -23,7 +26,7 @@ from pdf_stream import stream_pikepdf
 
 log = logging.getLogger(__name__)
 
-_UPLOAD, _NEW = "upload", "new"  # the working files (see storage.ocr_temp_write)
+_BASE, _UPLOAD, _NEW = "base", "upload", "new"  # the working files (see storage.ocr_temp_write)
 
 _lock = threading.Lock()
 # doc_id -> {"state": "running" | "done" | "failed", "message": str, "read": pages read so far, "total": pages to
@@ -54,33 +57,46 @@ def _say(doc_id: str, message: str, state: str = "running", **progress) -> None:
         _jobs[doc_id].update(state=state, message=message, **progress)
 
 
-def start(doc_id: str, engine, pages: list[int], blackout, memory_lock, pdfium_lock, on_replaced) -> None:
+def start(doc_id: str, engine, pages: list[int], blackout, memory_lock, pdfium_lock, on_replaced,
+          redo: bool = False) -> None:
     """`pages` are the 0-based pages to read. `blackout(doc_id, pdf)` removes what is blacked out from the open
     pikepdf document and says whether there was anything. `memory_lock` is held while files are rebuilt;
     `pdfium_lock` while PDFium is used (it is not thread-safe); `on_replaced(doc_id)` drops what was cached from
-    the old file."""
+    the old file. With `redo`, the text is added to the pre-OCR original again rather than to the document."""
     with _lock:
         if any(job["state"] == "running" for job in _jobs.values()):
             raise Busy("Another document is being OCR'd. Try again when it is done.")
         _jobs[doc_id] = {"state": "running", "message": "Preparing the document…", "read": 0, "total": len(pages),
                          "started": time.monotonic()}
-    threading.Thread(target=_run, args=(doc_id, engine, pages, blackout, memory_lock, pdfium_lock, on_replaced),
+    threading.Thread(target=_run, args=(doc_id, engine, pages, blackout, memory_lock, pdfium_lock, on_replaced, redo),
                      name=f"ocr-{doc_id}", daemon=True).start()
 
 
-def _run(doc_id, engine, pages, blackout, memory_lock, pdfium_lock, on_replaced):
+def _run(doc_id, engine, pages, blackout, memory_lock, pdfium_lock, on_replaced, redo):
+    kept, replaced = [], False  # the names of the engine's files stored so far
+
+    def keep(name, data):
+        name = re.sub(r"[^A-Za-z0-9._-]", "_", name)[-120:]
+        storage.ocr_output_write(doc_id, name, data)
+        kept.append(name)
+
     try:
         rev = storage.get_document_rev(doc_id)
         with memory_lock:
-            blacked = _write_blacked_copy(doc_id, blackout)
-        layer, sizes, unread = _read(doc_id, engine, pages, blacked)
+            if redo:
+                _write_base(doc_id)
+            source = functools.partial(storage.ocr_temp_open, doc_id, _BASE) if redo else \
+                functools.partial(storage.open_document_pdf, doc_id)
+            blacked = _write_blacked_copy(doc_id, source, blackout)
+        layer, sizes, unread, blocks = _read(doc_id, source, engine, pages, blacked, keep)
         if not layer.pages:
             raise ocr.OcrError("OCR found no text to add")
         _say(doc_id, "Adding the text to the document…")
         with memory_lock:
-            _write_searchable(doc_id, layer)
+            _write_searchable(doc_id, source, layer)
             _check(doc_id, sizes, layer.pages, pdfium_lock)
-            storage.replace_document_pdf(doc_id, _NEW, rev)
+            storage.replace_document_pdf(doc_id, _NEW, rev, json.dumps({'pages': blocks, 'files': kept}).encode())
+            replaced = True
         on_replaced(doc_id)
         message = "The document is now searchable."
         if unread:
@@ -94,40 +110,58 @@ def _run(doc_id, engine, pages, blackout, memory_lock, pdfium_lock, on_replaced)
         _say(doc_id, "OCR failed. The document is unchanged.", "failed")
     finally:
         try:
-            storage.ocr_temp_delete(doc_id, _UPLOAD, _NEW)
+            if not replaced:
+                storage.ocr_output_delete(doc_id, kept)
+            storage.ocr_temp_delete(doc_id, _BASE, _UPLOAD, _NEW)
         except storage.StorageError:  # the document is gone
             log.warning("Could not remove the OCR working files of %s", doc_id, exc_info=True)
         memtrim.release_memory()
 
 
-def _write_blacked_copy(doc_id, blackout) -> bool:
+def _write_base(doc_id) -> None:
+    """The pre-OCR original with its pages turned as the document's are now (they may have been rotated since)."""
+    with storage.open_document_pdf(doc_id) as now_f, pikepdf.open(now_f) as now, \
+            storage.open_pre_ocr_original(doc_id) as f, pikepdf.open(f) as pdf:
+        if len(pdf.pages) != len(now.pages):
+            raise ocr.OcrError("The pre-OCR original doesn't have the same pages; the document is unchanged")
+        for page, current in zip(pdf.pages, now.pages):
+            page.obj["/Rotate"] = ocr.page_rotation(current)
+        storage.ocr_temp_write(doc_id, _BASE, stream_pikepdf(pdf))
+
+
+def _write_blacked_copy(doc_id, source, blackout) -> bool:
     """Writes the copy to upload, if anything is blacked out; otherwise the document itself will do."""
-    with storage.open_document_pdf(doc_id) as f, pikepdf.open(f) as pdf:
+    with source() as f, pikepdf.open(f) as pdf:
         if not blackout(doc_id, pdf):
             return False
         storage.ocr_temp_write(doc_id, _UPLOAD, stream_pikepdf(pdf))
     return True
 
 
-def _read(doc_id, engine, pages, blacked):
-    """Has the engine read `pages`. Returns (the text layer, {page: its size}, the pages it could not read)."""
+def _read(doc_id, source, engine, pages, blacked, keep):
+    """Has the engine read `pages`. Returns (the text layer, {page: its size}, the pages it could not read, the
+    blocks to keep: {page number as a string: {"rotation": the page's, "blocks": [...]}})."""
     layer, sizes, unread = ocr.TextLayer(), {}, []
-    with storage.open_document_pdf(doc_id) as f, pikepdf.open(f) as pdf:
+    with source() as f, pikepdf.open(f) as pdf:
         sizes = {i: ocr.page_size(pdf.pages[i]) for i in pages}
-    source = storage.ocr_temp_open(doc_id, _UPLOAD) if blacked else storage.open_document_pdf(doc_id)
-    with source:
+        rotations = {i: ocr.page_rotation(pdf.pages[i]) for i in pages}
+    blocks = {}
+    upload = storage.ocr_temp_open(doc_id, _UPLOAD) if blacked else source()
+    with upload:
         _say(doc_id, f"Waiting for {engine.label} to read {len(pages)} page{'s' if len(pages) > 1 else ''}…")
-        for done, (page, words) in enumerate(engine.recognise(source, pages), start=1):
-            if words is None:
+        for done, (page, text) in enumerate(engine.recognise(upload, pages, keep), start=1):
+            if text is None:
                 unread.append(page)
             else:
-                layer.add(page, sizes[page], words)
+                layer.add(page, sizes[page], text.words)
+                if text.blocks:
+                    blocks[str(page)] = {"rotation": rotations[page], "blocks": [b._asdict() for b in text.blocks]}
             _say(doc_id, f"Read {done} of {len(pages)} pages…", read=done)
-    return layer, sizes, unread
+    return layer, sizes, unread, blocks
 
 
-def _write_searchable(doc_id, layer) -> None:
-    with storage.open_document_pdf(doc_id) as f, pikepdf.open(f) as pdf:
+def _write_searchable(doc_id, source, layer) -> None:
+    with source() as f, pikepdf.open(f) as pdf:
         overlay = layer.apply(pdf)
         try:
             storage.ocr_temp_write(doc_id, _NEW, stream_pikepdf(pdf))

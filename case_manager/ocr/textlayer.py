@@ -21,10 +21,10 @@ def page_size(page: pikepdf.Page) -> tuple[float, float]:
     """(width, height) in points of the page as displayed: its crop box, turned by its rotation."""
     x0, y0, x1, y1 = (float(v) for v in page.cropbox)
     w, h = abs(x1 - x0), abs(y1 - y0)
-    return (h, w) if _rotation(page) % 180 else (w, h)
+    return (h, w) if page_rotation(page) % 180 else (w, h)
 
 
-def _rotation(page: pikepdf.Page) -> int:
+def page_rotation(page: pikepdf.Page) -> int:
     node = page.obj
     while node is not None:  # /Rotate may be inherited from the page tree
         if "/Rotate" in node:
@@ -68,7 +68,7 @@ class TextLayer:
             x0, y0, x1, y1 = (float(v) for v in page.cropbox)
             # Where the overlay (drawn as the page is displayed) goes in the page's own, unrotated, coordinates.
             matrix = {0: (1, 0, 0, 1, x0, y0), 90: (0, 1, -1, 0, x1, y0),
-                      180: (-1, 0, 0, -1, x1, y1), 270: (0, -1, 1, 0, x0, y1)}[_rotation(page)]
+                      180: (-1, 0, 0, -1, x1, y1), 270: (0, -1, 1, 0, x0, y1)}[page_rotation(page)]
             draw = "Q\nq %s cm %s Do Q\n" % (" ".join(f"{v:.4f}" for v in matrix), str(name))
             page.contents_add(b"q\n", prepend=True)  # so the page's own drawing can't leave a transform behind
             page.contents_add(draw.encode())

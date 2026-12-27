@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import Iterator, NamedTuple
+from typing import Callable, Iterator, NamedTuple
 
 
 class OcrError(Exception):
@@ -19,6 +19,21 @@ class Word(NamedTuple):
     y1: float
 
 
+class Block(NamedTuple):
+    """A paragraph, table, heading etc. as the engine saw it: its text, and its box as for Word."""
+    text: str
+    kind: str
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+
+
+class PageText(NamedTuple):
+    words: list[Word]
+    blocks: list[Block]  # in reading order; empty if the engine doesn't give any
+
+
 class OcrEngine(ABC):
     name: str    # the value of OCR_ENGINE that selects it
     label: str   # who the document is sent to, as shown to the user
@@ -29,8 +44,10 @@ class OcrEngine(ABC):
         """Whether it is configured (e.g. has its API key)."""
 
     @abstractmethod
-    def recognise(self, pdf, pages: list[int]) -> Iterator[tuple[int, list[Word] | None]]:
-        """Reads the 0-based `pages` of the PDF in `pdf`, a seekable binary file, yielding (page, its words) for
-        each, or (page, None) if that page could not be read. May take many minutes. Must not hold the whole
-        file in memory or write it to disk. Raises OcrError. Anything uploaded is removed when the generator
+    def recognise(self, pdf, pages: list[int],
+                  keep: Callable[[str, bytes], None]) -> Iterator[tuple[int, PageText | None]]:
+        """Reads the 0-based `pages` of the PDF in `pdf`, a seekable binary file, yielding (page, its PageText)
+        for each, or (page, None) if that page could not be read. May take many minutes. Must not hold the whole
+        file in memory or write it to disk. Everything else the service returns is handed to `keep(file name,
+        contents)`, to be stored. Raises OcrError. Anything uploaded is removed when the generator
         is finished with or closed."""

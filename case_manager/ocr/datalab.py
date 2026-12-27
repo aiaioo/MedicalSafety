@@ -3,16 +3,19 @@ only takes file paths. The PDF is uploaded once, a chunk at a time, and read bac
 
 from __future__ import annotations
 
+import base64
 import io
+import json
 import logging
 import os
+import re
 import time
 from html.parser import HTMLParser
 from pathlib import Path
 
 import requests
 
-from .base import OcrEngine, OcrError, Word
+from .base import Block, OcrEngine, OcrError, PageText, Word
 
 log = logging.getLogger(__name__)
 
@@ -75,8 +78,36 @@ class _Words(HTMLParser):
             self.box = None
 
 
-def words_by_page(result: dict) -> dict[int, list[Word] | None]:
-    """A finished Convert result (output_format html,json with word_bboxes): {0-based page: its words}. Pages keep
+class _Plain(HTMLParser):
+    """A block's HTML as plain text: a line per paragraph, list item or table row, tabs between cells."""
+
+    def __init__(self):
+        super().__init__()
+        self.parts = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "br":
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag in ("p", "li", "tr", "div", "h1", "h2", "h3", "h4", "h5", "h6", "caption"):
+            self.parts.append("\n")
+        elif tag in ("td", "th"):
+            self.parts.append("\t")
+
+    def handle_data(self, data):
+        self.parts.append(data.replace("\n", " "))
+
+
+def _plain(html: str) -> str:
+    parser = _Plain()
+    parser.feed(html)
+    lines = (re.sub(r" +", " ", line).strip(" \t") for line in "".join(parser.parts).split("\n"))
+    return "\n".join(line for line in lines if line)
+
+
+def read_pages(result: dict) -> dict[int, PageText | None]:
+    """A finished Convert result (output_format html,json with word_bboxes): {0-based page: its text}. Pages keep
     their numbers in the whole document when a page_range is asked for."""
     parser = _Words()
     parser.feed(result["html"])
@@ -84,11 +115,35 @@ def words_by_page(result: dict) -> dict[int, list[Word] | None]:
     out = {}
     for page in result["json"]["children"]:
         number = int(page["id"].split("/")[2])  # "/page/<n>/Page/<block>"
-        _, _, width, height = page["bbox"]  # gives the scale of the word boxes on the page
-        out[number] = None if number in failed else [
-            Word(text, x0 / width, y0 / height, x1 / width, y1 / height)
-            for (x0, y0, x1, y1), text in parser.words.get(number, [])]
+        if number in failed:
+            out[number] = None
+            continue
+        _, _, width, height = page["bbox"]  # gives the scale of the boxes on the page
+        words = [Word(text, x0 / width, y0 / height, x1 / width, y1 / height)
+                 for (x0, y0, x1, y1), text in parser.words.get(number, [])]
+        blocks = []
+        for block in page.get("children") or []:
+            text = _plain(block.get("html") or "")
+            if text:  # pictures have none
+                x0, y0, x1, y1 = block["bbox"]
+                blocks.append(Block(text, block.get("block_type") or "", x0 / width, y0 / height,
+                                    x1 / width, y1 / height))
+        out[number] = PageText(words, blocks)
     return out
+
+
+def _keep_files(result: dict, stem: str, keep) -> None:
+    """Hands over everything in a Convert result: each output as its own file, the pictures, and the rest."""
+    for field, suffix in (("markdown", "md"), ("html", "html")):
+        if result.get(field):
+            keep(f"{stem}.{suffix}", result[field].encode())
+    for field, suffix in (("json", "blocks.json"), ("chunks", "chunks.json"), ("metadata", "metadata.json")):
+        if result.get(field):
+            keep(f"{stem}.{suffix}", json.dumps(result[field], ensure_ascii=False).encode())
+    for name, data in (result.get("images") or {}).items():
+        keep(f"{stem}.{name.rsplit('/', 1)[-1]}", base64.b64decode(data))
+    rest = {k: v for k, v in result.items() if k not in ("markdown", "html", "json", "chunks", "metadata", "images")}
+    keep(f"{stem}.response.json", json.dumps(rest, ensure_ascii=False).encode())
 
 
 class DatalabEngine(OcrEngine):
@@ -103,7 +158,7 @@ class DatalabEngine(OcrEngine):
     def available(self) -> bool:
         return bool(_api_key())
 
-    def recognise(self, pdf, pages: list[int]):
+    def recognise(self, pdf, pages: list[int], keep):
         key = _api_key()
         if not key:
             raise OcrError("No Datalab API key is configured")
@@ -122,9 +177,9 @@ class DatalabEngine(OcrEngine):
             self._json(requests.get(f"{API}/files/{file_id}/confirm", headers=headers, timeout=120))
             for start in range(0, len(pages), PAGES_PER_REQUEST):
                 batch = pages[start:start + PAGES_PER_REQUEST]
-                words = self._convert(upload["reference"], batch, headers)
+                read = self._convert(upload["reference"], batch, headers, keep)
                 for page in batch:
-                    yield page, words.get(page)
+                    yield page, read.get(page)
         except requests.RequestException as exc:
             raise OcrError(f"Could not reach Datalab ({type(exc).__name__})") from exc
         except (KeyError, ValueError, IndexError, TypeError) as exc:
@@ -133,16 +188,18 @@ class DatalabEngine(OcrEngine):
             if file_id is not None:
                 self._delete(f"files/{file_id}", headers)
 
-    def _convert(self, reference: str, pages: list[int], headers: dict) -> dict:
-        fields = {"file_url": reference, "page_range": ",".join(map(str, pages)), "output_format": "html,json",
-                  "mode": MODE, "word_bboxes": "true", "paginate": "true", "disable_image_extraction": "true"}
+    def _convert(self, reference: str, pages: list[int], headers: dict, keep) -> dict:
+        fields = {"file_url": reference, "page_range": ",".join(map(str, pages)), "output_format": "markdown,html,json,chunks",
+                  "mode": MODE, "word_bboxes": "true", "paginate": "true"}
         sent = self._json(requests.post(f"{API}/convert", headers=headers, timeout=600,
                                         files={k: (None, v) for k, v in fields.items()}))
         request_id, check_url = sent["request_id"], sent["request_check_url"]
         if not check_url.startswith(API):
             raise OcrError("Datalab gave an unexpected address for the result")
         try:
-            return words_by_page(self._wait(check_url, headers))
+            result = self._wait(check_url, headers)
+            _keep_files(result, f"pages-{pages[0] + 1:04d}-{pages[-1] + 1:04d}", keep)
+            return read_pages(result)
         finally:
             self._delete(f"results/{request_id}", headers)  # otherwise Datalab keeps the result for about a day
 

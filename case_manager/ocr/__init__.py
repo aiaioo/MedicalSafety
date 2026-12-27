@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import os
 
-from .base import OcrEngine, OcrError, Word
+from .base import Block, OcrEngine, OcrError, PageText, Word
 from .datalab import DatalabEngine
-from .textlayer import TextLayer, page_size
+from .textlayer import TextLayer, page_rotation, page_size
 
 ENGINES = {DatalabEngine.name: DatalabEngine}
 
@@ -22,4 +22,4 @@ def get_engine(name: str | None = None) -> OcrEngine:
     return ENGINES[name]()
 
 
-__all__ = ["OcrEngine", "OcrError", "Word", "ENGINES", "get_engine", "TextLayer", "page_size"]
+__all__ = ["Block", "OcrEngine", "OcrError", "PageText", "Word", "ENGINES", "get_engine", "TextLayer", "page_rotation", "page_size"]

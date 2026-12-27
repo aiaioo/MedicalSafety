@@ -309,6 +309,48 @@ def _pre_ocr_key(pdf_key: str) -> str:
     return pdf_key[:-len(".pdf")] + ".preocr.pdf"
 
 
+def _blocks_key(pdf_key: str) -> str:
+    return pdf_key[:-len(".pdf")] + ".blocks.json"
+
+
+def get_ocr_blocks(document_id: str) -> dict:
+    """The blocks OCR read, {0-based page as a string: {"rotation": ..., "blocks": [...]}}; empty if none."""
+    backend = get_storage_backend()
+    key = _blocks_key(_document_pdf_key(document_id))
+    return json.loads(backend.read_bytes(key))["pages"] if backend.exists(key) else {}
+
+
+def _ocr_output_key(document_id: str, name: str) -> str:
+    return f"{_document_pdf_key(document_id)[:-len('.pdf')]}.ocr/{name}"
+
+
+def ocr_output_write(document_id: str, name: str, data: bytes) -> None:
+    """Stores one of the files OCR returned, encrypted."""
+    get_storage_backend().write_bytes(_ocr_output_key(document_id, name), data)
+
+
+def ocr_output_read(document_id: str, name: str) -> bytes:
+    return get_storage_backend().read_bytes(_ocr_output_key(document_id, name))
+
+
+def ocr_output_delete(document_id: str, names: list[str]) -> None:
+    for name in names:
+        get_storage_backend().delete(_ocr_output_key(document_id, name))
+
+
+def ocr_output_names(document_id: str) -> list[str]:
+    """The files kept from this document's OCR."""
+    backend = get_storage_backend()
+    key = _blocks_key(_document_pdf_key(document_id))
+    return json.loads(backend.read_bytes(key)).get("files", []) if backend.exists(key) else []
+
+
+def may_redo_ocr(document_id: str) -> bool:
+    """For a document OCR'd before blocks were kept: it may be OCR'd once more, from its pre-OCR original."""
+    return (has_pre_ocr_original(document_id)
+            and not get_storage_backend().exists(_blocks_key(_document_pdf_key(document_id))))
+
+
 def _ocr_temp_key(document_id: str, name: str) -> str:
     """A working file of an OCR job, in a temporary folder of the folder the document's files are kept under."""
     return f"{_document_pdf_key(document_id).rsplit('/documents/', 1)[0]}/ocr_tmp/{document_id}.{name}.pdf"
@@ -334,9 +376,9 @@ def _chunks(f):
         yield chunk
 
 
-def replace_document_pdf(document_id: str, temp_name: str, expected_rev: int) -> None:
+def replace_document_pdf(document_id: str, temp_name: str, expected_rev: int, blocks: bytes) -> None:
     """Makes the OCR working file `temp_name` the document's PDF; it must have the same pages, as annotations and
-    snippets are kept. The file it replaces is kept as the pre-OCR original (the first one only, if done again).
+    snippets are kept. `blocks` (see get_ocr_blocks) is stored beside it. The file it replaces is kept as the pre-OCR original (the first one only, if done again).
     Refused if the document has gone, is being split, or has had a page rotated since `expected_rev` was read. The
     row stays locked while the files are written, a chunk at a time, and each appears whole or not at all."""
     key = _document_pdf_key(document_id)
@@ -352,6 +394,7 @@ def replace_document_pdf(document_id: str, temp_name: str, expected_rev: int) ->
         if not row["pre_ocr_original"]:
             with backend.open_read(key) as old:
                 backend.write_stream(_pre_ocr_key(key), _chunks(old))
+        backend.write_bytes(_blocks_key(key), blocks)
         with ocr_temp_open(document_id, temp_name) as new:
             backend.write_stream(key, _chunks(new))
         cur.execute("UPDATE documents SET rotation_rev = rotation_rev + 1, pre_ocr_original = TRUE WHERE id = %s",
@@ -494,6 +537,8 @@ def delete_document(document_id: str) -> None:
     if location is None:
         return
     doc_type, owner = location
+    # Found now, while the document's row still says where its files are.
+    outputs = [_ocr_output_key(document_id, n) for n in ocr_output_names(document_id)] if doc_type == "pdf" else []
     with _cursor() as cur:
         if not _lock(cur, "documents", document_id):
             return
@@ -516,6 +561,9 @@ def delete_document(document_id: str) -> None:
     get_storage_backend().delete(document_storage_key(document_id, doc_type, owner))
     if doc_type == "pdf":  # not there unless OCR replaced the file
         get_storage_backend().delete(_pre_ocr_key(document_storage_key(document_id, doc_type, owner)))
+        get_storage_backend().delete(_blocks_key(document_storage_key(document_id, doc_type, owner)))
+        for key in outputs:
+            get_storage_backend().delete(key)
 
 
 def _document_pdf_key(document_id: str) -> str:
@@ -858,6 +906,18 @@ def split_open_segment(split: dict, index: int):
     return get_storage_backend().open_read(_segment_key(split, index, _split_owner(split)))
 
 
+def split_copy_ocr_blocks(split: dict) -> None:
+    """Gives each part the OCR blocks of its pages."""
+    owner = _split_owner(split)
+    blocks = get_ocr_blocks(split["document_id"])
+    for index, seg in enumerate(split["plan"]["segments"]):
+        part = {str(int(n) - seg["start"] + 1): page for n, page in blocks.items()
+                if seg["start"] <= int(n) + 1 <= seg["end"]}
+        if part:
+            get_storage_backend().write_bytes(_blocks_key(_segment_key(split, index, owner)),
+                                              json.dumps({"pages": part}).encode())
+
+
 def split_copy_snippet_images(split: dict) -> None:
     """Writes each moving snippet's image to its new place (encrypted afresh). Skips one already there."""
     owner = _split_owner(split)
@@ -883,6 +943,7 @@ def split_discard_new_files(split: dict) -> None:
     backend = get_storage_backend()
     for index in range(len(split["plan"]["segments"])):
         backend.delete(_segment_key(split, index, owner))
+        backend.delete(_blocks_key(_segment_key(split, index, owner)))
     for sn in split["plan"]["snippets"]:
         backend.delete(_snippet_keys(split, sn, owner)[1])
 

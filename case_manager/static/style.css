@@ -115,6 +115,15 @@ a.tag:hover { background: #d7deec; }
   position: absolute; white-space: pre; line-height: 1; font-family: sans-serif; transform-origin: 50% 50%;
   color: #0b2a6f; background: rgba(255, 255, 255, 0.93); cursor: text; user-select: text;
 }
+.text-block {
+  position: absolute; box-sizing: border-box; overflow: auto; padding: 1px 2px;
+  white-space: pre-wrap; tab-size: 4; overflow-wrap: anywhere; line-height: 1.15; font-family: sans-serif;
+  color: #0b2a6f; background: rgba(214, 228, 255, 0.86); border: 1px solid rgba(34, 102, 221, 0.8); border-radius: 2px;
+  cursor: text; user-select: text; z-index: 1;
+}
+.text-block:hover { border-color: #d35400; }
+.text-block:focus { z-index: 2; background: rgba(255, 251, 230, 0.97); border: 2px solid #d35400; outline: none; }
+.toolbar #blocksBtn[aria-pressed="true"],
 .toolbar #textLayerBtn[aria-pressed="true"] { background: #2266dd; border-color: #2266dd; color: white; }
 #ocrProgress[hidden] { display: none; }
 .search-group { display: inline-flex; align-items: center; gap: 2px; }

@@ -9,6 +9,7 @@ import re
 import sys
 import threading
 import uuid
+import zipfile
 from datetime import datetime, timedelta, timezone
 from html import escape as html_escape, unescape
 from pathlib import Path
@@ -3394,6 +3395,7 @@ def page_view():
         split_url=url_for("api_doc_split", doc_id=doc_id),
         splitting=storage.is_document_splitting(doc_id),
         has_pre_ocr=storage.has_pre_ocr_original(doc_id),
+        has_ocr_files=bool(storage.ocr_output_names(doc_id)),
         ocr_label=ocr.get_engine().label if ocr.get_engine().available() else "",
         ocr_notice=ocr.get_engine().notice,
         shared_with_me=is_shared_with_me("source", doc_id),
@@ -4034,6 +4036,25 @@ _text_pages_cache = collections.OrderedDict()  # (doc_id, rev) -> 0-based pages 
 _TEXT_PAGES_CACHE_MAX = 200
 
 
+def _pre_ocr_pages_without_text(doc_id):
+    """As _pages_without_text()[0], for the pre-OCR original."""
+    import pypdfium2 as pdfium
+    missing = []
+    with storage.open_pre_ocr_original(doc_id) as f, _pdfium_lock:
+        doc = pdfium.PdfDocument(f)
+        try:
+            for i in range(len(doc)):
+                page = doc[i]
+                textpage = page.get_textpage()
+                if not textpage.count_chars():
+                    missing.append(i)
+                textpage.close()
+                page.close()
+        finally:
+            doc.close()
+    return missing
+
+
 def _pages_without_text(doc_id):
     """(0-based pages with no text, page count), reading the document a page at a time."""
     key = (doc_id, storage.get_document_rev(doc_id))
@@ -4101,7 +4122,9 @@ def api_doc_ocr(doc_id):
     if request.method == "GET":
         job = ocr_job.status(doc_id) or {"state": None}
         missing, count = _pages_without_text(doc_id)
-        return jsonify({**job, "missing": len(missing), "pages": count, "has_text": len(missing) < count})
+        redo = storage.may_redo_ocr(doc_id)
+        return jsonify({**job, "missing": len(missing), "pages": count, "has_text": len(missing) < count, "redo": redo,
+                        "done_before": not redo and storage.has_pre_ocr_original(doc_id)})
     if g.user.is_guest:
         raise DocumentError("You don't have permission to OCR this document", 403)
     if storage.is_document_splitting(doc_id):
@@ -4109,17 +4132,100 @@ def api_doc_ocr(doc_id):
     engine = ocr.get_engine()
     if not engine.available():
         raise DocumentError("OCR isn't set up on this server", 503)
-    missing, _ = _pages_without_text(doc_id)
+    redo = storage.may_redo_ocr(doc_id)
+    if not redo and storage.has_pre_ocr_original(doc_id):
+        raise DocumentError("This document has already been OCR'd", 409)
+    missing = _pre_ocr_pages_without_text(doc_id) if redo else _pages_without_text(doc_id)[0]
     if not missing:
         raise DocumentError("Every page of this document already has text", 400)
     try:
-        ocr_job.start(doc_id, engine, missing, _black_out_for_ocr, _heavy_lock, _pdfium_lock, _forget_cached_pdf)
+        ocr_job.start(doc_id, engine, missing, _black_out_for_ocr, _heavy_lock, _pdfium_lock, _forget_cached_pdf, redo)
     except ocr_job.Busy as exc:
         raise DocumentError(str(exc), 409) from exc
     log_activity("save", "source", doc_id, f"Sent to {engine.label} for OCR")
     response = jsonify(ocr_job.status(doc_id))
     response.status_code = 202
     return response
+
+
+def _lines_into_blocks(runs):
+    """Blocks for text that came without any: lines running the same way that overlap along the line and are less
+    than a line apart are put together. Approximate, especially for forms and tables."""
+    block_of = list(range(len(runs)))
+
+    def find(i):
+        while block_of[i] != i:
+            block_of[i] = block_of[block_of[i]]
+            i = block_of[i]
+        return i
+
+    for i, a in enumerate(runs):
+        for j in range(i):
+            b = runs[j]
+            if a["rot"] != b["rot"]:
+                continue
+            along, size, across, thick = ("y", "h", "x", "w") if a["rot"] % 180 else ("x", "w", "y", "h")
+            overlaps = a[along] < b[along] + b[size] and b[along] < a[along] + a[size]
+            gap = max(a[across] - b[across] - b[thick], b[across] - a[across] - a[thick])
+            if overlaps and gap < 0.8 * min(a[thick], b[thick]):
+                block_of[find(i)] = find(j)
+    groups = {}
+    for i, run in enumerate(runs):
+        groups.setdefault(find(i), []).append(run)
+    blocks = []
+    for lines in groups.values():
+        x0, y0 = min(r["x"] for r in lines), min(r["y"] for r in lines)
+        x1, y1 = max(r["x"] + r["w"] for r in lines), max(r["y"] + r["h"] for r in lines)
+        rot = lines[0]["rot"]
+        order = {0: lambda r: (r["y"], r["x"]), 90: lambda r: (-r["x"], r["y"]),
+                 180: lambda r: (-r["y"], -r["x"]), 270: lambda r: (r["x"], -r["y"])}[rot]
+        blocks.append({"text": "\n".join(r["t"] for r in sorted(lines, key=order)), "kind": "",
+                       "x": x0, "y": y0, "w": round(x1 - x0, 5), "h": round(y1 - y0, 5)})
+    return sorted(blocks, key=lambda b: (b["y"], b["x"]))
+
+
+def _turned_blocks(page_blocks, rotation_now):
+    """OCR blocks (read when the page's rotation was page_blocks["rotation"]) on the page as it is turned now."""
+    turn = (rotation_now - page_blocks["rotation"]) % 360
+    out = []
+    for b in page_blocks["blocks"]:
+        x0, y0, x1, y1 = b["x0"], b["y0"], b["x1"], b["y1"]
+        if turn == 90:
+            x0, y0, x1, y1 = 1 - y1, x0, 1 - y0, x1
+        elif turn == 180:
+            x0, y0, x1, y1 = 1 - x1, 1 - y1, 1 - x0, 1 - y0
+        elif turn == 270:
+            x0, y0, x1, y1 = y0, 1 - x1, y1, 1 - x0
+        out.append({"text": b["text"], "kind": b["kind"], "x": x0, "y": y0, "w": x1 - x0, "h": y1 - y0})
+    return out
+
+
+@app.route("/api/doc/<doc_id>/blocks/<int:page>")
+def api_page_blocks(doc_id, page):
+    """A page's text as blocks: the ones OCR read if it has them, otherwise its lines grouped. A Share-link
+    visitor to a page with blackouts gets the grouped lines, which leave out what is under them."""
+    _check_pdf_access(doc_id, request.args.get("type", "pdf"))
+    hidden = []
+    if g.user.is_guest:
+        hidden = annexure_annotations_to_draw(storage.get_page_annotations(doc_id, page), "blackouts")
+    stored = None if hidden else storage.get_ocr_blocks(doc_id).get(str(page - 1))
+    if stored:
+        with _pdfium_lock:
+            doc = _pdfium_cached_doc(doc_id)
+            if not 1 <= page <= len(doc):
+                raise DocumentError("Page out of range", 404)
+            pg = doc[page - 1]
+            rotation = pg.get_rotation()
+            pg.close()
+        blocks = _turned_blocks(stored, rotation)
+    else:
+        runs = _pdfium_page_text(doc_id, page, hidden)
+        if runs is None:
+            raise DocumentError("Page out of range", 404)
+        blocks = _lines_into_blocks(runs)
+    resp = jsonify(blocks)
+    resp.headers["Cache-Control"] = "private, no-store"
+    return resp
 
 
 _search_cache = collections.OrderedDict()  # (doc_id, rev) -> each page's text runs
@@ -4708,6 +4814,51 @@ def api_download_pre_ocr(doc_id):
         raise DocumentError("This document has no pre-OCR original", 404)
     log_activity("download", "source", doc_id, "Pre-OCR original PDF")
     return _file_response(storage.open_pre_ocr_original(doc_id), f"{_download_stem(doc_id)}-pre-ocr.pdf")
+
+
+class _ZipSink:
+    """What zipfile writes to when a zip is sent as it is made (it can't be seeked back into)."""
+
+    def __init__(self):
+        self.data = bytearray()
+
+    def write(self, b):
+        self.data += b
+        return len(b)
+
+    def flush(self):
+        pass
+
+    def take(self):
+        out = bytes(self.data)
+        self.data.clear()
+        return out
+
+
+@app.route("/api/doc/<doc_id>/download-ocr-files")
+def api_download_ocr_files(doc_id):
+    """Everything OCR returned (Markdown, HTML, JSON, pictures), as a zip. For the owner."""
+    _check_pdf_access(doc_id, request.args.get("type", "pdf"), "owner")
+    if g.user.is_guest:
+        raise DocumentError("OCR results can't be downloaded through a Share link", 403)
+    names = storage.ocr_output_names(doc_id)
+    if not names:
+        raise DocumentError("No OCR results are stored for this document", 404)
+    log_activity("download", "source", doc_id, "OCR results")
+    filename = f"{_download_stem(doc_id)}-ocr.zip"
+
+    def stream():  # one file in memory at a time
+        sink = _ZipSink()
+        with zipfile.ZipFile(sink, "w", zipfile.ZIP_DEFLATED) as z:
+            for name in names:
+                z.writestr(name, storage.ocr_output_read(doc_id, name))
+                yield sink.take()
+        yield sink.take()
+
+    resp = Response(stream(), mimetype="application/zip")
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return resp
 
 
 def _file_response(f, filename):

@@ -100,6 +100,7 @@ def _write_files(split: dict) -> None:
             continue  # written before a crash; a file only ever appears whole
         _write_segment(split, index, seg["start"], seg["end"])
     storage.split_copy_snippet_images(split)
+    storage.split_copy_ocr_blocks(split)
     for index, seg in enumerate(segments):
         _check_segment(split, index, seg["end"] - seg["start"] + 1)
 
