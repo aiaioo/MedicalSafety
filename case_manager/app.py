@@ -7311,6 +7311,26 @@ def _ai_blackouts(doc_id, page):
 class AiHelpers:
     part_of_run = staticmethod(_part_of_run)
 
+    in_workspace = staticmethod(in_viewed_account)
+
+    @staticmethod
+    def workspace_causes():
+        """([{"id", "title"}], the id to choose first): the causes of the workspace picked in the title bar, the
+        user's own or a collaborator's."""
+        owner = viewing_owner_id()
+        causes = storage.list_causes(g.user.id)
+        if owner is None:
+            mine = [{"id": c["id"], "title": c["title"]} for c in causes if c["role"] == "owner"]
+            return mine, resolve_default_cause_id(create=False)
+        # The collaborator's: those shared with the user, and those holding a case that is (named, though not shared).
+        titles = {c["id"]: c["title"] for c in causes + storage.list_cause_names_only(g.user.id)}
+        ids = [c["id"] for c in causes] + [c["cause_id"] for c in storage.list_cases(g.user.id)]
+        ids = list(dict.fromkeys(ids))
+        owners = storage.owner_names("cause", ids)
+        theirs = [{"id": i, "title": titles.get(i)} for i in ids if owners.get(i, (None,))[0] == owner]
+        target = creation_target()
+        return theirs, target[1] if target and target[0] == "cause" else None
+
     @staticmethod
     def page_count(doc_id):
         return _page_count(doc_id, "pdf")[0]
@@ -7330,8 +7350,18 @@ class AiHelpers:
         return png
 
     @staticmethod
-    def ocr_label():
-        return ocr.get_engine().label if ocr.get_engine().available() else ""
+    def ocr_pages(doc_id):
+        """The pages (0-based) a question's OCR would read: those without text, of a document never OCR'd before
+        (reading one again stays the owner's own choice, on the annotations page)."""
+        if not ocr.get_engine().available() or storage.is_document_splitting(doc_id) \
+                or storage.has_pre_ocr_original(doc_id):
+            return []
+        return _pages_without_text(doc_id)[0]
+
+    @staticmethod
+    def ocr_start(doc_id, pages):
+        ocr_job.start(doc_id, ocr.get_engine(), pages, _black_out_for_ocr, _heavy_lock, _pdfium_lock,
+                      _forget_cached_pdf)
 
     @staticmethod
     def ocr_notice():

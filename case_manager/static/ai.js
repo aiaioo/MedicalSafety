@@ -44,44 +44,26 @@
     return { box: box, label: el('label', {}, [box, ' ' + label]) };
   }
 
-  function ocrButton(doc) {
-    if (doc.role !== 'owner' || !materials.ocr_label) return null;
-    var status = el('span', { 'class': 'ai-meta' });
-    var url = '/api/doc/' + encodeURIComponent(doc.id) + '/ocr';
-    function follow() {
-      call(url).then(function (job) {
-        status.textContent = job.message || '';
-        if (job.state === 'running') setTimeout(follow, 3000);
-        else if (job.state === 'done') button.remove();
-        else button.disabled = false;
-      }).catch(function (e) { status.textContent = e.message; });
-    }
-    var button = el('button', { type: 'button', 'class': 'btn', text: 'OCR…', onclick: function () {
-      if (!window.confirm(materials.ocr_notice + '\n\nOCR "' + doc.title + '" now?')) return;
-      button.disabled = true;
-      call(url, { method: 'POST', body: {} }).then(follow).catch(function (e) {
-        status.textContent = e.message;
-        button.disabled = false;
-      });
-    } });
-    return el('span', {}, [button, ' ', status]);
+  function countChosen() {
+    var picked = chosen();
+    var sections = picked.reports.length;
+    $('chosen').textContent = picked.documents.length + (picked.documents.length === 1 ? ' document, ' : ' documents, ') +
+                              sections + (sections === 1 ? ' report' : ' reports') + ' selected';
+    var all = document.querySelectorAll('.pick-doc, .pick-report, .pick-section');
+    var ticked = document.querySelectorAll('.pick-doc:checked, .pick-report:checked, .pick-section:checked').length;
+    $('selectAll').checked = all.length > 0 && ticked === all.length;
+    $('selectAll').indeterminate = ticked > 0 && ticked < all.length;
   }
 
   function showMaterials() {
     var docs = $('documents'), reports = $('reports');
     docs.textContent = reports.textContent = '';
-    $('selectAll').checked = false;
     materials.documents.forEach(function (d) {
-      var row = el('div', { 'class': 'ai-row' }, [checkbox('pick-doc', d.id, d.title).label]);
-      var mark = el('span', { 'class': 'ai-meta' });
+      var row = el('div', { 'class': 'ai-item' }, [checkbox('pick-doc', d.id, d.title).label]);
       function marked(kind) {
-        mark.textContent = kind === 'image' ? 'scan, no text' : kind === 'mixed' ? 'some pages are scans' : '';
-        if (kind === 'image' || kind === 'mixed') {
-          var button = ocrButton(d);
-          if (button) row.appendChild(button);
-        }
+        if (kind !== 'image' && kind !== 'mixed') return;
+        row.appendChild(el('span', { 'class': 'ai-pill', text: kind === 'image' ? 'Scan' : 'Some scans' }));
       }
-      row.appendChild(mark);
       if (d.kind) marked(d.kind);
       else call('/api/doc/' + encodeURIComponent(d.id) + '/text-kind').then(function (r) { marked(r.kind); }).catch(function () {});
       docs.appendChild(row);
@@ -97,26 +79,31 @@
           whole.box.checked = ticked === all.length;
           whole.box.indeterminate = ticked > 0 && ticked < all.length;
         });
-        return el('div', { 'class': 'ai-row', style: 'margin-left:' + Math.max(0, s.level - 1) * 14 + 'px' }, [one.label]);
+        return el('div', { 'class': 'ai-item', style: 'margin-left:' + Math.max(0, s.level - 1) * 14 + 'px' }, [one.label]);
       }));
       list.hidden = true;
       whole.box.addEventListener('change', function () {
         list.querySelectorAll('input').forEach(function (b) { b.checked = whole.box.checked; });
       });
-      var toggle = r.sections.length ? el('button', { type: 'button', 'class': 'btn', text: 'Sections', onclick: function () {
-        list.hidden = !list.hidden;
-      } }) : null;
-      reports.appendChild(el('div', {}, [el('div', { 'class': 'ai-row' }, [whole.label, toggle]), list]));
+      var toggle = r.sections.length ? el('button', { type: 'button', 'class': 'ai-link', text: 'Sections', 'aria-expanded': 'false',
+        onclick: function () {
+          list.hidden = !list.hidden;
+          toggle.setAttribute('aria-expanded', String(!list.hidden));
+        } }) : null;
+      reports.appendChild(el('div', {}, [el('div', { 'class': 'ai-item' }, [whole.label, toggle]), list]));
     });
-    if (!materials.documents.length) docs.appendChild(el('p', { 'class': 'empty', text: 'No documents here.' }));
-    if (!materials.reports.length) reports.appendChild(el('p', { 'class': 'empty', text: 'No reports here.' }));
+    if (!materials.documents.length) docs.appendChild(el('p', { 'class': 'empty', text: 'No documents in this cause.' }));
+    if (!materials.reports.length) reports.appendChild(el('p', { 'class': 'empty', text: 'No reports in this cause.' }));
+    countChosen();
   }
 
   function loadMaterials() {
-    var scope = $('scope').value;
-    if (!scope) return;
-    call('/ai/api/materials?scope=' + encodeURIComponent(scope)).then(function (data) {
-      if (scope !== $('scope').value) return;
+    var cause = $('cause').value;
+    if (!cause) return;
+    materials = { documents: [], reports: [] };
+    showMaterials();
+    call('/ai/api/materials?cause=' + encodeURIComponent(cause)).then(function (data) {
+      if (cause !== $('cause').value) return;
       materials = data;
       showMaterials();
     }).catch(function (e) { problem(e.message); });
@@ -135,28 +122,62 @@
     return { documents: documents, reports: reports };
   }
 
+  // Sending scans to the OCR service is the user's call: resolves to the ids to OCR, or null to ask nothing.
+  function agreeToOcr(cause, documents) {
+    if (!documents.length) return Promise.resolve([]);
+    return call('/ai/api/ocr-check', { method: 'POST', body: { cause: cause, documents: documents } }).then(function (need) {
+      if (!need.documents.length) return [];
+      $('ocrList').textContent = '';
+      need.documents.forEach(function (d) {
+        $('ocrList').appendChild(el('li', { text: d.title + ' (' + d.pages + (d.pages === 1 ? ' page)' : ' pages)') }));
+      });
+      $('ocrNotice').textContent = need.notice;
+      var dialog = $('ocrDialog');
+      dialog.returnValue = '';  // closing with Escape leaves it empty
+      dialog.showModal();
+      return new Promise(function (resolve) {
+        dialog.addEventListener('close', function () {
+          resolve(dialog.returnValue === 'ocr' ? need.documents.map(function (d) { return d.id; }) : null);
+        }, { once: true });
+      });
+    });
+  }
+
   function ask() {
-    var picked = chosen();
+    var picked = chosen(), cause = $('cause').value, question = $('question').value;
     problem('');
+    if (!question.trim()) return problem('Write a question.');
+    if (!picked.documents.length && !picked.reports.length) return problem('Select at least one document or report.');
     $('ask').disabled = true;
-    call('/ai/api/jobs', { method: 'POST', body: {
-      scope: $('scope').value, question: $('question').value, model: $('model').value,
-      documents: picked.documents, reports: picked.reports
-    } }).then(function () {
-      $('question').value = '';
-      refresh();
+    agreeToOcr(cause, picked.documents).then(function (ocr) {
+      if (ocr === null) return;
+      return call('/ai/api/jobs', { method: 'POST', body: {
+        cause: cause, question: question, model: $('model').value,
+        documents: picked.documents, reports: picked.reports, ocr: ocr
+      } }).then(function () {
+        $('question').value = '';
+        refresh();
+      });
     }).catch(function (e) { problem(e.message); }).then(function () { $('ask').disabled = false; });
   }
 
   // -- answers -------------------------------------------------------------------------------------------------------
 
   // Enough Markdown for an answer: headings, lists, bold and paragraphs, built as text nodes (never as HTML).
-  function markdown(text) {
+  function markdown(text, onRef) {
     var box = el('div', { 'class': 'ai-answer' });
     var list = null;
     function inline(node, line) {
       line.split(/\*\*(.+?)\*\*/).forEach(function (part, i) {
-        node.appendChild(i % 2 ? el('strong', { text: part }) : document.createTextNode(part));
+        var into = i % 2 ? node.appendChild(el('strong')) : node;
+        part.split(/\[(\d+)\]/).forEach(function (piece, j) {
+          if (j % 2 && onRef) {
+            into.appendChild(el('button', { type: 'button', 'class': 'ai-ref', text: piece, 'aria-label': 'Source ' + piece,
+                                            onclick: function () { onRef(Number(piece)); } }));
+          } else {
+            into.appendChild(document.createTextNode(j % 2 ? '[' + piece + ']' : piece));
+          }
+        });
       });
       return node;
     }
@@ -189,55 +210,80 @@
     return box;
   }
 
+  // The sources under an answer, closed until asked for; returns {node, show(n)}.
   function citations(job) {
-    return el('div', {}, job.answer.citations.map(function (c, i) {
+    var cards = {};
+    var list = job.answer.citations.map(function (c, i) {
       var link = '/annotations?doc=' + encodeURIComponent(c.doc_id) + '&type=pdf&page=' + c.page;
       var picture = el('img', { alt: 'The quoted part of page ' + c.page, loading: 'lazy', src: '/ai/api/job/' + job.id + '/snippet/' + i });
-      return el('div', { 'class': 'ai-cite' }, [
+      var card = el('div', { 'class': 'ai-cite' }, [
         el('div', {}, ['[' + c.n + '] ', el('a', { href: link, target: '_blank', rel: 'noopener', text: c.title + ', page ' + c.page })]),
-        el('div', { text: '“' + c.quote + '”' }),
-        c.checked ? null : el('div', { 'class': 'ai-meta', text: 'From a scan: the quote could not be checked against text. Please verify it.' }),
+        el('blockquote', { text: '“' + c.quote + '”' }),
+        c.checked ? null : el('div', { 'class': 'ai-muted', text: 'From a scan: the quote could not be checked against text. Please verify it.' }),
         c.checked ? picture : el('details', {}, [el('summary', { text: 'Show the page' }), picture])
       ]);
-    }));
+      cards[c.n] = card;
+      return card;
+    });
+    var node = el('details', { 'class': 'ai-sources' }, [el('summary', { text: 'Sources (' + list.length + ')' })].concat(list));
+    return { node: node, show: function (n) {
+      var card = cards[n];
+      if (!card) return;
+      node.open = true;
+      card.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      card.classList.add('flash');
+      setTimeout(function () { card.classList.remove('flash'); }, 1500);
+    } };
   }
 
   var STATES = { queued: 'Waiting its turn', running: 'Working', waiting: 'Needs your reply', paused: 'Paused',
                  done: 'Answered', failed: 'Failed', stopped: 'Stopped' };
 
   function jobBox(job) {
-    var state = STATES[job.state];
-    if (job.state === 'paused' && job.resume_at) state = 'Paused until ' + new Date(job.resume_at).toLocaleString();
+    var active = ['queued', 'running', 'waiting', 'paused'].indexOf(job.state) >= 0;
+    var about = [job.cause, job.model === 'opus' ? 'Opus' : 'Sonnet', new Date(job.created_at).toLocaleString(),
+                 job.pages_read + ' of ' + job.pages_total + ' selected pages read'].filter(Boolean).join(' · ');
     var children = [
-      el('h2', { text: job.question }),
-      el('div', { 'class': 'ai-meta', text: state + ' · ' + job.pages_read + ' of ' + job.pages_total + ' selected pages read · ' +
-                                             new Date(job.created_at).toLocaleString() })
+      el('div', { 'class': 'ai-job-head' }, [el('h2', { text: job.question }),
+                                             el('span', { 'class': 'ai-state ' + job.state, text: STATES[job.state] })]),
+      el('div', { 'class': 'ai-muted', text: about })
     ];
+    if (job.state === 'paused' && job.resume_at) {
+      children.push(el('div', { 'class': 'ai-exchange', text: 'Carries on after ' + new Date(job.resume_at).toLocaleString() + '.' }));
+    }
+    if (active && job.pages_total) {
+      var bar = el('div');
+      bar.style.width = Math.round(100 * job.pages_read / job.pages_total) + '%';
+      children.push(el('div', { 'class': 'ai-progress', 'aria-hidden': 'true' }, [bar]));
+    }
     if (job.state !== 'done') {
       children.push(el('ul', { 'class': 'ai-events' }, job.events.map(function (e) { return el('li', { text: e.text }); })));
     }
     job.clarifications.forEach(function (c) {
-      children.push(el('div', { 'class': 'ai-meta', text: 'Claude asked: ' + c.question.replace(/\*\*/g, '') + ' You replied: ' + c.answer }));
+      children.push(el('div', { 'class': 'ai-exchange' }, [
+        el('div', { 'class': 'ai-muted', text: 'Claude asked: ' + c.question.replace(/\*\*/g, '') }),
+        el('div', { text: 'You replied: ' + c.answer })]));
     });
     if (job.state === 'waiting' && job.asking) {
-      var reply = el('textarea', { maxlength: '4000', 'aria-label': 'Your reply', 'data-job': job.id });
+      var reply = el('textarea', { maxlength: '4000', 'aria-label': 'Your reply' });
       children.push(el('div', { 'class': 'ai-ask' }, [markdown(job.asking.question), reply,
-        el('button', { type: 'button', 'class': 'btn', text: 'Reply', onclick: function () {
+        el('button', { type: 'button', 'class': 'ai-primary', text: 'Reply', onclick: function () {
           call('/ai/api/job/' + job.id + '/reply', { method: 'POST', body: { text: reply.value } })
             .then(refresh).catch(function (e) { problem(e.message); });
         } })]));
     }
     if (job.answer) {
-      children.push(markdown(job.answer.text));
-      if (job.answer.citations.length) children.push(citations(job));
+      var sources = job.answer.citations.length ? citations(job) : null;
+      children.push(markdown(job.answer.text, sources && sources.show));
+      if (sources) children.push(sources.node);
     }
-    var active = ['queued', 'running', 'waiting', 'paused'].indexOf(job.state) >= 0;
-    children.push(el('button', { type: 'button', 'class': 'btn', text: active ? 'Stop' : 'Delete', onclick: function () {
-      if (!active && !window.confirm('Delete this question and its answer?')) return;
-      call('/ai/api/job/' + job.id + (active ? '/stop' : ''), { method: active ? 'POST' : 'DELETE' })
-        .then(refresh).catch(function (e) { problem(e.message); });
-    } }));
-    return el('section', { 'class': 'ai-box' }, children);
+    children.push(el('div', { 'class': 'ai-job-foot' }, [
+      el('button', { type: 'button', 'class': 'btn', text: active ? 'Stop' : 'Delete', onclick: function () {
+        if (!active && !window.confirm('Delete this question and its answer?')) return;
+        call('/ai/api/job/' + job.id + (active ? '/stop' : ''), { method: active ? 'POST' : 'DELETE' })
+          .then(refresh).catch(function (e) { problem(e.message); });
+      } })]));
+    return el('article', { 'class': 'ai-card' }, children);
   }
 
   // A box is rebuilt only when its job has changed, so that a reply being typed and pictures already shown stay.
@@ -279,13 +325,19 @@
       b.checked = on;
       b.indeterminate = false;
     });
+    countChosen();
   });
-  $('scope').addEventListener('change', loadMaterials);
+  ['documents', 'reports'].forEach(function (id) { $(id).addEventListener('change', countChosen); });
+  $('cause').addEventListener('change', loadMaterials);
   $('ask').addEventListener('click', ask);
-  call('/ai/api/scopes').then(function (data) {
-    data.scopes.forEach(function (s) { $('scope').appendChild(el('option', { value: s.value, text: s.label })); });
-    if (data.scopes.some(function (s) { return s.value === data.default; })) $('scope').value = data.default;
+  call('/ai/api/causes').then(function (data) {
+    data.causes.forEach(function (c) { $('cause').appendChild(el('option', { value: c.id, text: c.title })); });
+    if (data.causes.some(function (c) { return c.id === data.default; })) $('cause').value = data.default;
     if (!data.runner) problem('The AI runner isn’t set up on this server, so questions can’t be asked yet.');
+    if (!data.causes.length) {
+      problem('There are no causes in this workspace.');
+      $('ask').disabled = true;
+    }
     loadMaterials();
   }).catch(function (e) { problem(e.message); });
   refresh();

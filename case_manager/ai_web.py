@@ -42,12 +42,12 @@ def _only_ai_users():
 
 
 def init(app, helpers) -> None:
-    """`helpers` has page_count(doc_id), page_runs(doc_id, page), page_png(doc_id, page, width, clip, marks) and
-    part_of_run(run, start, end)."""
+    """`helpers` is app.py's AiHelpers."""
     global _app
     _app = helpers
     ai_materials.pages = ai_materials.Pages(helpers.page_count, helpers.page_runs, helpers.page_png,
                                             helpers.part_of_run)
+    ai_jobs.ocr_pages, ai_jobs.ocr_start = helpers.ocr_pages, helpers.ocr_start
     app.register_blueprint(bp)
     ai_jobs.start()
 
@@ -59,55 +59,64 @@ def page():
     return render_template("ai.html")
 
 
-def _scopes() -> list[dict]:
-    """The causes and cases the user can ask about."""
-    causes = storage.list_causes(g.user.id)
-    scopes = [{"value": f"cause:{c['id']}", "label": c["title"] or "Untitled cause"} for c in causes]
-    names = {c["id"]: c["title"] or "Untitled cause" for c in causes}
-    for case in storage.list_cases(g.user.id):
-        label = case.get("name") or case.get("case_number") or "Untitled case"
-        under = names.get(case.get("cause_id"))
-        scopes.append({"value": f"case:{case['id']}", "label": f"{under} › {label}" if under else label})
-    return scopes
+def _causes() -> tuple[list[dict], str | None]:
+    """The causes of the workspace the user is in, each with a title, and the one to choose first."""
+    causes, default = _app.workspace_causes()
+    return [{"id": c["id"], "title": c["title"] or "Untitled cause"} for c in causes], default
 
 
-def _scope(value) -> dict:
-    """{"kind", "id", "cause_id"} of a cause or case the user has a role on."""
-    kind, _, object_id = str(value).partition(":")
-    if kind not in ("cause", "case") or not storage.get_role(g.user.id, kind, object_id):
-        raise Refused("Choose a cause or a case.", 404)
-    cause_id = object_id if kind == "cause" else (storage.get_case(object_id) or {}).get("cause_id")
-    return {"kind": kind, "id": object_id, "cause_id": cause_id}
+def _cause(value) -> dict:
+    """The cause {"id", "title"} with this id, if it is one of the workspace's."""
+    found = next((c for c in _causes()[0] if c["id"] == value), None)
+    if found is None:
+        raise Refused("Choose a cause in this workspace.", 404)
+    return found
 
 
-def _within(item: dict, scope: dict) -> bool:
-    """Whether a document or report is associated with the cause or case (a cause's cases included)."""
-    if scope["kind"] == "case":
-        return scope["id"] in item["case_ids"] or scope["cause_id"] in item["cause_ids"]
-    return scope["id"] in item["cause_ids"] or bool(set(item["case_ids"]) & set(storage.list_case_ids_by_cause(scope["id"])))
+def _material(kind: str, items: list, cause_id: str) -> list:
+    """Those of the user's documents or reports that belong to the cause (its cases' included) and, in a
+    collaborator's workspace, to them."""
+    cases = set(storage.list_case_ids_by_cause(cause_id))
+    return _app.in_workspace(kind, [i for i in items if cause_id in i["cause_ids"] or cases & set(i["case_ids"])])
 
 
-@bp.route("/api/scopes")
-def api_scopes():
-    default = storage.get_default_cause(g.user.id)
-    return jsonify({"scopes": _scopes(), "default": f"cause:{default}" if default else "",
-                    "runner": ai_jobs.available()})
+@bp.route("/api/causes")
+def api_causes():
+    causes, default = _causes()
+    return jsonify({"causes": causes, "default": default, "runner": ai_jobs.available()})
 
 
 @bp.route("/api/materials")
 def api_materials():
-    scope = _scope(request.args.get("scope"))
+    cause = _cause(request.args.get("cause"))
     documents = [{"id": d["id"], "title": d["title"] or d["id"], "role": d["role"], "kind": d["text_kind"]}
-                 for d in storage.list_documents(g.user.id) if _within(d, scope)]
+                 for d in _material("source", storage.list_documents(g.user.id), cause["id"])]
     reports = []
-    for r in storage.list_reports(g.user.id):
-        if _within(r, scope):
-            full = storage.get_report(r["id"])
-            reports.append({"id": r["id"], "name": r["name"] or "Untitled report", "sections": [
-                {"title": s["title"], "level": s["level"]}
-                for s in ai_materials.report_sections(full["doc"] if full else None)]})
-    return jsonify({"documents": documents, "reports": reports, "ocr_notice": _app.ocr_notice(),
-                    "ocr_label": _app.ocr_label()})
+    for r in _material("report", storage.list_reports(g.user.id), cause["id"]):
+        full = storage.get_report(r["id"])
+        reports.append({"id": r["id"], "name": r["name"] or "Untitled report", "sections": [
+            {"title": s["title"], "level": s["level"]}
+            for s in ai_materials.report_sections(full["doc"] if full else None)]})
+    return jsonify({"documents": documents, "reports": reports})
+
+
+def _may_ocr(doc_id: str) -> bool:
+    return storage.get_role(g.user.id, "source", doc_id) == "owner"
+
+
+@bp.route("/api/ocr-check", methods=["POST"])
+def api_ocr_check():
+    """Which of the chosen documents a question would OCR, for the page to ask about before it does."""
+    data = request.get_json(silent=True) or {}
+    cause = _cause(data.get("cause"))
+    mine = {d["id"]: d for d in _material("source", storage.list_documents(g.user.id), cause["id"])}
+    needed = []
+    for doc_id in dict.fromkeys(data.get("documents") or []):
+        if doc_id in mine and _may_ocr(doc_id):
+            pages = len(_app.ocr_pages(doc_id))
+            if pages:
+                needed.append({"id": doc_id, "title": mine[doc_id]["title"] or doc_id, "pages": pages})
+    return jsonify({"documents": needed, "notice": _app.ocr_notice() if needed else ""})
 
 
 @bp.route("/api/jobs", methods=["GET", "POST"])
@@ -126,27 +135,29 @@ def _create():
         raise Refused("The AI runner isn't set up on this server.", 503)
     if sum(row["state"] in ai_jobs.ACTIVE for row in storage.ai_job_rows(g.user.id)) >= 5:
         raise Refused("You have five questions unfinished. Stop one, or wait for it to finish.", 429)
-    scope = _scope(data.get("scope"))
-    mine = {d["id"]: d for d in storage.list_documents(g.user.id) if _within(d, scope)}
+    cause = _cause(data.get("cause"))
+    mine = {d["id"]: d for d in _material("source", storage.list_documents(g.user.id), cause["id"])}
     documents = []
     for doc_id in dict.fromkeys(data.get("documents") or []):
         if doc_id not in mine:
-            raise Refused("A selected document isn't part of this cause or case.", 404)
+            raise Refused("A selected document isn't part of this cause.", 404)
         documents.append({"id": doc_id, "title": mine[doc_id]["title"] or doc_id, "pages": _app.page_count(doc_id)})
-    allowed = {r["id"] for r in storage.list_reports(g.user.id) if _within(r, scope)}
+    allowed = {r["id"] for r in _material("report", storage.list_reports(g.user.id), cause["id"])}
     reports = []
     for chosen in data.get("reports") or []:
         if chosen.get("id") not in allowed:
-            raise Refused("A selected report isn't part of this cause or case.", 404)
+            raise Refused("A selected report isn't part of this cause.", 404)
         sections = chosen.get("sections")
         if sections is not None:
             sections = sorted({s for s in sections if isinstance(s, int)})
         reports.append({"id": chosen["id"], "sections": sections})
     if not documents and not reports:
         raise Refused("Select at least one document or report.")
-    owner = storage.cause_owner_dir(scope["cause_id"], g.user.id)
+    owner = storage.cause_owner_dir(cause["id"], g.user.id)
     model = "opus" if data.get("model") == "opus" else "sonnet"
-    return jsonify({"id": ai_jobs.create(g.user.id, owner, question, scope, documents, reports, model)}), 201
+    agreed = set(data.get("ocr") or [])  # the documents the user said may be sent to the OCR service
+    ocr = [d["id"] for d in documents if d["id"] in agreed and _may_ocr(d["id"])]
+    return jsonify({"id": ai_jobs.create(g.user.id, owner, question, cause, documents, reports, model, ocr)}), 201
 
 
 def _summary(row: dict, content: dict) -> dict:
@@ -156,6 +167,7 @@ def _summary(row: dict, content: dict) -> dict:
         answer = {"text": answer["text"], "citations": [
             {k: c[k] for k in ("n", "doc_id", "title", "page", "quote", "checked")} for c in answer["citations"]]}
     return {"id": row["id"], "state": row["state"], "question": content["question"],
+            "cause": content["scope"].get("title"), "model": content["model"],
             "created_at": row["created_at"].isoformat(),
             "resume_at": row["resume_at"].isoformat() if row["resume_at"] else None,
             "events": content["events"][-12:], "asking": content["asking"], "answer": answer,

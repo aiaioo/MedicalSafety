@@ -18,6 +18,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 import key_manager
+import ocr_job
 import storage
 
 log = logging.getLogger(__name__)
@@ -49,6 +50,40 @@ _tokens: dict[str, str] = {}  # MCP token -> job id, while that run lasts
 _stopping: dict[str, socket.socket] = {}  # job id -> the runner connection of its run
 _wake = threading.Event()
 _started = False
+ocr_pages = ocr_start = None  # app.py's, given through ai_web.init
+
+
+class _Stopped(Exception):
+    pass
+
+
+def _still_running(job_id: str) -> None:
+    row = storage.ai_job_row(job_id)
+    if row is None or row["state"] != "running":
+        raise _Stopped
+
+
+def _make_searchable(row: dict, content: dict) -> None:
+    """OCRs the job's documents that the user agreed to have read, before Claude starts. One that fails is left as it
+    is: Claude can still look at its pages."""
+    job_id = row["id"]
+    titles = {d["id"]: d["title"] for d in content["documents"]}
+    for doc_id in content.get("ocr", []):
+        pages = ocr_pages(doc_id) if storage.get_role(row["user_id"], "source", doc_id) == "owner" else []
+        if pages:
+            note_event(job_id, f"Making {titles[doc_id]} searchable (OCR, {len(pages)} pages)…")
+            while True:
+                _still_running(job_id)
+                try:
+                    ocr_start(doc_id, pages)
+                    break
+                except ocr_job.Busy:
+                    time.sleep(5)
+            while (ocr_job.status(doc_id) or {}).get("state") == "running":
+                _still_running(job_id)
+                time.sleep(3)
+            note_event(job_id, f"{titles[doc_id]}: {(ocr_job.status(doc_id) or {}).get('message', 'OCR ended.')}")
+        change(job_id, lambda c: c.update(ocr=[d for d in c["ocr"] if d != doc_id]))
 
 
 def available() -> bool:
@@ -78,10 +113,10 @@ def note_event(job_id: str, text: str) -> None:
 
 
 def create(user_id: int, storage_owner: str, question: str, scope: dict, documents: list, reports: list,
-           model: str) -> str:
+           model: str, ocr: list) -> str:
     job_id = secrets.token_hex(16)
     storage.ai_job_create(job_id, user_id, storage_owner, {
-        "question": question, "scope": scope, "documents": documents, "reports": reports, "model": model,
+        "question": question, "scope": scope, "ocr": ocr, "documents": documents, "reports": reports, "model": model,
         "events": [], "notes": [], "read": {}, "clarifications": [], "asking": None, "answer": None,
         "attempts": 0, "cost": 0.0})
     _wake.set()
@@ -197,6 +232,14 @@ def _run(row: dict) -> None:
         storage.ai_job_set_state(job_id, "failed", only_from=("running",))
         return
     note_event(job_id, "Started." if content["attempts"] == 1 else "Carrying on.")
+    try:
+        _make_searchable(row, content)
+        _still_running(job_id)
+    except _Stopped:
+        return
+    except Exception as exc:
+        log.exception("OCR for an AI job failed")
+        note_event(job_id, f"OCR failed ({type(exc).__name__}); Claude will look at the pages instead.")
     token, run = secrets.token_urlsafe(32), _Run()
     conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:

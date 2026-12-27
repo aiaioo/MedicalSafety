@@ -78,6 +78,8 @@ it, give it an API key (Anthropic's terms don't allow serving other people from 
 - The web app never starts Claude itself. `case-ai-runner` (`ai_runner/runner.py`) does, as the user `case-ai`, which
   can read none of the app's files. Claude gets no built-in tools: only the web app's page-reading ones, over
   `127.0.0.1` with a token for that run, with blacked-out parts removed.
+- Selected scans the asker owns, never OCR'd before, are OCR'd first, after the asker agrees (it sends them to the OCR
+  service). The causes offered are those of the workspace picked on the home page.
 - One job runs at a time. Jobs are kept encrypted in `storage/<owner of the workspace>/ai/`. No Claude session is saved.
 - A job pauses when 90% of a usage allowance is gone (`CASE_AI_USAGE_CEILING` in the web app's environment) and
   resumes after the reset. A restart locks the site, so jobs carry on once the encryption key is entered.
