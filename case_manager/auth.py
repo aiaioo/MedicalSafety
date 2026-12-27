@@ -137,6 +137,7 @@ class User:
     email_verified: bool = False
     is_admin: bool = False
     is_content_creator: bool = False
+    ai_user: bool = False  # may use the AI features (OCR, ...); an administrator ticks it
 
     @classmethod
     def from_row(cls, row: dict) -> User:
@@ -145,6 +146,7 @@ class User:
             show_advanced=row.get("show_advanced", False),
             email_verified=row.get("email_verified_at") is not None,
             is_admin=row.get("is_admin", False), is_content_creator=row.get("is_content_creator", False),
+            ai_user=row.get("ai_user", False),
         )
 
     @staticmethod

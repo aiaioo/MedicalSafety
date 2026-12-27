@@ -3398,6 +3398,7 @@ def page_view():
         has_ocr_files=bool(storage.ocr_output_names(doc_id)),
         ocr_label=ocr.get_engine().label if ocr.get_engine().available() else "",
         ocr_notice=ocr.get_engine().notice,
+        ai_user_needed="" if g.user.ai_user else AI_USER_NEEDED,
         shared_with_me=is_shared_with_me("source", doc_id),
         owner_link_id=owner_link_id("source", doc_id),
         has_reports=bool(in_viewed_account("report", storage.list_reports(g.user.id))),
@@ -4127,6 +4128,7 @@ def api_doc_ocr(doc_id):
                         "done_before": not redo and storage.has_pre_ocr_original(doc_id)})
     if g.user.is_guest:
         raise DocumentError("You don't have permission to OCR this document", 403)
+    require_ai_user()
     if storage.is_document_splitting(doc_id):
         raise DocumentError("This document is being split.", 409)
     engine = ocr.get_engine()
@@ -6686,6 +6688,15 @@ def api_doc_links(doc_id):
     return _update_links("source", doc_id)
 
 
+def require_ai_user():
+    """For anything that uses an AI service (OCR, and what is added later): the account must be ticked "AI user"."""
+    if not g.user.ai_user:
+        raise DocumentError(AI_USER_NEEDED, 403)
+
+
+AI_USER_NEEDED = "Your account isn't enabled for AI features. Ask an administrator to tick \"AI user\" for you."
+
+
 def require_admin():
     if not g.user.is_admin:
         raise DocumentError("You don't have permission to see this page", 403)
@@ -6725,7 +6736,7 @@ def api_admin_user_roles(user_id):
     is_content_creator = bool(body.get("is_content_creator"))
     if not is_admin and user_id == g.user.id and storage.count_admins() <= 1:
         raise DocumentError("You can't remove your own administrator access while you're the only administrator", 400)
-    storage.set_user_roles(user_id, is_admin, is_content_creator)
+    storage.set_user_roles(user_id, is_admin, is_content_creator, bool(body.get("ai_user")))
     return jsonify({"ok": True})
 
 

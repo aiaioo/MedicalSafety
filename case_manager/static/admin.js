@@ -108,18 +108,18 @@
     const userId = row.dataset.userId;
     const adminBox = $(".role-admin", row);
     const ccBox = $(".role-content-creator", row);
-    [adminBox, ccBox].forEach((box) => {
+    const aiBox = $(".role-ai-user", row);
+    [adminBox, ccBox, aiBox].forEach((box) => {
       box.addEventListener("change", async () => {
         show(rolesError, "");
-        const prev = { admin: adminBox.checked, cc: ccBox.checked };
         try {
           await api(`/api/admin/user/${encodeURIComponent(userId)}/roles`, "PUT", {
             is_admin: adminBox.checked,
             is_content_creator: ccBox.checked,
+            ai_user: aiBox.checked,
           });
         } catch (e) {
-          adminBox.checked = box === adminBox ? !prev.admin : prev.admin;
-          ccBox.checked = box === ccBox ? !prev.cc : prev.cc;
+          box.checked = !box.checked; // put back the one that was just clicked
           show(rolesError, e.message);
         }
       });

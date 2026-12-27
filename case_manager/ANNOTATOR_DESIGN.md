@@ -67,7 +67,8 @@ Share link, get lines grouped by closeness instead.
 ## Make searchable (OCR), and search
 
 The toolbar's "OCR…" button (shown when some page has no text) and File > "Make searchable (OCR)…", both owner only,
-replace a scanned PDF with the same PDF plus an invisible text layer. A document can be OCR'd once: not again
+replace a scanned PDF with the same PDF plus an invisible text layer. The owner must also be an "AI user"
+(ticked on the admin page; `require_ai_user()` in app.py, for every AI feature). A document can be OCR'd once: not again
 after it has a pre-OCR original, except one OCR'd before blocks were kept, which may be run once more (from
 that original, turned as the pages are now). `ocr/` holds the engine interface
 (`OcrEngine.recognise(file, pages)` yielding each page's words), the Datalab engine and the engine-independent

@@ -15,7 +15,7 @@
   .admin-panel { display: none; }
   .admin-panel.active { display: block; }
   table.admin-users { width: 100%; border-collapse: collapse; font-size: 13px; }
-  table.admin-users th, table.admin-users td { text-align: left; padding: 6px 10px; border-bottom: 1px solid #edeff3; white-space: nowrap; }
+  table.admin-users th, table.admin-users td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #edeff3; white-space: nowrap; }
   table.admin-users th { color: #6b7280; font-weight: 500; }
   table.admin-users td.email-col { white-space: normal; word-break: break-word; }
   .role-save-status { font-size: 12px; color: #8a92a5; margin-left: 6px; }
@@ -53,13 +53,13 @@
   </div>
 
   <section class="admin-panel active" id="tab-users">
-    <p class="modal-hint">Everyone who has signed up, what they own, and how much of their storage they're using. Tick Admin or Content creator to grant that role.</p>
+    <p class="modal-hint">Everyone who has signed up, what they own, and how much of their storage they're using. Tick Admin or Content creator to grant that role, and AI user to allow the AI features (OCR).</p>
     <table class="admin-users">
       <thead>
         <tr>
           <th>Email</th><th>Joined</th><th>Last active</th>
           <th>Causes</th><th>Cases</th><th>Allegations</th><th>Documents</th><th>Reports</th><th>Disk used</th>
-          <th>Admin</th><th>Content creator</th>
+          <th>Admin</th><th>Content creator</th><th>AI user</th>
         </tr>
       </thead>
       <tbody id="usersTableBody">
@@ -76,6 +76,7 @@
           <td data-disk-bytes="{{ u.disk_usage_bytes if u.disk_usage_bytes is not none else '' }}">&mdash;</td>
           <td><input type="checkbox" class="role-admin" {{ 'checked' if u.is_admin }}></td>
           <td><input type="checkbox" class="role-content-creator" {{ 'checked' if u.is_content_creator }}></td>
+          <td><input type="checkbox" class="role-ai-user" {{ 'checked' if u.ai_user }}></td>
         </tr>
         {% endfor %}
       </tbody>
