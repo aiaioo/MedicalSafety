@@ -95,7 +95,8 @@ class DatalabEngine(OcrEngine):
     name = "datalab"
     label = "Datalab (datalab.to)"
     notice = ("This document will be OCR'd with the API of Datalab (datalab.to), an outside company, and will be sent "
-              "to them. Datalab may use it to train AI models, and their engineers may even view it.\n\n"
+              "to them. Datalab may use it to train AI models, and their engineers may even view it. "
+              "The Datalab API may not be fully HIPAA compliant.\n\n"
               "If you want it to stay confidential, you must black out all personal information BEFORE you proceed. "
               "What is under a blackout is removed from the copy that is sent; everything else is sent as it is.")
 
