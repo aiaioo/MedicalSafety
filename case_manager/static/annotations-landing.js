@@ -332,17 +332,26 @@
     });
   }
 
-  // Text or image PDF, on each card. The server works it out the first time (one at a time: it reads the file).
+  // Text or image PDF, on each card: an "A", a landscape, or both, as on a paint program's tools. The server works it
+  // out the first time (one at a time: it reads the file).
+  const icon = (shapes) => `<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${shapes}</svg>`;
   const TEXT_KINDS = {
-    text: ["\u2261 Text", "Text PDF: every page has text that can be searched and selected"],
-    image: ["\u25a8 Image", "Image PDF: the pages are pictures, with no text to search"],
-    mixed: ["\u25e7 Part text", "Some pages have text; others are only pictures"],
+    text: [icon('<path d="M4 17 10 3l6 14M6.5 12h7M2.5 17h3.5M14 17h3.5"/>'),
+      "Text PDF: every page has text that can be searched and selected"],
+    image: [icon('<rect x="2" y="3" width="16" height="14" rx="1.5"/><circle cx="13.5" cy="7.5" r="1.6"/><path d="m2.5 15 5-6 4 5 2-2 4 4"/>'),
+      "Image PDF: the pages are pictures, with no text to search"],
+    mixed: [icon('<path d="M10 14H2.5a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1H13a1 1 0 0 1 1 1v4.5"/><circle cx="10" cy="5.3" r="1.2"/><path d="m2 12 3.5-4.5 3.5 4"/><path d="M10.5 18.5 14.5 9.5l4 9M12 15.5h5"/>'),
+      "Mixed PDF: some pages have text; others are only pictures"],
   };
   const showKind = (el, kind) => {
-    const [label, title] = TEXT_KINDS[kind] || ["", ""];
+    const [svg, title] = TEXT_KINDS[kind] || ["", ""];
     el.dataset.kind = kind;
-    el.textContent = label;
+    el.innerHTML = svg; // one of the fixed drawings above
     el.title = title;
+    if (svg) {
+      el.setAttribute("role", "img");
+      el.setAttribute("aria-label", title);
+    }
   };
   const kindEls = Array.from(document.querySelectorAll(".text-kind"));
   kindEls.forEach((el) => showKind(el, el.dataset.kind));
