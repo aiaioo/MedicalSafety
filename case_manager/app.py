@@ -40,6 +40,7 @@ import restart_notice
 import mailer
 import memlog
 import memtrim
+import ai_web
 import ocr
 import ocr_job
 import pikepdf
@@ -7296,6 +7297,48 @@ def api_snippet_file(doc_id, filename):
     # Snippet PNGs are rewritten in place when the page's annotations change.
     resp.headers["Cache-Control"] = "no-cache"
     return resp
+
+
+# ---------------------------------------------------------------------------
+# The AI workspace (/ai/, see ai_web.py): Claude reads pages through these, always with what is blacked out left out
+# of the text and covered in the picture, whoever is asking.
+# ---------------------------------------------------------------------------
+
+def _ai_blackouts(doc_id, page):
+    return annexure_annotations_to_draw(storage.get_page_annotations(doc_id, page), "blackouts")
+
+
+class AiHelpers:
+    part_of_run = staticmethod(_part_of_run)
+
+    @staticmethod
+    def page_count(doc_id):
+        return _page_count(doc_id, "pdf")[0]
+
+    @staticmethod
+    def page_runs(doc_id, page):
+        return _pdfium_page_text(doc_id, page, _ai_blackouts(doc_id, page))
+
+    @staticmethod
+    def page_png(doc_id, page, width, clip, marks):
+        with storage.open_document_pdf(doc_id) as f:
+            png = _render_region_png(f, page, lambda w: width / w, _ai_blackouts(doc_id, page) + marks, clip=clip,
+                                     load_bytes=lambda: storage.get_document_pdf_bytes(doc_id), doc_id=doc_id,
+                                     max_pixels=2_500_000)
+        if png is None:
+            raise DocumentError("Page out of range", 404)
+        return png
+
+    @staticmethod
+    def ocr_label():
+        return ocr.get_engine().label if ocr.get_engine().available() else ""
+
+    @staticmethod
+    def ocr_notice():
+        return ocr.get_engine().notice
+
+
+ai_web.init(app, AiHelpers)
 
 
 if __name__ == "__main__":

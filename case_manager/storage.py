@@ -3688,3 +3688,85 @@ def list_cause_activity(cause_id: str, page: int = 1, tz: str = "Asia/Kolkata") 
             "actor": actor, "detail": r["detail"],
         })
     return {"days": [{"date": d.isoformat(), "entries": by_day[d]} for d in days], "page": page, "pages": pages}
+
+
+# ---------------------------------------------------------------------------
+# AI workspace jobs (db/migrations/069): a row for the job's state, and its content in an encrypted file in the
+# folder of the workspace's owner.
+# ---------------------------------------------------------------------------
+
+def cause_owner_dir(cause_id: str, fallback_user_id: int) -> str:
+    with _cursor() as cur:
+        return _cause_owner_dir(cur, ("cause", cause_id), fallback_user_id)
+
+
+def _ai_job_key(storage_owner: str, job_id: str) -> str:
+    return f"storage/{storage_owner}/ai/{job_id}.json"
+
+
+def is_ai_user(user_id: int) -> bool:
+    with _cursor() as cur:
+        cur.execute("SELECT ai_user FROM users WHERE id = %s", (user_id,))
+        row = cur.fetchone()
+    return bool(row and row["ai_user"])
+
+
+def ai_job_create(job_id: str, user_id: int, storage_owner: str, content: dict) -> None:
+    get_storage_backend().write_bytes(_ai_job_key(storage_owner, job_id), json.dumps(content).encode("utf-8"))
+    with _cursor() as cur:
+        cur.execute("INSERT INTO ai_jobs (id, user_id, storage_owner, state) VALUES (%s, %s, %s, 'queued')",
+                    (job_id, user_id, storage_owner))
+
+
+def ai_job_row(job_id: str) -> dict | None:
+    with _cursor() as cur:
+        cur.execute("SELECT * FROM ai_jobs WHERE id = %s", (job_id,))
+        row = cur.fetchone()
+    return dict(row) if row else None
+
+
+def ai_job_rows(user_id: int, limit: int = 30) -> list[dict]:
+    with _cursor() as cur:
+        cur.execute("SELECT * FROM ai_jobs WHERE user_id = %s ORDER BY created_at DESC LIMIT %s", (user_id, limit))
+        return [dict(r) for r in cur.fetchall()]
+
+
+def ai_job_content(row: dict) -> dict:
+    return json.loads(get_storage_backend().read_bytes(_ai_job_key(row["storage_owner"], row["id"])))
+
+
+def ai_job_save_content(row: dict, content: dict) -> None:
+    get_storage_backend().write_bytes(_ai_job_key(row["storage_owner"], row["id"]), json.dumps(content).encode("utf-8"))
+
+
+def ai_job_set_state(job_id: str, state: str, resume_at: datetime | None = None, only_from: tuple = ()) -> bool:
+    """Moves the job to `state`; with `only_from`, only if it is in one of those states. Whether it moved."""
+    sql = "UPDATE ai_jobs SET state = %s, resume_at = %s, updated_at = now() WHERE id = %s"
+    params = [state, resume_at, job_id]
+    if only_from:
+        sql += " AND state = ANY(%s)"
+        params.append(list(only_from))
+    with _cursor() as cur:
+        cur.execute(sql, params)
+        return cur.rowcount > 0
+
+
+def ai_job_next_due() -> dict | None:
+    """The oldest job that can be run now: queued, or paused until a time that has come."""
+    with _cursor() as cur:
+        cur.execute("SELECT * FROM ai_jobs WHERE state = 'queued' OR (state = 'paused' AND resume_at <= now()) "
+                    "ORDER BY created_at LIMIT 1")
+        row = cur.fetchone()
+    return dict(row) if row else None
+
+
+def ai_jobs_requeue_interrupted() -> None:
+    """After a restart: what was running when the process ended goes back in the queue."""
+    with _cursor() as cur:
+        cur.execute("UPDATE ai_jobs SET state = 'queued', updated_at = now() WHERE state = 'running'")
+
+
+def ai_job_delete(row: dict) -> None:
+    with _cursor() as cur:
+        cur.execute("DELETE FROM ai_jobs WHERE id = %s", (row["id"],))
+    get_storage_backend().delete(_ai_job_key(row["storage_owner"], row["id"]))

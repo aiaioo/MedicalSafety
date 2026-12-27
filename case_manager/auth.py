@@ -45,6 +45,8 @@ PUBLIC_ENDPOINTS = {
     "auth.signin", "auth.signup", "auth.unlock", "static",
     # Open while the site is locked waiting for the encryption key -- see key_gate.py.
     "key_gate.encryption_key", "key_gate.healthz",
+    # The AI workspace's MCP endpoint: no sign-in, but only from this machine and with a run's token (ai_web.mcp).
+    "ai.mcp",
     # Emailed links are opened in whatever browser the person reads mail in.
     "auth.verify_email", "auth.forgot_password", "auth.reset_password",
     # "index" itself redirects a signed-out visitor to public_view (see

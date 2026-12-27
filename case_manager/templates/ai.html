@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI workspace</title>
+<link rel="icon" href="{{ url_for('static', filename='favicon.png') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<style>
+  .ai-box { background: white; border: 1px solid #d5dae3; border-radius: 8px; padding: 14px 18px; margin-bottom: 16px; }
+  .ai-box h2 { font-size: 15px; font-weight: 600; margin: 0 0 10px; }
+  .ai-row { display: flex; align-items: baseline; gap: 8px; margin: 5px 0; flex-wrap: wrap; }
+  .ai-sections { margin-left: 26px; }
+  .ai-box textarea { width: 100%; box-sizing: border-box; min-height: 80px; font: inherit; padding: 8px; }
+  .ai-box select { font: inherit; max-width: 100%; }
+  .ai-meta { color: #6b7385; font-size: 12px; }
+  .ai-events { color: #6b7385; font-size: 12px; margin: 8px 0; padding-left: 18px; }
+  .ai-answer { line-height: 1.5; }
+  .ai-answer table { border-collapse: collapse; margin: 8px 0; }
+  .ai-answer th, .ai-answer td { border: 1px solid #d5dae3; padding: 4px 8px; text-align: left; vertical-align: top; }
+  .ai-cite { border-left: 3px solid #e0a800; padding-left: 10px; margin: 10px 0; }
+  .ai-cite img { max-width: 100%; border: 1px solid #d5dae3; display: block; margin-top: 4px; }
+  .ai-ask { background: #fff8e1; border-radius: 6px; padding: 10px; margin: 8px 0; }
+  .error-message { color: #b00020; }
+</style>
+</head>
+<body>
+<header class="docbar" style="position: relative;">
+  {% include "_home_nav.html" %}
+  <div class="docbar-center"><span class="doc-name doc-name-static">AI workspace</span></div>
+</header>
+
+<div class="container">
+  <p class="error-message" id="problem" role="alert" hidden></p>
+
+  <section class="ai-box">
+    <h2>Ask about a case</h2>
+    <div class="ai-row"><label for="scope">Cause or case</label> <select id="scope"></select></div>
+    <div class="ai-row"><label><input type="checkbox" id="selectAll"> Select all</label></div>
+    <h2>Documents</h2>
+    <div id="documents"></div>
+    <h2>Reports</h2>
+    <div id="reports"></div>
+  </section>
+
+  <section class="ai-box">
+    <textarea id="question" maxlength="8000" placeholder="Your question about this case" aria-label="Your question"></textarea>
+    <div class="ai-row">
+      <label>Model <select id="model"><option value="sonnet">Sonnet</option><option value="opus">Opus (uses more of the limit)</option></select></label>
+      <button type="button" class="btn" id="ask">Ask Claude</button>
+    </div>
+    <p class="ai-meta">The pages Claude reads are sent to Anthropic. What is blacked out is not.</p>
+  </section>
+
+  <div id="jobs"></div>
+  <div style="height: 3rem;" aria-hidden="true"></div>
+</div>
+<script src="{{ url_for('static', filename='ai.js') }}"></script>
+</body>
+</html>

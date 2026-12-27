@@ -69,6 +69,26 @@ Certbot wrote; it is a record, not applied by deploy.sh). It must keep
 Case Plan) and the email sender from the domain the visitor used, and gets it
 from that header. `X-Forwarded-For`/`-Proto` pair with `TRUSTED_PROXY_HOPS=1`.
 
+## The AI workspace
+
+`/ai/` (accounts ticked "AI user") answers questions about a case with Claude Code, on the Claude subscription it is
+signed in with. That is for testing with your own accounts and made-up or anonymised cases: before other people use
+it, give it an API key (Anthropic's terms don't allow serving other people from a personal subscription).
+
+- The web app never starts Claude itself. `case-ai-runner` (`ai_runner/runner.py`) does, as the user `case-ai`, which
+  can read none of the app's files. Claude gets no built-in tools: only the web app's page-reading ones, over
+  `127.0.0.1` with a token for that run, with blacked-out parts removed.
+- One job runs at a time. Jobs are kept encrypted in `storage/<owner of the workspace>/ai/`. No Claude session is saved.
+- A job pauses when 90% of a usage allowance is gone (`CASE_AI_USAGE_CEILING` in the web app's environment) and
+  resumes after the reset. A restart locks the site, so jobs carry on once the encryption key is entered.
+
+Set up once, and again after a change to `ai_runner/` or the service file (a deploy doesn't do it):
+
+```bash
+sudo deploy/setup-ai.sh /home/<you>/.local/bin/claude     # from /opt/case_manager
+sudo -u case-ai env HOME=/var/lib/case-ai CLAUDE_CONFIG_DIR=/var/lib/case-ai/claude /opt/case-ai/claude auth login
+```
+
 ## Memory use
 
 The app logs the memory its process is using (`memlog.py`): a line after each request, and a sample whenever the total moves by 50 MB (and every 10 minutes).

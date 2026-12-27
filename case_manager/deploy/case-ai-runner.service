@@ -1,0 +1,33 @@
+# Starts Claude Code for the AI workspace (ai_runner/runner.py), as its own user. Installed by deploy/setup-ai.sh.
+[Unit]
+Description=case_manager AI runner (Claude Code)
+After=network.target
+
+[Service]
+User=case-ai
+Group=case-ai
+Environment=HOME=/var/lib/case-ai CLAUDE_CONFIG_DIR=/var/lib/case-ai/claude PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 /opt/case-ai/runner.py
+Restart=on-failure
+RestartSec=5
+RuntimeDirectory=case-ai
+RuntimeDirectoryMode=0755
+StateDirectory=case-ai
+StateDirectoryMode=0700
+
+# The droplet is small: Claude is the first thing to go if memory runs out, and never the site.
+MemoryHigh=350M
+MemoryMax=450M
+MemorySwapMax=500M
+OOMScoreAdjust=800
+Nice=5
+
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+InaccessiblePaths=-/opt/case_manager -/opt/case_progress_crawler -/etc/case-manager -/var/backups/case-manager
+
+[Install]
+WantedBy=multi-user.target
