@@ -2091,6 +2091,14 @@
     ocrBtn.disabled = ocrMenuBtn.disabled = disabled;
   }
 
+  const noTextTitle = "This document has no text to show";
+  const textLayerTitle = textLayerBtn.title;
+
+  function setHasText(hasText) {
+    textLayerBtn.disabled = !hasText;
+    textLayerBtn.title = hasText ? textLayerTitle : noTextTitle;
+  }
+
   // Shows the OCR button if pages are only pictures, and the search box if there is text to search.
   async function checkOcr(wasRunning) {
     let info;
@@ -2100,9 +2108,11 @@
       info = await res.json();
     } catch (e) {
       if (wasRunning) setTimeout(() => checkOcr(true), 5000); // a passing network fault
+      else setHasText(true); // not known: leave the button usable
       return;
     }
     searchGroup.hidden = !info.has_text;
+    setHasText(info.has_text);
     ocrBtn.hidden = !info.missing;
     if (info.state === "running") {
       setOcrDisabled(true);
@@ -2125,10 +2135,20 @@
     }
   }
 
+  const ocrModal = document.getElementById("ocrModal");
+  ocrModal.addEventListener("keydown", (e) => e.stopPropagation()); // Delete and the like are not for the page behind
+
+  // Resolves to true if the user chooses to proceed; Cancel and Escape do not.
+  function confirmOcr() {
+    ocrModal.returnValue = "";
+    ocrModal.showModal();
+    return new Promise((resolve) => {
+      ocrModal.addEventListener("close", () => resolve(ocrModal.returnValue === "proceed"), { once: true });
+    });
+  }
+
   async function startOcr() {
-    if (!window.confirm(`${ocrBtn.dataset.notice}\n\n` +
-        "The stored PDF will be replaced by a copy with the text added. Annotations and snippets are kept, and so is " +
-        "the original (File > Download pre-OCR original).\n\nDo you want to proceed?")) return;
+    if (!(await confirmOcr())) return;
     setOcrDisabled(true);
     showOcrProgress({ message: "Starting…", seconds: 0 });
     try {

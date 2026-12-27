@@ -579,6 +579,8 @@ a.tag:hover { background: #d7deec; }
 .modal { background: white; border-radius: 8px; padding: 22px 24px; width: 420px; max-width: 90vw;
   box-shadow: 0 8px 30px rgba(0,0,0,0.28); }
 .modal h3 { margin-top: 0; }
+dialog.modal { border: 0; box-sizing: border-box; font-size: 14px; }
+dialog.modal::backdrop { background: rgba(20,22,30,0.4); }
 .modal-field { display: block; margin: 14px 0; font-size: 13px; color: #46536b; }
 .modal-field input, .modal-field select, .modal-field textarea {
   display: block; width: 100%; margin-top: 4px; padding: 8px 10px; font-size: 14px;

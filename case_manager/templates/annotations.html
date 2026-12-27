@@ -172,14 +172,14 @@
       <button type="button" id="zoomInBtn" title="Zoom in (Ctrl and plus, or pinch)" aria-label="Zoom in">+</button>
     </span>
     <span class="toolbar-sep"></span>
-    <button type="button" id="ocrBtn" hidden data-notice="{{ ocr_notice }}" {% if not can_split %}data-blocked="Only the owner can OCR this document"{% elif not ocr_label %}data-blocked="OCR isn't set up on this server"{% endif %} title="This document has pages that are only pictures: read them with OCR, so their text can be searched and copied">OCR&hellip;</button>
+    <button type="button" id="ocrBtn" hidden {% if not can_split %}data-blocked="Only the owner can OCR this document"{% elif not ocr_label %}data-blocked="OCR isn't set up on this server"{% endif %} title="This document has pages that are only pictures: read them with OCR, so their text can be searched and copied">OCR&hellip;</button>
     <span class="search-group" id="searchGroup" hidden>
       <input type="search" id="searchInput" placeholder="Search text" maxlength="200" aria-label="Search the text of this document" title="Press Enter to search; Enter again for the next match, Shift+Enter for the one before">
       <button type="button" id="searchPrevBtn" title="Previous match" aria-label="Previous match" disabled>&#8249;</button>
       <button type="button" id="searchNextBtn" title="Next match" aria-label="Next match" disabled>&#8250;</button>
       <span id="searchCount" class="hint"></span>
     </span>
-    <button type="button" id="textLayerBtn" aria-pressed="false" title="Show the text of a searchable (OCR) PDF over the page, under your annotations. With the Select tool you can then select and copy it">Show text</button>
+    <button type="button" id="textLayerBtn" aria-pressed="false" disabled title="Show the text of a searchable (OCR) PDF over the page, under your annotations. With the Select tool you can then select and copy it">Show text</button>
     <span class="toolbar-sep"></span>
     <button type="button" id="saveBtn" class="save-btn" title="Save annotations, title and description">Save</button>
     <button type="button" id="prevAnnBtn" hidden title="Select the previous annotation (by page, then oldest first)">&lt; Prev Annotation</button>
@@ -217,6 +217,17 @@
       </div>
     </div>
   </div>
+
+  <dialog class="modal" id="ocrModal" aria-labelledby="ocrModalTitle">
+    <h3 id="ocrModalTitle">Make searchable (OCR)</h3>
+    <p>{{ ocr_notice }}</p>
+    <p>The stored PDF will be replaced by a copy with the text added. Annotations and snippets are kept, and so is the original (File &gt; Download pre-OCR original).</p>
+    <p>Do you want to proceed?</p>
+    <form method="dialog" class="modal-actions">
+      <button value="">Cancel</button>
+      <button value="proceed">Proceed</button>
+    </form>
+  </dialog>
 
   <main class="viewer-layout">
     <div class="viewer-container" id="viewerContainer"></div>
