@@ -3,6 +3,7 @@ Claude that answers a question reads the case (only from this machine, with the 
 
 from __future__ import annotations
 
+import json
 import logging
 
 from flask import Blueprint, Response, g, jsonify, render_template, request
@@ -48,6 +49,7 @@ def init(app, helpers) -> None:
     ai_materials.pages = ai_materials.Pages(helpers.page_count, helpers.page_runs, helpers.page_png,
                                             helpers.part_of_run)
     ai_jobs.ocr_pages, ai_jobs.ocr_start = helpers.ocr_pages, helpers.ocr_start
+    ai_materials.writer, ai_materials.add_paper = helpers.write_report, helpers.add_paper
     app.register_blueprint(bp)
     ai_jobs.start()
 
@@ -127,8 +129,8 @@ def api_jobs():
                     "usage": storage.ai_usage(), "ceiling": ai_jobs.USAGE_CEILING})
 
 
-def _create():
-    data = request.get_json(silent=True) or {}
+def _question(data: dict) -> str:
+    """The question, if it may be asked now."""
     question = str(data.get("question", "")).strip()
     if not question or len(question) > MAX_QUESTION_CHARS:
         raise Refused(f"Write a question (up to {MAX_QUESTION_CHARS} characters).")
@@ -136,6 +138,12 @@ def _create():
         raise Refused("The AI runner isn't set up on this server.", 503)
     if sum(row["state"] in ai_jobs.ACTIVE for row in storage.ai_job_rows(g.user.id)) >= 5:
         raise Refused("You have five questions unfinished. Stop one, or wait for it to finish.", 429)
+    return question
+
+
+def _create():
+    data = request.get_json(silent=True) or {}
+    question = _question(data)
     cause = _cause(data.get("cause"))
     mine = {d["id"]: d for d in _material("source", storage.list_documents(g.user.id), cause["id"])}
     documents = []
@@ -158,7 +166,45 @@ def _create():
     model = "opus" if data.get("model") == "opus" else "sonnet"
     agreed = set(data.get("ocr") or [])  # the documents the user said may be sent to the OCR service
     ocr = [d["id"] for d in documents if d["id"] in agreed and _may_ocr(d["id"])]
-    return jsonify({"id": ai_jobs.create(g.user.id, owner, question, cause, documents, reports, model, ocr)}), 201
+    return jsonify({"id": ai_jobs.create(g.user.id, owner, question, cause, documents, reports, model, ocr,
+                                    _blackouts(documents), target=_app.report_target(cause["id"]))}), 201
+
+
+def _blackouts(documents: list) -> dict:
+    found = {d["id"]: _app.blackouts(d["id"]) for d in documents}
+    return {doc_id: pages for doc_id, pages in found.items() if pages}
+
+
+@bp.route("/api/job/<job_id>/follow-up", methods=["POST"])
+def api_follow_up(job_id):
+    return _follow(job_id, _question(request.get_json(silent=True) or {}))
+
+
+@bp.route("/api/job/<job_id>/report", methods=["POST"])
+def api_report(job_id):
+    return _follow(job_id, _question({"question": ai_jobs.REPORT_REQUEST}))
+
+
+def _follow(job_id: str, question: str):
+    """Another question on the same material, by someone who may still see all of it. Claude is given the earlier
+    exchange and its notes, so nothing may have been blacked out since they were made."""
+    row = _own_job(job_id)
+    content = storage.ai_job_content(row)
+    if row["state"] != "done" or not content["answer"]:
+        raise Refused("Only an answered question can be followed up.", 409)
+    documents, reports = content["documents"], content["reports"]
+    if not all(storage.get_role(g.user.id, "source", d["id"]) for d in documents) \
+            or not all(storage.get_role(g.user.id, "report", r["id"]) for r in reports):
+        raise Refused("You can no longer open everything this question used. Ask it as a new question.", 409)
+    blackouts = _blackouts(documents)
+    # compared as they come back from the job's file
+    if json.loads(json.dumps(blackouts)) != content.get("blackouts", {}):
+        raise Refused("What is blacked out in these documents has changed. Ask it as a new question.", 409)
+    new_id = ai_jobs.create(g.user.id, row["storage_owner"], question, content["scope"], documents, reports,
+                            content["model"], [], blackouts,
+                            content.get("history", []) + [ai_jobs.exchange(content)], content["notes"],
+                            target=_app.report_target(content["scope"]["id"]))
+    return jsonify({"id": new_id}), 201
 
 
 def _summary(row: dict, content: dict) -> dict:
@@ -169,6 +215,8 @@ def _summary(row: dict, content: dict) -> dict:
             {k: c[k] for k in ("n", "doc_id", "title", "page", "quote", "checked")} for c in answer["citations"]]}
     return {"id": row["id"], "state": row["state"], "question": content["question"],
             "cause": content["scope"].get("title"), "model": content["model"],
+            "report": content.get("report"),
+            "follows": content["history"][-1]["question"] if content.get("history") else None,
             "created_at": row["created_at"].isoformat(),
             "resume_at": row["resume_at"].isoformat() if row["resume_at"] else None,
             "events": content["events"][-12:], "asking": content["asking"], "answer": answer,
@@ -259,7 +307,7 @@ def mcp():
     if method == "ping":
         return reply(result={})
     if method == "tools/list":
-        return reply(result={"tools": ai_materials.TOOLS})
+        return reply(result={"tools": ai_materials.tools_for(job_id)})
     if method == "tools/call":
         try:
             blocks, failed = ai_materials.call(job_id, params.get("name"), params.get("arguments"))

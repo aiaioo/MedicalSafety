@@ -1260,8 +1260,10 @@
 
     controller.undo = function () {
       if (!state.annotations.length) return;
-      state.annotations.pop();
-      const snippetId = state.annotationSnippetIds.pop();
+      const own = state.annotations.findLastIndex((a) => !a.author || a.author === "you" || a.author === "unknown");
+      if (own < 0) return;
+      state.annotations.splice(own, 1);
+      const [snippetId] = state.annotationSnippetIds.splice(own, 1);
       if (selected && selected.controller === controller) selected = null;
       state.dirty = true;
       updateAnnotatedPagesBtn();
@@ -1372,13 +1374,50 @@
   const nextAnnBtn = document.getElementById("nextAnnBtn");
   let annNavKey = "";
 
+  const authorFilter = document.getElementById("annAuthorFilter");
+  const authorLabel = document.getElementById("annAuthor");
+  authorFilter.addEventListener("change", () => {
+    selected = null;
+    for (const [, controller] of mounted) controller.redraw();
+  });
+
+  // Who made an annotation; one drawn here and not yet saved is the user's own.
+  const authorOf = (a) => a.author || "you";
+  const stepped = (a) => !authorFilter.value || authorOf(a) === authorFilter.value;
+
   function annotatedPages() {
     const pages = [];
-    for (const [p, st] of pageState) if (st.annotations.length > 0) pages.push(p);
+    for (const [p, st] of pageState) if (st.annotations.some(stepped)) pages.push(p);
     return pages.sort((a, b) => a - b);
   }
 
+  // The list of authors (shown once someone else has annotated) and who made the selected annotation.
+  function updateAuthors() {
+    const authors = new Set();
+    for (const [, st] of pageState) for (const a of st.annotations) authors.add(authorOf(a));
+    const names = [...authors].sort();
+    const key = names.join("\n");
+    if (authorFilter.dataset.key !== key) {
+      const chosen = authorFilter.value;
+      authorFilter.dataset.key = key;
+      authorFilter.replaceChildren(new Option("Annotations by anyone", ""), ...names.map((n) => new Option("By " + n, n)));
+      authorFilter.value = names.includes(chosen) ? chosen : "";
+    }
+    authorFilter.hidden = !names.some((n) => n !== "you");
+    const a = selected && selected.controller.state.annotations[selected.index];
+    let text = "";
+    if (a) {
+      const when = (t) => (t ? " on " + new Date(t).toLocaleString() : "");
+      text = a.by === undefined && a.author === "unknown" ? "Author not recorded (made before this was kept)"
+        : "By " + authorOf(a) + when(a.at);
+      if (a.editor) text += ", changed by " + a.editor + when(a.editedAt);
+      if (a.by === "ai" && a.note) text += ": “" + a.note + "”";
+    }
+    if (authorLabel.textContent !== text) authorLabel.textContent = text;
+  }
+
   function updateAnnNavButtons() {
+    updateAuthors();
     const any = annotatedPages().length > 0;
     const key = !any ? "none" : selected ? "sel" : "first";
     if (key === annNavKey) return;
@@ -1429,6 +1468,7 @@
   }
 
   function stepAnnotation(dir) {
+    if (authorFilter.value) return stepAuthor(dir);
     const pages = annotatedPages();
     if (!pages.length) return;
     let pi, idx;
@@ -1445,6 +1485,24 @@
     }
     selectAnnotation(pages[pi], idx);
   }
+  // Prev / Next among the chosen author's annotations.
+  function stepAuthor(dir) {
+    const all = [];
+    for (const p of annotatedPages()) {
+      getState(p).annotations.forEach((a, i) => { if (stepped(a)) all.push([p, i]); });
+    }
+    if (!all.length) return;
+    let at = dir > 0 ? 0 : all.length - 1;
+    if (selected) {
+      const here = [selected.controller.pageNum, selected.index];
+      const after = ([p, i]) => p > here[0] || (p === here[0] && i > here[1]);
+      const before = ([p, i]) => p < here[0] || (p === here[0] && i < here[1]);
+      at = dir > 0 ? all.findIndex(after) : all.findLastIndex(before);
+      if (at < 0) at = dir > 0 ? 0 : all.length - 1;
+    }
+    selectAnnotation(...all[at]);
+  }
+
   prevAnnBtn.addEventListener("click", () => stepAnnotation(selected ? -1 : 1)); // unselected: "First"
   nextAnnBtn.addEventListener("click", () => stepAnnotation(selected ? 1 : -1)); // unselected: "Last"
 
@@ -1917,6 +1975,7 @@
         if (!Number.isFinite(p)) continue;
         const state = getState(p);
         state.annotations = Array.isArray(anns) ? anns : [];
+        state.base = copyOf(state.annotations);
         state.annotationSnippetIds = state.annotations.map(() => null);
         state.dirty = false;
       }
@@ -1937,20 +1996,93 @@
     }
   }
 
-  async function saveOnePage(pageNum) {
+  // Several tabs, people or the AI may be annotating one page. Each save says what this tab last had from the server
+  // (`base`), so that the server applies only what was done here; what it sends back is then taken on.
+  const copyOf = (value) => JSON.parse(JSON.stringify(value));
+  const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("");
+  let saveCount = 0;
+
+  const busy = (pageNum) => {
+    const c = mounted.get(pageNum);
+    return !!c && !!(c.editing || c.drawing || c.drag);
+  };
+
+  // Makes the page's annotations those the server has, keeping the objects this tab already holds.
+  function takeOn(pageNum, list) {
     const state = getState(pageNum);
+    const held = new Map(state.annotations.map((a, i) => [a.aid, [a, state.annotationSnippetIds[i]]]));
+    const chosen = selected && selected.controller.pageNum === pageNum ? state.annotations[selected.index] : null;
+    const snippetIds = [];
+    state.annotations = list.map((theirs) => {
+      const [a, snippetId] = held.get(theirs.aid) || [{}, null];
+      for (const k of Object.keys(a)) delete a[k];
+      snippetIds.push(snippetId);
+      return Object.assign(a, copyOf(theirs));
+    });
+    state.annotationSnippetIds = snippetIds;
+    state.base = copyOf(list);
+    if (chosen) {
+      const index = state.annotations.indexOf(chosen);
+      selected = index < 0 ? null : { controller: selected.controller, index };
+    }
+    mounted.get(pageNum)?.redraw();
+    updateAnnotatedPagesBtn();
+    updateAnnNavButtons();
+  }
+
+  // One save of a page at a time, each building on the last.
+  function saveOnePage(pageNum) {
+    const state = getState(pageNum);
+    const next = (state.saving || Promise.resolve()).catch(() => {}).then(() => sendPage(pageNum));
+    state.saving = next;
+    return next;
+  }
+
+  async function sendPage(pageNum) {
+    const state = getState(pageNum);
+    for (const a of state.annotations) if (!a.aid) a.aid = newId();
+    const sent = copyOf(state.annotations);
     const url = annotationsUrlBase.replace("__PAGE__", pageNum);
     const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ annotations: state.annotations }),
+      body: JSON.stringify({ annotations: sent, base: state.base || [] }),
     });
     if (!res.ok) throw new Error(await res.text());
-    state.dirty = false;
     const saved = await res.json();
+    saveCount++;
+    const unchanged = JSON.stringify(state.annotations) === JSON.stringify(sent);
+    if (unchanged) state.dirty = false;
+    if (unchanged && !busy(pageNum)) takeOn(pageNum, saved.annotations);
+    else state.base = sent; // more is being done: it goes with the next save
     relabelDocOption({ annotated: saved.annotated });
     return saved.snippets_refreshed || 0;
   }
+
+  // Coming back to the tab, show what was done elsewhere meanwhile.
+  async function refreshAnnotations() {
+    if (document.hidden) return;
+    const before = saveCount;
+    try {
+      const res = await fetch(annotationsAllUrl);
+      if (!res.ok) return;
+      const data = await res.json();
+      if (saveCount !== before) return; // saved meanwhile: what was fetched may be older
+      let changed = false;
+      for (const p of new Set([...Object.keys(data).map(Number), ...pageState.keys()])) {
+        const state = getState(p);
+        const list = data[p] || [];
+        if (state.dirty || busy(p) || JSON.stringify(state.base || []) === JSON.stringify(list)) continue;
+        takeOn(p, list);
+        changed = true;
+      }
+      if (changed) await loadAllSnippets();
+    } catch (e) {
+      console.error(e);
+    }
+  }
+  document.addEventListener("visibilitychange", refreshAnnotations);
+  window.addEventListener("focus", refreshAnnotations);
 
   const descInput = document.getElementById("descInput");
   descInput.addEventListener("change", async () => {

@@ -82,7 +82,9 @@
   .ai-dialog h2 { font-size: 16px; margin: 0 0 8px; }
   .ai-dialog p { white-space: pre-line; font-size: 13px; line-height: 1.5; }
   .ai-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
-  .ai-job-foot { display: flex; justify-content: flex-end; margin-top: 12px; }
+  .ai-follow { margin-top: 12px; }
+  .ai-follow textarea { min-height: 64px; margin-bottom: 8px; }
+  .ai-job-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 </style>
 </head>
 <body>
@@ -121,7 +123,7 @@
     <div class="ai-usage" id="usage" hidden></div>
     <p class="ai-muted ai-privacy">
       <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>
-      <span>The pages Claude reads are sent to Anthropic. Blacked-out information will not be visible to the AI vendor.</span>
+      <span>The pages Claude reads are sent to Anthropic, and its search words to PubMed and web search. Blacked-out information will not be visible to the AI vendor.</span>
     </p>
   </section>
 

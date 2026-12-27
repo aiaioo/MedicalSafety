@@ -5,7 +5,8 @@ The web app connects to a Unix socket and sends one line of JSON: {"prompt", "sy
 "mcp_url", "mcp_token"}. The reply is Claude Code's stream-json output, a line at a time, then
 {"type": "runner_exit", "code": ..., "stderr": ...}. Closing the connection stops the run. One run at a time.
 
-The command line is fixed here: the caller cannot give Claude any tool but the ones the web app serves over MCP.
+The command line is fixed here: the caller cannot give Claude any tool but the ones the web app serves over MCP, and
+web search. It has nothing that reads or writes files, runs commands or opens a web address.
 Standard library only.
 """
 
@@ -34,7 +35,8 @@ _busy = threading.Lock()
 
 def command(job: dict, mcp_config: str) -> list[str]:
     return [CLAUDE, "-p", "--output-format", "stream-json", "--verbose", "--model", job["model"],
-            "--tools", "", "--strict-mcp-config", "--mcp-config", mcp_config, "--allowedTools", "mcp__case",
+            "--tools", "WebSearch", "--strict-mcp-config", "--mcp-config", mcp_config,
+            "--allowedTools", "mcp__case", "WebSearch",
             "--permission-mode", "dontAsk", "--setting-sources", "", "--no-session-persistence",
             "--disable-slash-commands", "--system-prompt", job["system"]]
 

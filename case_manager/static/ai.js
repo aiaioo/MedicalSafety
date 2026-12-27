@@ -164,6 +164,20 @@
   // -- answers -------------------------------------------------------------------------------------------------------
 
   // Enough Markdown for an answer: headings, lists, bold and paragraphs, built as text nodes (never as HTML).
+  // Links are made only to the literature sites.
+  var SITE = 'https://(?:(?:[a-z0-9-]+\\.)*(?:gov\\.in|nic\\.in|ncbi\\.nlm\\.nih\\.gov|who\\.int|nice\\.org\\.uk)|doi\\.org|' +
+    '(?:www\\.)?(?:indiankanoon\\.org|livelaw\\.in|barandbench\\.com|casemine\\.com|latestlaws\\.com|scconline\\.com|medicaldialogues\\.in|taxguru\\.in))/[^\\s)\\]>]*[^\\s)\\]>.,;:]';
+  var LINK = new RegExp('(\\[[^\\]]+\\]\\(' + SITE + '\\)|' + SITE + ')');
+  function linked(into, text) {
+    text.split(LINK).forEach(function (part, i) {
+      if (!part) return;
+      if (!(i % 2)) return into.appendChild(document.createTextNode(part));
+      var named = part.match(/^\[([^\]]+)\]\((.*)\)$/);
+      into.appendChild(el('a', { href: named ? named[2] : part, target: '_blank', rel: 'noopener noreferrer',
+                                 text: named ? named[1] : part }));
+    });
+  }
+
   function markdown(text, onRef) {
     var box = el('div', { 'class': 'ai-answer' });
     var list = null;
@@ -175,7 +189,8 @@
             into.appendChild(el('button', { type: 'button', 'class': 'ai-ref', text: piece, 'aria-label': 'Source ' + piece,
                                             onclick: function () { onRef(Number(piece)); } }));
           } else {
-            into.appendChild(document.createTextNode(j % 2 ? '[' + piece + ']' : piece));
+            if (j % 2) into.appendChild(document.createTextNode('[' + piece + ']'));
+            else linked(into, piece);
           }
         });
       });
@@ -248,6 +263,7 @@
                                              el('span', { 'class': 'ai-state ' + job.state, text: STATES[job.state] })]),
       el('div', { 'class': 'ai-muted', text: about })
     ];
+    if (job.follows) children.push(el('div', { 'class': 'ai-exchange ai-muted', text: 'Follow-up to: ' + job.follows }));
     if (job.state === 'paused' && job.resume_at) {
       children.push(el('div', { 'class': 'ai-exchange', text: 'Carries on after ' + new Date(job.resume_at).toLocaleString() + '.' }));
     }
@@ -277,7 +293,49 @@
       children.push(markdown(job.answer.text, sources && sources.show));
       if (sources) children.push(sources.node);
     }
+    if (job.report) {
+      children.push(el('p', null, [el('a', { 'class': 'btn', href: '/reports?report=' + job.report.id, target: '_blank',
+                                              text: 'Open the report: ' + job.report.name })]));
+    }
+    var follow = null, write = null;
+    if (job.state === 'done' && job.answer && !job.report) {
+      write = el('button', { type: 'button', 'class': 'btn', text: 'Write a report',
+                             title: 'A report on this and the questions before it, quoting the documents and highlighting what it quotes',
+                             onclick: function () {
+        write.disabled = true;
+        problem('');
+        call('/ai/api/job/' + job.id + '/report', { method: 'POST', body: {} }).then(function () {
+          refresh();
+          $('jobs').scrollIntoView({ behavior: 'smooth' });
+        }).catch(function (e) { write.disabled = false; problem(e.message); $('problem').scrollIntoView({ block: 'center' }); });
+      } });
+    }
+    if (job.state === 'done' && job.answer) {
+      var more = el('textarea', { maxlength: '8000', 'aria-label': 'Your follow-up question',
+                                  placeholder: 'Ask more about this answer, using the same material' });
+      var send = el('button', { type: 'button', 'class': 'ai-primary', text: 'Ask', onclick: function () {
+        if (!more.value.trim()) return;
+        send.disabled = true;
+        problem('');
+        call('/ai/api/job/' + job.id + '/follow-up', { method: 'POST', body: { question: more.value } }).then(function () {
+          more.value = '';
+          form.hidden = true;
+          refresh();
+          $('jobs').scrollIntoView({ behavior: 'smooth' });
+        }).catch(function (e) { complaint.textContent = e.message; }).then(function () { send.disabled = false; });
+      } });
+      var complaint = el('p', { 'class': 'ai-muted', role: 'alert' });
+      var form = el('div', { 'class': 'ai-follow' }, [more, send, complaint]);
+      form.hidden = true;
+      children.push(form);
+      follow = el('button', { type: 'button', 'class': 'btn', text: 'Ask a follow-up', onclick: function () {
+        form.hidden = !form.hidden;
+        if (!form.hidden) more.focus();
+      } });
+    }
     children.push(el('div', { 'class': 'ai-job-foot' }, [
+      write,
+      follow,
       el('button', { type: 'button', 'class': 'btn', text: active ? 'Stop' : 'Delete', onclick: function () {
         if (!active && !window.confirm('Delete this question and its answer?')) return;
         call('/ai/api/job/' + job.id + (active ? '/stop' : ''), { method: active ? 'POST' : 'DELETE' })

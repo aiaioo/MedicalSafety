@@ -76,8 +76,10 @@ signed in with. That is for testing with your own accounts and made-up or anonym
 it, give it an API key (Anthropic's terms don't allow serving other people from a personal subscription).
 
 - The web app never starts Claude itself. `case-ai-runner` (`ai_runner/runner.py`) does, as the user `case-ai`, which
-  can read none of the app's files. Claude gets no built-in tools: only the web app's page-reading ones, over
-  `127.0.0.1` with a token for that run, with blacked-out parts removed.
+  can read none of the app's files. Claude gets one built-in tool, web search, and the web app's own, over `127.0.0.1`
+  with a token for that run: they read the case (blacked-out parts removed), search PubMed, save open-access PDFs from
+  NCBI's PMC dataset into the cause's documents, and write reports. Search words leave the server.
+- After changing `ai_runner/runner.py` or the service file, run `deploy/setup-ai.sh` again (deploy.sh doesn't).
 - Selected scans the asker owns, never OCR'd before, are OCR'd first, after the asker agrees (it sends them to the OCR
   service). The causes offered are those of the workspace picked on the home page.
 - One job runs at a time. Jobs are kept encrypted in `storage/<owner of the workspace>/ai/`. No Claude session is saved.

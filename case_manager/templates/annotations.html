@@ -186,8 +186,10 @@
     <button type="button" id="blocksBtn" hidden aria-pressed="false" title="Show the text in blocks over the page, under your annotations. Click a block, or Tab through them, to bring it to the front">Show blocks</button>
     <span class="toolbar-sep"></span>
     <button type="button" id="saveBtn" class="save-btn" title="Save annotations, title and description">Save</button>
+    <select id="annAuthorFilter" hidden aria-label="Whose annotations to step through" title="Step through only one author's annotations with Prev and Next"></select>
     <button type="button" id="prevAnnBtn" hidden title="Select the previous annotation (by page, then oldest first)">&lt; Prev Annotation</button>
     <button type="button" id="nextAnnBtn" hidden title="Select the next annotation (by page, then oldest first)">Next Annotation &gt;</button>
+    <span id="annAuthor" class="hint" aria-live="polite"></span>
     <span id="statusMsg" class="status-msg" style="margin-left: 0;"></span>
     <span id="modeHint" class="hint"></span>
     <span id="ocrProgress" class="load-progress" hidden><progress id="ocrProgressBar"></progress> <span id="ocrProgressText"></span></span>

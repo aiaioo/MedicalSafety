@@ -40,6 +40,8 @@ import restart_notice
 import mailer
 import memlog
 import memtrim
+import ai_materials
+import ai_report
 import ai_web
 import ocr
 import ocr_job
@@ -1442,6 +1444,108 @@ def sanitize_annotations(raw, max_count=500, max_points=2000):
             if item.get("rot") in (90, 180, 270):
                 clean["rot"] = int(item["rot"])
             out.append(clean)
+    return out
+
+
+# Who made an annotation, kept with it. Only the server writes these: a save can't claim another author.
+ANNOTATION_META = ("aid", "by", "at", "editedBy", "editedAt", "askedBy", "note")
+
+
+def _annotation_shape(annotation):
+    """What an annotation draws, to tell whether a save changed it."""
+    clean = sanitize_annotations([annotation])
+    return json.dumps(clean[0] if clean else None, sort_keys=True)
+
+
+def _annotation_id(annotation):
+    return annotation.get("aid") or "old-" + hashlib.sha1(_annotation_shape(annotation).encode()).hexdigest()[:16]
+
+
+# One change to a page's stored annotations at a time (the app is one process): each is read, merged and written.
+annotations_lock = threading.RLock()
+
+
+def merge_annotations(base, mine, theirs):
+    """A save from a tab that may be out of date. `base` is what the tab last had from the server, `mine` what it has
+    now, `theirs` what is stored. The tab's additions, changes and deletions are applied to what is stored; what was
+    added or changed elsewhere meanwhile stays."""
+    base = {_annotation_id(a): _annotation_shape(a) for a in base if isinstance(a, dict)}
+    mine = [a for a in mine if isinstance(a, dict)]
+    stored = {_annotation_id(a) for a in theirs}
+    ours = {_annotation_id(a): a for a in mine}
+
+    def changed(annotation):
+        return base.get(_annotation_id(annotation)) != _annotation_shape(annotation)
+
+    out = []
+    for a in theirs:
+        key = _annotation_id(a)
+        if key in ours:
+            out.append(ours[key] if changed(ours[key]) else a)
+        elif changed(a):  # added or changed since the tab loaded it, so not something it deleted
+            out.append(a)
+    # Not stored: new here, or deleted elsewhere (which stands unless the tab has changed it).
+    return out + [a for a in mine if _annotation_id(a) not in stored and changed(a)]
+
+
+def stamp_annotations(old, new, me):
+    """`new`, a save of a page whose stored annotations are `old`, with each one's authorship: kept for those already
+    there (noting who changed one), and `me` for the rest."""
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    items = [a for a in new if isinstance(a, dict)]
+    by_id = {}
+    for a in old:
+        by_id.setdefault(_annotation_id(a), []).append(a)
+    matched = [by_id[a["aid"]].pop() if isinstance(a.get("aid"), str) and by_id.get(a["aid"]) else None for a in items]
+    left = {}
+    for rest in by_id.values():
+        for a in rest:
+            left.setdefault(_annotation_shape(a), []).append(a)
+    out = []
+    for annotation, was in zip(items, matched):
+        shape = _annotation_shape(annotation)
+        if was is None and left.get(shape):
+            was = left[shape].pop()
+        body = {k: v for k, v in annotation.items() if k not in ANNOTATION_META + ("author", "editor")}
+        if was is None:
+            meta = {"by": me, "at": now}
+            aid = annotation.get("aid")  # the tab's own name for it, so that its next save knows it again
+            if isinstance(aid, str) and re.fullmatch(r"[0-9a-f]{16,32}", aid) and aid not in by_id:
+                meta["aid"] = aid
+            meta.setdefault("aid", uuid.uuid4().hex[:16])
+        else:
+            meta = {k: was[k] for k in ANNOTATION_META if k in was}
+            meta["aid"] = _annotation_id(was)
+            if shape != _annotation_shape(was):
+                meta.update(editedBy=me, editedAt=now)
+        out.append({**body, **meta})
+    return out
+
+
+def annotations_with_authors(doc_id, annotations):
+    """`annotations` with "author" (and "editor") in words. Other people are named to those who can edit the
+    document; a viewer or a Share link sees only that someone else made it."""
+    ids = {a.get(k) for a in annotations for k in ("by", "editedBy", "askedBy")}
+    named = not g.user.is_guest and has_role("source", doc_id, "editor")
+    names = storage.user_names([i for i in ids if isinstance(i, int)]) if named else {}
+
+    def who(value):
+        if value == "ai":
+            return "AI"
+        if value == "guest":
+            return "someone using a Share link"
+        if value is None:
+            return "unknown"
+        if not g.user.is_guest and value == g.user.id:
+            return "you"
+        return names.get(value, "a collaborator")
+
+    out = []
+    for a in annotations:
+        shown = {**a, "aid": _annotation_id(a), "author": who(a.get("by"))}
+        if a.get("editedBy") is not None:
+            shown["editor"] = who(a["editedBy"])
+        out.append(shown)
     return out
 
 
@@ -4512,7 +4616,8 @@ def api_all_annotations(doc_id):
     check_doc_id(doc_id)
     normalize_type(request.args.get("type", "pdf"))
     require_role("source", doc_id)
-    return jsonify(storage.get_all_annotations(doc_id))
+    return jsonify({page: annotations_with_authors(doc_id, anns)
+                    for page, anns in storage.get_all_annotations(doc_id).items()})
 
 
 @app.route("/api/doc/<doc_id>/annotations/<int:page>", methods=["GET", "POST"])
@@ -4523,18 +4628,24 @@ def api_annotations(doc_id, page):
     require_role("source", doc_id, "viewer" if request.method == "GET" else "editor")
 
     if request.method == "GET":
-        return jsonify(storage.get_page_annotations(doc_id, page))
+        return jsonify(annotations_with_authors(doc_id, storage.get_page_annotations(doc_id, page)))
 
     body = request.get_json(silent=True) or {}
     anns = body.get("annotations")
     if not isinstance(anns, list):
         raise DocumentError("Body must contain an 'annotations' list", 400)
 
-    storage.set_page_annotations(doc_id, page, anns)
+    with annotations_lock:
+        stored = storage.get_page_annotations(doc_id, page)
+        if isinstance(body.get("base"), list):
+            anns = merge_annotations(body["base"], anns, stored)
+        anns = stamp_annotations(stored, anns, "guest" if g.user.is_guest else g.user.id)
+        storage.set_page_annotations(doc_id, page, anns)
     refreshed = refresh_page_snippets(doc_id, page, raw_type, anns)
     log_activity("save", "source", doc_id, f"Annotations, page {page}")
     return jsonify({"status": "ok", "count": len(anns), "snippets_refreshed": refreshed,
-                    "annotated": storage.document_has_annotations(doc_id)})
+                    "annotated": storage.document_has_annotations(doc_id),
+                    "annotations": annotations_with_authors(doc_id, anns)})
 
 
 @app.route("/api/doc/<doc_id>/rotate/<int:page>", methods=["POST"])
@@ -4546,7 +4657,10 @@ def api_rotate_page(doc_id, page):
     _check_pdf_access(doc_id, raw_type, "editor")
     _refuse_during_ocr(doc_id)
     try:
-        anns = storage.rotate_document_page(doc_id, page, sanitize_annotations(storage.get_page_annotations(doc_id, page)))
+        with annotations_lock:
+            turned = [{**clean[0], **{k: a[k] for k in ANNOTATION_META if k in a}}
+                      for a in storage.get_page_annotations(doc_id, page) if (clean := sanitize_annotations([a]))]
+            anns = storage.rotate_document_page(doc_id, page, turned)
     except storage.StorageError as exc:
         raise DocumentError(str(exc), 400) from exc
     _pdfium_forget(doc_id)
@@ -4627,6 +4741,7 @@ def api_create_snippet(doc_id, page):
     dpi = max(72, min(dpi, 900))
 
     annotations = sanitize_annotations(body.get("annotations"))
+    annotations += annexure_annotations_to_draw(storage.get_page_annotations(doc_id, page), "blackouts")
     turn = body.get("turn") if body.get("turn") in (90, 270) else 0  # how the page's view was turned
 
     f, _ = _open_pdf(doc_id, raw_type, min_role="editor")
@@ -7308,6 +7423,48 @@ def _ai_blackouts(doc_id, page):
     return annexure_annotations_to_draw(storage.get_page_annotations(doc_id, page), "blackouts")
 
 
+AI_ANNOTATION_COLOR = "#7c3aed"
+
+
+def _ai_highlight(doc_id, page, boxes, user_id, note):
+    """Boxes a quoted passage on the page, as an annotation by the AI, and cuts it out as a snippet. Gives what a
+    report needs to show it, or None if the person who asked may not annotate the document (or it is being split)."""
+    if storage.get_role(user_id, "source", doc_id) not in ("owner", "editor") or storage.is_document_splitting(doc_id):
+        return None
+    x0 = max(0.0, min(b["x"] for b in boxes) - 0.006)
+    y0 = max(0.0, min(b["y"] for b in boxes) - 0.004)
+    box = {"x": x0, "y": y0, "w": min(1.0, max(b["x"] + b["w"] for b in boxes) + 0.006) - x0,
+           "h": min(1.0, max(b["y"] + b["h"] for b in boxes) + 0.004) - y0}
+    with annotations_lock:
+        annotations = storage.get_page_annotations(doc_id, page)
+        there = any(a.get("by") == "ai" and a.get("kind") == "rect" and all(abs(a[k] - box[k]) < 0.002 for k in box)
+                    for a in annotations)
+        if not there:
+            annotations = annotations + [{"kind": "rect", "color": AI_ANNOTATION_COLOR, **box, "aid": uuid.uuid4().hex[:16],
+                                          "by": "ai", "askedBy": user_id, "note": note[:300],
+                                          "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}]
+            storage.set_page_annotations(doc_id, page, annotations)
+    # The snippet takes in the whole of each line quoted from, and little of the lines above and below.
+    lines = [box] + [r for r in _pdfium_page_text(doc_id, page, _ai_blackouts(doc_id, page)) or []
+                     if box["y"] <= r["y"] + r["h"] / 2 <= box["y"] + box["h"]]
+    rect = {"x": max(0.0, min(r["x"] for r in lines) - 0.008), "y": max(0.0, box["y"] - 0.002)}
+    rect["w"] = min(1.0, max(r["x"] + r["w"] for r in lines) + 0.008) - rect["x"]
+    rect["h"] = min(1.0, box["y"] + box["h"] + 0.002) - rect["y"]
+    dpi = 300
+    with storage.open_document_pdf(doc_id) as f:
+        png = _render_region_png(f, page, dpi / 72, sanitize_annotations(annotations),
+                                 clip=(rect["x"], rect["y"], rect["w"], rect["h"]),
+                                 load_bytes=lambda: storage.get_document_pdf_bytes(doc_id), doc_id=doc_id,
+                                 max_pixels=4_000_000)
+    if png is None:
+        return None
+    entry = storage.create_snippet(doc_id, page, rect, True, png, created_by=user_id)
+    width, height = Image.open(io.BytesIO(png)).size
+    css = 96 / dpi  # its size on the printed page, in the report's pixels
+    return {"url": url_for("api_snippet_file", doc_id=doc_id, filename=entry["filename"], type="pdf"),
+            "width": round(width * css), "height": round(height * css)}
+
+
 class AiHelpers:
     part_of_run = staticmethod(_part_of_run)
 
@@ -7330,6 +7487,88 @@ class AiHelpers:
         theirs = [{"id": i, "title": titles.get(i)} for i in ids if owners.get(i, (None,))[0] == owner]
         target = creation_target()
         return theirs, target[1] if target and target[0] == "cause" else None
+
+    @staticmethod
+    def report_target(cause_id):
+        """Where a report asked for now would go, to be written later without this request: whose it is, who keeps
+        editing it, and its cause. None if the user may not create in the cause."""
+        if storage.get_role(g.user.id, "cause", cause_id) not in ("owner", "editor", "creator"):
+            return None
+        owner = viewing_owner_id()
+        return {"owner": owner or g.user.id, "editor": g.user.id if owner else None, "cause": cause_id}
+
+    @staticmethod
+    def add_paper(user_id, content, pdf, title, description, pmcid):
+        """Adds a published article to the cause's documents, as if the user had uploaded it, or gives the one the cause
+        already has. (Called while Claude runs: there is no signed-in request here.)"""
+        from pypdf import PdfReader
+        target = content["target"]
+        if storage.get_role(user_id, "cause", target["cause"]) not in ("owner", "editor", "creator"):
+            raise ai_materials.ToolError("The user may no longer add documents to this cause.")
+        try:
+            _check_pdf_stream(io.BytesIO(pdf))
+            count = len(PdfReader(io.BytesIO(pdf), strict=False).pages)
+        except Exception as exc:
+            raise ai_materials.ToolError("The file received is not a readable PDF. Give the link instead.") from exc
+        for d in storage.list_documents(user_id):
+            if target["cause"] in d["cause_ids"] and f"/{pmcid}/" in storage.get_document_description(d["id"]):
+                return {"id": d["id"], "title": d["title"] or d["id"], "pages": count, "pmcid": pmcid}
+        doc_id = new_object_id()
+        storage.create_document_streaming(doc_id, "pdf", iter([pdf]), owner_id=target["owner"],
+                                          link=("cause", target["cause"]), editor_id=target["editor"], title=title)
+        try:
+            storage.set_document_description(doc_id, description[:500])
+            storage.log_activity("save", "source", doc_id, user_id, "Paper added by AI")
+        except Exception:  # it is added and usable: saying otherwise would only have it added again
+            app.logger.exception("Could not describe or log a paper added by AI")
+        return {"id": doc_id, "title": title, "pages": count, "pmcid": pmcid}
+
+    @staticmethod
+    def write_report(user_id, content, title, markdown, citations):
+        """Saves Claude's report, highlighting what it quotes. Returns {"id", "name"}."""
+        target = content["target"]
+        if storage.get_role(user_id, "cause", target["cause"]) not in ("owner", "editor", "creator"):
+            raise ai_materials.ToolError("The user may no longer create reports in this cause.")
+        made, changed = {}, set()
+
+        def snippet(cite):
+            key = (cite["doc_id"], cite["page"], cite["quote"])
+            if key not in made:
+                try:
+                    made[key] = _ai_highlight(cite["doc_id"], cite["page"], cite["boxes"], user_id, cite["quote"])
+                except Exception:  # the report still quotes it
+                    app.logger.exception("Could not highlight a passage for an AI report")
+                    made[key] = None
+                if made[key]:
+                    changed.add((cite["doc_id"], cite["page"]))
+            return made[key]
+
+        now = datetime.now(timezone.utc)
+        notice = (f"Written by AI (Claude {content['model'].title()}) on {now:%d %B %Y}, at the request of "
+                  f"{storage.user_names([user_id]).get(user_id, 'a user')}. Nobody has checked it: check each "
+                  "statement against the documents.")
+        report_id = new_object_id()
+        name = f"AI: {title}"
+        data = {"name": name, "doc": sanitize_report_doc(ai_report.build(notice, markdown, citations, snippet)),
+                "source_doc": "", "source_type": "pdf", "margins": dict(REPORT_DEFAULT_MARGINS),
+                "pageNumbers": dict(REPORT_DEFAULT_PAGE_NUMBERS),
+                "created_at": now.isoformat(), "updated_at": now.isoformat()}
+        storage.save_report(report_id, data, owner_id=target["owner"], link=("cause", target["cause"]),
+                            editor_id=target["editor"])
+        try:
+            storage.log_activity("save", "report", report_id, user_id, "Written by AI")
+            for doc_id, page in sorted(changed):
+                storage.log_activity("save", "source", doc_id, user_id, f"AI annotations, page {page}")
+        except Exception:
+            app.logger.exception("Could not log an AI report")
+        return {"id": report_id, "name": name}
+
+    @staticmethod
+    def blackouts(doc_id):
+        """{page: what is blacked out on it}, to tell whether that has changed."""
+        found = {page: annexure_annotations_to_draw(raw, "blackouts")
+                 for page, raw in storage.get_all_annotations(doc_id).items()}
+        return {page: shapes for page, shapes in found.items() if shapes}
 
     @staticmethod
     def page_count(doc_id):

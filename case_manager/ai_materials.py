@@ -7,11 +7,13 @@ from __future__ import annotations
 import base64
 import io
 import json
+import threading
 import unicodedata
 
 from PIL import Image
 
 import ai_jobs
+import ai_literature
 import storage
 
 PAGES_PER_READ = 10
@@ -31,6 +33,10 @@ class Pages:
 
 
 pages: Pages | None = None
+add_paper = None  # app.py's: add_paper(user_id, content, pdf, title, description) -> {"id", "title", "pages"}
+MAX_PAPERS = 5  # saved for one question
+MAX_SEARCHES = 15
+writer = None  # app.py's: writer(user_id, content, title, markdown, citations) -> {"id", "name"}
 
 
 # -- report text ------------------------------------------------------------------------------------------------------
@@ -187,6 +193,60 @@ def ask_user(job_id, user_id, content, args):
     return _text("The user has been asked. End your turn now; you will be started again with the reply.")
 
 
+def search_literature(job_id, user_id, content, args):
+    query = " ".join(str(args.get("query", "")).split())
+    if not query:
+        raise ToolError("Give the search words.")
+    if content.get("searches", 0) >= MAX_SEARCHES:
+        raise ToolError("No more searches for this question.")
+    ai_jobs.change(job_id, lambda c: c.update(searches=c.get("searches", 0) + 1))
+    ai_jobs.note_event(job_id, f"Searched PubMed for: {query[:200]}")
+    try:
+        found = ai_literature.search(query)
+    except ai_literature.Unavailable as exc:
+        raise ToolError(str(exc)) from exc
+    return _text(json.dumps(found, ensure_ascii=False) if found else "Nothing found; try fewer or other words.")
+
+
+_saving = threading.Lock()
+
+
+def save_paper(job_id, user_id, content, args):
+    with _saving:
+        return _save_paper(job_id, user_id, storage.ai_job_content(storage.ai_job_row(job_id)), args)
+
+
+def _save_paper(job_id, user_id, content, args):
+    pmid = str(args.get("pmid", "")).strip()
+    if not pmid.isdigit():
+        raise ToolError("Give the article's PubMed number.")
+    if not content.get("target"):
+        raise ToolError("The user may not add documents to this cause. Give the article's link instead.")
+    if len(content.get("papers", [])) >= MAX_PAPERS:
+        raise ToolError("No more papers may be saved for this question. Give links instead.")
+    try:
+        found = ai_literature.articles([pmid])
+        if not found:
+            raise ToolError("No such article.")
+        paper = found[0]
+        link = f"https://pmc.ncbi.nlm.nih.gov/articles/{paper['pmcid']}/"
+        doc = next((d for d in content["documents"] if d.get("pmcid") == paper["pmcid"]), None)
+        if doc is None:
+            pdf, licence = ai_literature.open_pdf(paper["pmcid"])
+            description = (f"{paper['authors']} {paper['title']} {paper['journal']}, {paper['year']}. Source: PubMed Central "
+                           f"open access, {link} (PubMed: {paper['url']}). Licence: {licence}. Added by AI.")
+            doc = add_paper(user_id, content, pdf, f"Paper: {paper['title']}"[:200], description, paper["pmcid"])
+
+            def edit(c):
+                c["documents"].append(doc)
+                c.setdefault("papers", []).append(doc["id"])
+            ai_jobs.change(job_id, edit)
+            ai_jobs.note_event(job_id, f"Added to the documents: {doc['title']}")
+    except ai_literature.Unavailable as exc:
+        raise ToolError(str(exc)) from exc
+    return _text(json.dumps({"doc_id": doc["id"], "pages": doc["pages"], "link": link}))
+
+
 def _squeeze(text: str) -> tuple[str, list[int]]:
     """`text` in one case, without spaces and with plain quotes and dashes, and where each character of that was."""
     out, at = [], []
@@ -214,10 +274,8 @@ def locate(runs: list, quote: str) -> list | None:
             for run, s in zip(runs, starts) if begin < s + len(run["t"]) and end > s]
 
 
-def submit_answer(job_id, user_id, content, args):
-    answer = str(args.get("answer", "")).strip()
-    if not answer:
-        raise ToolError("Give the answer.")
+def _checked(user_id, content, args) -> list:
+    """The citations of an answer or a report, each quote found on its page (scans excepted)."""
     citations, wrong = [], []
     for c in (args.get("citations") or [])[:80]:
         doc = _document(user_id, content, c.get("doc_id"))
@@ -231,8 +289,37 @@ def submit_answer(job_id, user_id, content, args):
     if wrong:
         raise ToolError("Nothing was saved. These quotes are not on the page given, or are too short (copy at least a "
                         "few words exactly): " + "; ".join(wrong))
+    return citations
+
+
+def submit_answer(job_id, user_id, content, args):
+    answer = str(args.get("answer", "")).strip()
+    if not answer:
+        raise ToolError("Give the answer.")
+    citations = _checked(user_id, content, args)
     ai_jobs.change(job_id, lambda c: c.update(answer={"text": answer[:100_000], "citations": citations}))
     return _text("Saved. End your turn.")
+
+
+def write_report(job_id, user_id, content, args):
+    title, summary, body = (str(args.get(k, "")).strip() for k in ("title", "summary", "body"))
+    if not (title and summary and body):
+        raise ToolError("Give the title, the summary and the body.")
+    if not content.get("may_write"):
+        raise ToolError("The user did not ask for a report. Answer with submit_answer.")
+    if content["answer"]:
+        raise ToolError("This question is already answered.")
+    if not content.get("target"):
+        raise ToolError("The user may not create reports in this cause. Answer with submit_answer, and say so.")
+    citations = _checked(user_id, content, args)
+    for c in citations:
+        if not isinstance(c["n"], int):
+            raise ToolError("Every citation needs its number n.")
+    ai_jobs.note_event(job_id, "Writing the report and highlighting the quoted passages…")
+    report = writer(user_id, content, title[:180], body[:150_000], citations)
+    ai_jobs.change(job_id, lambda c: c.update(answer={"text": summary[:20_000], "citations": citations},
+                                              report=report))
+    return _text("The report is saved. End your turn.")
 
 
 def _tool(name, description, properties, required):
@@ -241,6 +328,9 @@ def _tool(name, description, properties, required):
 
 
 _STR, _INT = {"type": "string"}, {"type": "integer"}
+_CITATIONS = {"type": "array", "items": {
+    "type": "object", "properties": {"n": _INT, "doc_id": _STR, "page": _INT, "quote": _STR},
+    "required": ["n", "doc_id", "page", "quote"]}}
 
 TOOLS = [
     _tool("list_materials", "The documents and reports the user selected.", {}, []),
@@ -250,18 +340,32 @@ TOOLS = [
           {"doc_id": _STR, "page": _INT}, ["doc_id", "page"]),
     _tool("read_report", "The text of one section of a selected report.",
           {"report_id": _STR, "section": _INT}, ["report_id", "section"]),
+    _tool("search_literature", "Search PubMed for papers, reviews and guidelines; gives abstracts and links. The words "
+                               "leave this server: never include anything that identifies a patient, doctor or hospital.",
+          {"query": _STR}, ["query"]),
+    _tool("save_paper", "Add an open-access article's PDF to the user's documents, by its PubMed number, so that you can "
+                        "read it and cite its pages.", {"pmid": _STR}, ["pmid"]),
     _tool("save_note", "Keep what you learnt from some pages; notes survive a restart of your session.",
           {"doc_id": _STR, "pages": _STR, "note": _STR}, ["doc_id", "pages", "note"]),
     _tool("ask_user", "Ask the user for a clarification you cannot do without, then end your turn.",
           {"question": _STR}, ["question"]),
     _tool("submit_answer", "Give the final answer (Markdown) with its citations.",
-          {"answer": _STR, "citations": {"type": "array", "items": {
-              "type": "object", "properties": {"n": _INT, "doc_id": _STR, "page": _INT, "quote": _STR},
-              "required": ["n", "doc_id", "page", "quote"]}}}, ["answer", "citations"]),
+          {"answer": _STR, "citations": _CITATIONS}, ["answer", "citations"]),
+    _tool("write_report", "Write the report the user asked for, in place of submit_answer. body: the whole report in "
+                          "Markdown (headings, paragraphs, lists, tables) citing [n]; summary: a short Markdown summary "
+                          "shown to the user as the answer.",
+          {"title": _STR, "summary": _STR, "body": _STR, "citations": _CITATIONS},
+          ["title", "summary", "body", "citations"]),
 ]
 
+
+def tools_for(job_id: str) -> list:
+    row = storage.ai_job_row(job_id)
+    writing = row is not None and storage.ai_job_content(row).get("may_write")
+    return [t for t in TOOLS if writing or t["name"] != "write_report"]
+
 _HANDLERS = {f.__name__: f for f in (list_materials, read_pages, view_page, read_report, save_note, ask_user,
-                                     submit_answer)}
+                                     submit_answer, write_report, search_literature, save_paper)}
 
 
 def call(job_id: str, name: str, args: dict) -> tuple[list, bool]:
