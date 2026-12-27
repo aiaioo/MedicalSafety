@@ -72,7 +72,19 @@ chronology, findings each with its citations, your opinion kept apart and labell
 Each cited passage is highlighted on the document and shown in the report right after the paragraph that cites it, so \
 quote the lines that matter, and put each [n] in the paragraph it supports. Look again at pages where your notes are \
 not enough."""
+# Added, and the tools offered, only when the user's own words speak of allegations.
+SYSTEM_ALLEGATIONS = """
+- The user speaks of allegations. Call list_allegations to see those of this cause. Change them only as far as the user \
+asks: add_allegation for a new one, add_to_allegation for evidence, points to prove and links to reports, and \
+propose_allegation_update to reword what is there (the user then chooses; nothing changes before that). Do not repeat \
+what is there, keep evidence for and against apart, say in each item what it rests on (document and page), and do this \
+before you finish. In your answer, say what you added. A report you write gets its id once saved, and you link it \
+then: write its summary as saying it is linked."""
 REPORT_REQUEST = "Write a report on the analyses above, with references to the documents analysed."
+
+
+def speaks_of_allegations(text: str) -> bool:
+    return bool(re.search(r"\ballegations?\b", text, re.IGNORECASE))
 
 
 def wants_report(text: str) -> bool:
@@ -153,7 +165,8 @@ def create(user_id: int, storage_owner: str, question: str, scope: dict, documen
         "question": question, "scope": scope, "ocr": ocr, "documents": documents, "reports": reports, "model": model,
         "blackouts": blackouts, "history": list(history)[-MAX_HISTORY:], "events": [], "notes": list(notes)[-MAX_NOTES:],
         "read": {}, "clarifications": [], "asking": None, "answer": None,
-        "attempts": 0, "cost": 0.0, "target": target, "may_write": wants_report(question), "report": None})
+        "attempts": 0, "cost": 0.0, "target": target, "may_write": wants_report(question), "report": None,
+        "may_allege": speaks_of_allegations(question)})
     _wake.set()
     return job_id
 
@@ -175,6 +188,7 @@ def answer_question(job_id: str, text: str) -> bool:
             c["clarifications"].append({"question": c["asking"]["question"], "answer": text})
             c["asking"] = None
             c["may_write"] = bool(c.get("may_write")) or wants_report(text)
+            c["may_allege"] = bool(c.get("may_allege")) or speaks_of_allegations(text)
         change(job_id, edit)
         storage.ai_job_set_state(job_id, "queued")
     _wake.set()
@@ -302,7 +316,8 @@ def _run(row: dict) -> None:
     try:
         _tokens[token], _stopping[job_id] = job_id, conn
         conn.connect(SOCKET)
-        request = {"prompt": _prompt(content), "system": SYSTEM + (SYSTEM_REPORT if content.get("may_write") else ""), "model": content["model"], "mcp_url": MCP_URL,
+        request = {"prompt": _prompt(content), "system": SYSTEM + (SYSTEM_REPORT if content.get("may_write") else "")
+                   + (SYSTEM_ALLEGATIONS if content.get("may_allege") else ""), "model": content["model"], "mcp_url": MCP_URL,
                    "mcp_token": token, "user_key": storage_key_for(row["user_id"])}
         conn.sendall((json.dumps(request) + "\n").encode("utf-8"))
         with conn.makefile("rb") as stream:

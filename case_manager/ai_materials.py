@@ -12,6 +12,7 @@ import unicodedata
 
 from PIL import Image
 
+import ai_allegations
 import ai_jobs
 import ai_literature
 import storage
@@ -247,6 +248,31 @@ def _save_paper(job_id, user_id, content, args):
     return _text(json.dumps({"doc_id": doc["id"], "pages": doc["pages"], "link": link}))
 
 
+def _allegations(run, job_id, user_id, content, args):
+    if not content.get("may_allege"):
+        raise ToolError("The user did not ask about allegations.")
+    try:
+        return _text(run(job_id, user_id, content, args))
+    except ai_allegations.Refused as exc:
+        raise ToolError(str(exc)) from exc
+
+
+def list_allegations(job_id, user_id, content, args):
+    return _allegations(lambda j, u, c, a: ai_allegations.listing(u, c), job_id, user_id, content, args)
+
+
+def add_allegation(job_id, user_id, content, args):
+    return _allegations(ai_allegations.add, job_id, user_id, content, args)
+
+
+def add_to_allegation(job_id, user_id, content, args):
+    return _allegations(ai_allegations.add_to, job_id, user_id, content, args)
+
+
+def propose_allegation_update(job_id, user_id, content, args):
+    return _allegations(ai_allegations.propose, job_id, user_id, content, args)
+
+
 def _squeeze(text: str) -> tuple[str, list[int]]:
     """`text` in one case, without spaces and with plain quotes and dashes, and where each character of that was."""
     out, at = [], []
@@ -319,7 +345,8 @@ def write_report(job_id, user_id, content, args):
     report = writer(user_id, content, title[:180], body[:150_000], citations)
     ai_jobs.change(job_id, lambda c: c.update(answer={"text": summary[:20_000], "citations": citations},
                                               report=report))
-    return _text("The report is saved. End your turn.")
+    then = " Make any change to the allegations the user asked for, then end" if content.get("may_allege") else " End"
+    return _text(f"The report is saved, with report_id {report['id']}.{then} your turn.")
 
 
 def _tool(name, description, properties, required):
@@ -328,6 +355,16 @@ def _tool(name, description, properties, required):
 
 
 _STR, _INT = {"type": "string"}, {"type": "integer"}
+
+
+def _objects(properties, required):
+    return {"type": "array", "items": {"type": "object", "properties": properties, "required": required}}
+
+
+_EVIDENCE = _objects({"text": _STR, "report_id": _STR, "ref": _STR}, ["text"])
+_ALLEGATION_ITEMS = {
+    "inculpatory": _EVIDENCE, "exculpatory": _EVIDENCE,
+    "to_prove": _objects({"title": _STR, "summary": _STR, "evidence": {"type": "array", "items": _STR}}, ["title"])}
 _CITATIONS = {"type": "array", "items": {
     "type": "object", "properties": {"n": _INT, "doc_id": _STR, "page": _INT, "quote": _STR},
     "required": ["n", "doc_id", "page", "quote"]}}
@@ -345,6 +382,20 @@ TOOLS = [
           {"query": _STR}, ["query"]),
     _tool("save_paper", "Add an open-access article's PDF to the user's documents, by its PubMed number, so that you can "
                         "read it and cite its pages.", {"pmid": _STR}, ["pmid"]),
+    _tool("list_allegations", "The cause's allegations with their evidence and points to prove, and the reports that can "
+                              "be linked.", {}, []),
+    _tool("add_allegation", "Add a new allegation. Evidence with a report_id links that report; to_prove items name "
+                            "evidence by its ref or evidence_id.",
+          {"title": _STR, "description": _STR, **_ALLEGATION_ITEMS}, ["title"]),
+    _tool("add_to_allegation", "Add evidence (with a report_id, this links a report) or points to prove to an allegation "
+                               "that is there. Nothing already in it is changed.",
+          {"allegation_id": _STR, **_ALLEGATION_ITEMS}, ["allegation_id"]),
+    _tool("propose_allegation_update", "Propose new wording for what is already in an allegation, or a report to link to "
+                                       "evidence already there. Nothing changes unless the user agrees.",
+          {"allegation_id": _STR, "title": _STR, "description": _STR,
+           "evidence": _objects({"evidence_id": _STR, "text": _STR, "report_id": _STR}, ["evidence_id"]),
+           "to_prove": _objects({"to_prove_id": _STR, "title": _STR, "summary": _STR}, ["to_prove_id"])},
+          ["allegation_id"]),
     _tool("save_note", "Keep what you learnt from some pages; notes survive a restart of your session.",
           {"doc_id": _STR, "pages": _STR, "note": _STR}, ["doc_id", "pages", "note"]),
     _tool("ask_user", "Ask the user for a clarification you cannot do without, then end your turn.",
@@ -361,11 +412,16 @@ TOOLS = [
 
 def tools_for(job_id: str) -> list:
     row = storage.ai_job_row(job_id)
-    writing = row is not None and storage.ai_job_content(row).get("may_write")
-    return [t for t in TOOLS if writing or t["name"] != "write_report"]
+    content = storage.ai_job_content(row) if row is not None else {}
+    hidden = set() if content.get("may_write") else {"write_report"}
+    if not content.get("may_allege"):
+        hidden |= {"list_allegations", "add_allegation", "add_to_allegation", "propose_allegation_update"}
+    return [t for t in TOOLS if t["name"] not in hidden]
 
 _HANDLERS = {f.__name__: f for f in (list_materials, read_pages, view_page, read_report, save_note, ask_user,
-                                     submit_answer, write_report, search_literature, save_paper)}
+                                     submit_answer, write_report, search_literature, save_paper,
+                                     list_allegations, add_allegation, add_to_allegation,
+                                     propose_allegation_update)}
 
 
 def call(job_id: str, name: str, args: dict) -> tuple[list, bool]:

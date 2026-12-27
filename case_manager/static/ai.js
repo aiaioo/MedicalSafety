@@ -297,6 +297,34 @@
       children.push(el('p', null, [el('a', { 'class': 'btn', href: '/reports?report=' + job.report.id, target: '_blank',
                                               text: 'Open the report: ' + job.report.name })]));
     }
+    (job.proposals || []).forEach(function (p, i) {
+      var rows = [el('strong', { text: 'Proposed change to the allegation: ' + p.title })];
+      p.changes.forEach(function (c) {
+        rows.push(el('div', { 'class': 'ai-change' }, [
+          el('div', { 'class': 'ai-muted', text: c.label }),
+          el('div', { text: 'Now: ' + (c.old || '(nothing)') }),
+          el('div', { 'class': 'ai-new', text: 'Proposed: ' + c['new'] })]));
+      });
+      if (p.state !== 'pending') {
+        rows.push(el('p', { 'class': 'ai-muted', text: { overwritten: 'You overwrote the allegation.',
+          'saved as new': 'You saved it as a new allegation; the old one is unchanged.', left: 'You left it as it was.' }[p.state] }));
+      } else {
+        var complaint = el('p', { 'class': 'ai-muted', role: 'alert' });
+        rows.push(el('div', { 'class': 'ai-choices' }, [['overwrite', 'Overwrite'], ['new', 'Create a new one'], ['leave', 'Leave it']]
+          .map(function (choice) {
+            return el('button', { type: 'button', 'class': 'btn', text: choice[1], onclick: function () {
+              call('/ai/api/job/' + job.id + '/proposal/' + i, { method: 'POST', body: { choice: choice[0] } })
+                .then(refresh).catch(function (e) { complaint.textContent = e.message; });
+            } });
+          })));
+        rows.push(complaint);
+      }
+      children.push(el('div', { 'class': 'ai-proposal' }, rows));
+    });
+    if (job.allegations_changed || (job.proposals || []).length) {
+      children.push(el('p', null, [el('a', { 'class': 'btn', href: '/allegations', target: '_blank',
+                                             text: 'Open the allegations' })]));
+    }
     var follow = null, write = null;
     if (job.state === 'done' && job.answer && !job.report) {
       write = el('button', { type: 'button', 'class': 'btn', text: 'Write a report',

@@ -141,6 +141,11 @@ def _item_creators(cur, table: str, parent_column: str, parent_id: str) -> dict[
     return {r["id"]: r["created_by"] for r in cur.fetchall()}
 
 
+def _items_flagged(cur, flag: str, table: str, parent_column: str, parent_id: str) -> set[str]:
+    cur.execute(f"SELECT id FROM {table} WHERE {parent_column} = %s AND {flag}", (parent_id,))  # noqa: S608 (fixed names)
+    return {r["id"] for r in cur.fetchall()}
+
+
 def user_names(user_ids) -> dict[int, str]:
     """{user id: full name, else email} for these (positive) user ids."""
     ids = [i for i in set(user_ids) if i and i > 0]
@@ -2204,24 +2209,26 @@ def reset_password(user_id: int, password_hash: str) -> None:
 # ---------------------------------------------------------------------------
 
 _TO_PROVE_QUERY = """
-    SELECT tp.allegation_id, tp.id, tp.title, tp.summary, tp.position, tp.created_by,
+    SELECT tp.allegation_id, tp.id, tp.title, tp.summary, tp.position, tp.created_by, tp.by_ai, tp.ai_edited,
            COALESCE(array_agg(tpe.evidence_id ORDER BY tpe.position) FILTER (WHERE tpe.evidence_id IS NOT NULL), '{{}}') AS evidence_ids
     FROM allegation_to_prove tp
     LEFT JOIN allegation_to_prove_evidence tpe ON tpe.to_prove_id = tp.id
     {where}
-    GROUP BY tp.allegation_id, tp.id, tp.title, tp.summary, tp.position, tp.created_by
+    GROUP BY tp.allegation_id, tp.id, tp.title, tp.summary, tp.position, tp.created_by, tp.by_ai, tp.ai_edited
     ORDER BY tp.position
 """
 
 
 def _evidence_dict(row: dict) -> dict:
     return {"id": row["id"], "text": _dec_text(row["text"]), "report_id": row["report_id"] or "",
-            "creator_id": row["created_by"]}
+            "creator_id": row["created_by"], "by_ai": row["by_ai"],
+            "ai_edited": row["ai_edited"]}
 
 
 def _to_prove_dict(row: dict) -> dict:
     return {"id": row["id"], "title": _dec_text(row["title"]), "summary": _dec_text(row["summary"]),
-            "evidence_ids": list(row["evidence_ids"]), "creator_id": row["created_by"]}
+            "evidence_ids": list(row["evidence_ids"]), "creator_id": row["created_by"], "by_ai": row["by_ai"],
+            "ai_edited": row["ai_edited"]}
 
 
 def _assemble_allegations(allegation_rows, evidence_rows, to_prove_rows, case_rows) -> list[dict]:
@@ -2243,6 +2250,8 @@ def _assemble_allegations(allegation_rows, evidence_rows, to_prove_rows, case_ro
             "title": _dec_text(a["title"]),
             "description": _dec_text(a["description"]),
             "cause_id": a["cause_id"],
+            "by_ai": a["by_ai"],
+            "ai_edited": a["ai_edited"],
             "to_prove": [_to_prove_dict(t) for t in to_prove_by_allegation.get(a["id"], [])],
             "inculpatory": [_evidence_dict(r) for r in evidence if r["kind"] == "inculpatory"],
             "exculpatory": [_evidence_dict(r) for r in evidence if r["kind"] == "exculpatory"],
@@ -2260,12 +2269,12 @@ def list_allegations(cause_ids: Collection[str], allegation_ids: Collection[str]
     allegations the user may see."""
     with _cursor() as cur:
         cur.execute(
-            "SELECT id, title, description, cause_id, created_at, updated_at FROM allegations "
+            "SELECT id, title, description, cause_id, created_at, updated_at, by_ai, ai_edited FROM allegations "
             "WHERE cause_id = ANY(%s) OR id = ANY(%s) ORDER BY order_index",
             (list(cause_ids), list(allegation_ids)),
         )
         allegation_rows = cur.fetchall()
-        cur.execute("SELECT allegation_id, id, kind, text, report_id, created_by FROM allegation_evidence ORDER BY position")
+        cur.execute("SELECT allegation_id, id, kind, text, report_id, created_by, by_ai, ai_edited FROM allegation_evidence ORDER BY position")
         evidence_rows = cur.fetchall()
         cur.execute(_TO_PROVE_QUERY.format(where=""))
         to_prove_rows = cur.fetchall()
@@ -2276,11 +2285,11 @@ def list_allegations(cause_ids: Collection[str], allegation_ids: Collection[str]
 
 def get_allegation(allegation_id: str) -> dict | None:
     with _cursor() as cur:
-        cur.execute("SELECT id, title, description, cause_id, created_at, updated_at FROM allegations WHERE id = %s", (allegation_id,))
+        cur.execute("SELECT id, title, description, cause_id, created_at, updated_at, by_ai, ai_edited FROM allegations WHERE id = %s", (allegation_id,))
         allegation_row = cur.fetchone()
         if allegation_row is None:
             return None
-        cur.execute("SELECT allegation_id, id, kind, text, report_id, created_by FROM allegation_evidence WHERE allegation_id = %s ORDER BY position", (allegation_id,))
+        cur.execute("SELECT allegation_id, id, kind, text, report_id, created_by, by_ai, ai_edited FROM allegation_evidence WHERE allegation_id = %s ORDER BY position", (allegation_id,))
         evidence_rows = cur.fetchall()
         cur.execute(_TO_PROVE_QUERY.format(where="WHERE tp.allegation_id = %s"), (allegation_id,))
         to_prove_rows = cur.fetchall()
@@ -2295,32 +2304,40 @@ def save_allegation(allegation_id: str, data: dict, actor_id: int | None = None)
     with _cursor() as cur:
         cur.execute(
             """
-            INSERT INTO allegations (id, cause_id, title, description, order_index, created_at, updated_at)
-            VALUES (%s, %s, %s, %s, (SELECT COALESCE(MAX(order_index), -1) + 1 FROM allegations), %s, %s)
+            INSERT INTO allegations (id, cause_id, title, description, order_index, created_at, updated_at, by_ai, ai_edited)
+            VALUES (%s, %s, %s, %s, (SELECT COALESCE(MAX(order_index), -1) + 1 FROM allegations), %s, %s, %s, %s)
             ON CONFLICT (id) DO UPDATE SET
                 cause_id = EXCLUDED.cause_id, title = EXCLUDED.title, description = EXCLUDED.description,
-                updated_at = EXCLUDED.updated_at
+                updated_at = EXCLUDED.updated_at, ai_edited = allegations.ai_edited OR EXCLUDED.ai_edited
             """,
             (allegation_id, data["cause_id"], _enc_text(data["title"]), _enc_text(data["description"]),
-             data["created_at"], data["updated_at"]),
+             data["created_at"], data["updated_at"], bool(data.get("by_ai")),
+             bool(data.get("ai_edited"))),
         )
+        # who added each item is kept across the rewrite; the AI marks are only ever set by the AI's own tools
+        flagged = {(flag, table): _items_flagged(cur, flag, table, "allegation_id", allegation_id)
+                   for flag in ("by_ai", "ai_edited") for table in ("allegation_evidence", "allegation_to_prove")}
         evidence_creators = _item_creators(cur, "allegation_evidence", "allegation_id", allegation_id)
         to_prove_creators = _item_creators(cur, "allegation_to_prove", "allegation_id", allegation_id)
         cur.execute("DELETE FROM allegation_evidence WHERE allegation_id = %s", (allegation_id,))  # cascades to allegation_to_prove_evidence
         for kind in ("inculpatory", "exculpatory"):
             for position, item in enumerate(data.get(kind) or []):
                 cur.execute(
-                    "INSERT INTO allegation_evidence (id, allegation_id, kind, text, report_id, position, created_by) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                    "INSERT INTO allegation_evidence (id, allegation_id, kind, text, report_id, position, created_by, by_ai, ai_edited) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
                     (item["id"], allegation_id, kind, _enc_text(item.get("text", "")), item.get("report_id") or None, position,
-                     evidence_creators.get(item["id"], actor_id)),
+                     evidence_creators.get(item["id"], actor_id),
+                     item["id"] in flagged["by_ai", "allegation_evidence"] or bool(item.get("by_ai")),
+                     item["id"] in flagged["ai_edited", "allegation_evidence"] or bool(item.get("ai_edited"))),
                 )
         cur.execute("DELETE FROM allegation_to_prove WHERE allegation_id = %s", (allegation_id,))  # cascades to allegation_to_prove_evidence
         for position, item in enumerate(data.get("to_prove") or []):
             cur.execute(
-                "INSERT INTO allegation_to_prove (id, allegation_id, title, summary, position, created_by) VALUES (%s, %s, %s, %s, %s, %s)",
+                "INSERT INTO allegation_to_prove (id, allegation_id, title, summary, position, created_by, by_ai, ai_edited) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
                 (item["id"], allegation_id, _enc_text(item.get("title", "")), _enc_text(item.get("summary", "")), position,
-                 to_prove_creators.get(item["id"], actor_id)),
+                 to_prove_creators.get(item["id"], actor_id), item["id"] in flagged["by_ai", "allegation_to_prove"] or bool(item.get("by_ai")),
+                 item["id"] in flagged["ai_edited", "allegation_to_prove"] or bool(item.get("ai_edited"))),
             )
             for link_position, evidence_id in enumerate(item.get("evidence_ids") or []):
                 cur.execute(

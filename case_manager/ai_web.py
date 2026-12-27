@@ -8,6 +8,7 @@ import logging
 
 from flask import Blueprint, Response, g, jsonify, render_template, request
 
+import ai_allegations
 import ai_jobs
 import ai_materials
 import storage
@@ -216,6 +217,9 @@ def _summary(row: dict, content: dict) -> dict:
     return {"id": row["id"], "state": row["state"], "question": content["question"],
             "cause": content["scope"].get("title"), "model": content["model"],
             "report": content.get("report"),
+            "proposals": [{"title": p["title"], "state": p["state"], "changes": [
+                {"label": c["label"], "old": c.get("old_shown", c["old"]), "new": c.get("new_shown", c["new"])}
+                for c in p["changes"]]} for p in content.get("proposals", [])], "allegations_changed": bool(content.get("allegations_changed")),
             "follows": content["history"][-1]["question"] if content.get("history") else None,
             "created_at": row["created_at"].isoformat(),
             "resume_at": row["resume_at"].isoformat() if row["resume_at"] else None,
@@ -255,6 +259,24 @@ def api_reply(job_id):
     if not ai_jobs.answer_question(job_id, text):
         raise Refused("This question isn't waiting for a reply.", 409)
     return jsonify({"ok": True})
+
+
+@bp.route("/api/job/<job_id>/proposal/<int:index>", methods=["POST"])
+def api_proposal(job_id, index):
+    """The user's choice about a change Claude proposed to an allegation."""
+    choice = (request.get_json(silent=True) or {}).get("choice")
+    with ai_allegations.lock:  # so that two clicks can't both act
+        proposals = storage.ai_job_content(_own_job(job_id)).get("proposals", [])
+        if choice not in ("overwrite", "new", "leave") or not 0 <= index < len(proposals):
+            raise Refused("No such choice.", 404)
+        if proposals[index]["state"] != "pending":
+            raise Refused("You have already chosen.", 409)
+        try:
+            state = ai_allegations.decide(g.user.id, proposals[index], choice)
+        except ai_allegations.Refused as exc:
+            raise Refused(str(exc), 409) from exc
+        ai_jobs.change(job_id, lambda c: c["proposals"][index].update(state=state))
+    return jsonify({"state": state})
 
 
 @bp.route("/api/job/<job_id>/snippet/<int:index>")

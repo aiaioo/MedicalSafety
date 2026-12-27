@@ -40,6 +40,7 @@ import restart_notice
 import mailer
 import memlog
 import memtrim
+import ai_allegations
 import ai_materials
 import ai_report
 import ai_web
@@ -596,6 +597,11 @@ def attach_item_creators(parents, list_keys):
             i["creator_name"] = "You"
         elif creator in names:
             i["creator_name"] = names[creator]
+        if i.get("by_ai"):
+            asked = "you" if creator == g.user.id else names.get(creator)
+            i["creator_name"] = f"AI (asked by {asked})" if asked else "AI"
+        if i.get("ai_edited"):
+            i["creator_name"] = f"{i.get('creator_name') or 'unknown'} · rewritten by AI"
     return parents
 
 
@@ -1241,6 +1247,25 @@ def sanitize_cause_title_settings(body, existing):
         "cause_title_font_size": size if isinstance(size, int) and not isinstance(size, bool)
                                  and CAUSE_TITLE_MIN_FONT_SIZE <= size <= CAUSE_TITLE_MAX_FONT_SIZE else 0,
     }
+
+
+# One change to an allegation at a time: it is read, merged and written whole.
+allegations_lock = threading.RLock()
+
+
+def keep_unseen(body, existing):
+    """`body`, a save of an allegation, with the evidence and "to prove" items the tab has never had: those added
+    elsewhere (by another tab, person or the AI) since it loaded. What it had and left out, it deleted."""
+    known = body.get("known_ids")
+    if not isinstance(known, list):
+        return body
+    known = {k for k in known if isinstance(k, str)}
+    out = dict(body)
+    for key in ("inculpatory", "exculpatory", "to_prove"):
+        if isinstance(body.get(key), list):
+            sent = {i.get("id") for i in body[key] if isinstance(i, dict)}
+            out[key] = body[key] + [i for i in existing.get(key, []) if i["id"] not in sent and i["id"] not in known]
+    return out
 
 
 def linkable_ids(kind, already_linked=()):
@@ -6738,7 +6763,12 @@ def api_allegation_item(allegation_id):
         storage.delete_allegation(allegation_id)
         return jsonify({"ok": True})
 
-    body = request.get_json(silent=True) or {}
+    with allegations_lock:
+        return _save_allegation_item(allegation_id, storage.get_allegation(allegation_id) or existing)
+
+
+def _save_allegation_item(allegation_id, existing):
+    body = keep_unseen(request.get_json(silent=True) or {}, existing)
     allowed_report_ids = linkable_ids(
         "report", (e["report_id"] for e in existing.get("inculpatory", []) + existing.get("exculpatory", []))
     )
@@ -7607,6 +7637,7 @@ class AiHelpers:
         return ocr.get_engine().notice
 
 
+ai_allegations.lock = allegations_lock
 ai_web.init(app, AiHelpers)
 
 

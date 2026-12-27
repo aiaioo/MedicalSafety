@@ -44,7 +44,8 @@
 
   // The card's creator, pinned bottom-left .
   function ownerLabel(a) {
-    const name = a.owner_name;
+    let name = a.by_ai ? `AI (asked by ${a.owner_name || "a collaborator"})` : a.owner_name;
+    if (a.ai_edited) name = `${name || "unknown"} · rewritten by AI`;
     return name ? `<span class="card-owner" title="Creator">Creator: ${escapeHtml(name)}</span>` : "";
   }
 
@@ -246,9 +247,15 @@
     return btn;
   }
 
+  // The ids of the items this tab has had from the server or sent to it. The server keeps any it has never had
+  // (added meanwhile in another tab, by someone else or by the AI) rather than take them as deleted.
+  const itemIds = (a) => [...a.inculpatory, ...a.exculpatory, ...a.to_prove].map((i) => i.id);
+  const noteKnown = (a) => { a.known = [...new Set([...(a.known || []), ...itemIds(a)])]; };
+
   async function saveAllegation(id) {
     const allegation = allegations.find((a) => a.id === id);
     if (!allegation) return;
+    const sending = itemIds(allegation);
     const payload = {
       title: allegation.title,
       description: allegation.description,
@@ -256,6 +263,7 @@
       inculpatory: allegation.inculpatory,
       exculpatory: allegation.exculpatory,
       case_ids: allegation.case_ids,
+      known_ids: allegation.known,
     };
     const res = await fetch(allegationUrl(id), {
       method: "POST",
@@ -263,6 +271,7 @@
       body: JSON.stringify(payload),
     });
     if (!res.ok) throw new Error(await res.text());
+    allegation.known = [...new Set([...(allegation.known || []), ...sending])];
     setStatus("Saved");
   }
 
@@ -426,7 +435,7 @@
         return res.json();
       })
       .then((data) => {
-        allegations.push({ ...data, role: "owner", owner_name: "You" });
+        allegations.push({ ...data, role: "owner", owner_name: "You", known: [] });
         selectedId = data.id;
         renderAllegationList();
         renderDetail();
@@ -998,6 +1007,7 @@
         selectedId = focusAllegationId;
         filterActive = false;
       }
+      allegations.forEach(noteKnown);
       renderFilterBar();
       renderAllegationList();
       renderDetail();
