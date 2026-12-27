@@ -71,7 +71,7 @@ def _make_searchable(row: dict, content: dict) -> None:
     for doc_id in content.get("ocr", []):
         pages = ocr_pages(doc_id) if storage.get_role(row["user_id"], "source", doc_id) == "owner" else []
         if pages:
-            note_event(job_id, f"Making {titles[doc_id]} searchable (OCR, {len(pages)} pages)…")
+            note_event(job_id, f"Making {titles[doc_id]} searchable (OCR, {len(pages)} page{'s' if len(pages) > 1 else ''})…")
             while True:
                 _still_running(job_id)
                 try:
@@ -208,6 +208,13 @@ class _Run:
 
     def _limits(self, info: dict) -> bool:
         windows = dict(info.get("unifiedWindows") or {})
+        seen = {name: {"used": w["utilization"], "resets_at": w.get("resetsAt")} for name, w in windows.items()
+                if name in ("five_hour", "seven_day") and isinstance(w.get("utilization"), (int, float))}
+        if seen:
+            try:
+                storage.ai_usage_save({"at": now(), "windows": seen})
+            except Exception:  # only for showing: never a reason to lose the run
+                log.warning("Could not save the usage figures", exc_info=True)
         if info.get("status") == "rejected":
             windows["limit"] = info
         full = [w["resetsAt"] for w in windows.values() if w.get("resetsAt")

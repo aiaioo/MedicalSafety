@@ -123,7 +123,8 @@ def api_ocr_check():
 def api_jobs():
     if request.method == "POST":
         return _create()
-    return jsonify({"jobs": [_summary(row, storage.ai_job_content(row)) for row in storage.ai_job_rows(g.user.id)]})
+    return jsonify({"jobs": [_summary(row, storage.ai_job_content(row)) for row in storage.ai_job_rows(g.user.id)],
+                    "usage": storage.ai_usage(), "ceiling": ai_jobs.USAGE_CEILING})
 
 
 def _create():

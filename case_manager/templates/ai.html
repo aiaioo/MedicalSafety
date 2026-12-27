@@ -12,6 +12,7 @@
   .ai-card { background: white; border: 1px solid #e0e2e8; border-radius: 12px; padding: 18px 20px; margin-bottom: 16px;
     box-shadow: 0 1px 3px rgba(20, 30, 60, 0.05); }
   .ai-card h2 { font-size: 15px; font-weight: 600; margin: 0; }
+  .ai-card h2.ai-title { font-size: 20px; }
   .ai-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
   .ai-muted { color: #6b7385; font-size: 12px; }
   .ai select, .ai textarea { font: inherit; border: 1px solid #cfd4e0; border-radius: 8px; background: white; }
@@ -39,6 +40,11 @@
     font-weight: 600; cursor: pointer; }
   .ai-primary:hover { background: #1b55bb; }
   .ai-primary:disabled { background: #a9bfe8; cursor: default; }
+  .ai-usage { border-top: 1px solid #eef0f4; margin-top: 14px; padding-top: 10px; display: flex; flex-wrap: wrap; gap: 8px 24px; }
+  .ai-usage > div { flex: 1 1 220px; }
+  .ai-usage > p { flex-basis: 100%; margin: 0; }
+  .ai-usage .ai-progress { margin: 4px 0; }
+  .ai-usage .ai-progress div.high { background: #c98a00; }
   .ai-privacy { display: flex; gap: 8px; align-items: flex-start; margin: 12px 0 0; }
   .ai-privacy svg { flex-shrink: 0; margin-top: 1px; }
   .ai-error { background: #fdecee; color: #8c0019; border-radius: 8px; padding: 10px 14px; }
@@ -90,7 +96,7 @@
 
   <section class="ai-card">
     <div class="ai-head">
-      <h2>Material</h2>
+      <h2 class="ai-title">Information to use</h2>
       <div class="ai-cause"><label class="ai-muted" for="cause">Cause</label> <select id="cause"></select></div>
     </div>
     <div class="ai-toolbar">
@@ -112,6 +118,7 @@
       </label>
       <button type="button" class="ai-primary" id="ask">Ask Claude</button>
     </div>
+    <div class="ai-usage" id="usage" hidden></div>
     <p class="ai-muted ai-privacy">
       <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>
       <span>The pages Claude reads are sent to Anthropic. Blacked-out information will not be visible to the AI vendor.</span>

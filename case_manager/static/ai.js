@@ -61,8 +61,8 @@
     materials.documents.forEach(function (d) {
       var row = el('div', { 'class': 'ai-item' }, [checkbox('pick-doc', d.id, d.title).label]);
       function marked(kind) {
-        if (kind !== 'image' && kind !== 'mixed') return;
-        row.appendChild(el('span', { 'class': 'ai-pill', text: kind === 'image' ? 'Scan' : 'Some scans' }));
+        var label = { image: 'images', text: 'text', mixed: 'text and images' }[kind];
+        if (label) row.appendChild(el('span', { 'class': 'ai-pill', text: label }));
       }
       if (d.kind) marked(d.kind);
       else call('/api/doc/' + encodeURIComponent(d.id) + '/text-kind').then(function (r) { marked(r.kind); }).catch(function () {});
@@ -310,10 +310,34 @@
     });
   }
 
+  // The subscription's allowances, as Claude reported them while last answering.
+  function showUsage(usage, ceiling) {
+    var box = $('usage');
+    box.hidden = !usage;
+    if (!usage) return;
+    box.textContent = '';
+    [['five_hour', '5-hour limit'], ['seven_day', 'Weekly limit']].forEach(function (pair) {
+      var w = usage.windows[pair[0]];
+      if (!w) return;
+      var over = w.resets_at && w.resets_at * 1000 <= Date.now();
+      var used = over ? 0 : Math.round(100 * w.used);
+      var bar = el('div', { 'class': used >= ceiling * 100 ? 'high' : '' });
+      bar.style.width = Math.min(used, 100) + '%';
+      var when = over ? 'has reset since the last reading' : w.resets_at ? 'resets ' + new Date(w.resets_at * 1000).toLocaleString([], {
+        weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '';
+      box.appendChild(el('div', {}, [
+        el('div', { 'class': 'ai-muted', text: pair[1] + ': ' + (over ? '' : used + '% used, ') + when }),
+        el('div', { 'class': 'ai-progress', 'aria-hidden': 'true' }, [bar])]));
+    });
+    box.appendChild(el('p', { 'class': 'ai-muted', text: 'As of ' + new Date(usage.at).toLocaleString() +
+      '. Updated when a question runs. Questions pause at ' + Math.round(ceiling * 100) + '%.' }));
+  }
+
   function refresh() {
     clearTimeout(timer);
     call('/ai/api/jobs').then(function (data) {
       showJobs(data.jobs);
+      showUsage(data.usage, data.ceiling);
       var busy = data.jobs.some(function (j) { return ['queued', 'running', 'paused'].indexOf(j.state) >= 0; });
       if (busy) timer = setTimeout(refresh, 3000);
     }).catch(function (e) { problem(e.message); });

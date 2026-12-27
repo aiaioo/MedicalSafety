@@ -3704,6 +3704,19 @@ def _ai_job_key(storage_owner: str, job_id: str) -> str:
     return f"storage/{storage_owner}/ai/{job_id}.json"
 
 
+_AI_USAGE_KEY = "storage/ai_usage.json"
+
+
+def ai_usage_save(usage: dict) -> None:
+    """The Claude allowances as last reported (see ai_jobs): one for the whole site, as there is one sign-in."""
+    get_storage_backend().write_bytes(_AI_USAGE_KEY, json.dumps(usage).encode("utf-8"))
+
+
+def ai_usage() -> dict | None:
+    backend = get_storage_backend()
+    return json.loads(backend.read_bytes(_AI_USAGE_KEY)) if backend.exists(_AI_USAGE_KEY) else None
+
+
 def is_ai_user(user_id: int) -> bool:
     with _cursor() as cur:
         cur.execute("SELECT ai_user FROM users WHERE id = %s", (user_id,))
