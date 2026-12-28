@@ -1,0 +1,34 @@
+# One script, cut off from everything: see ai_sandbox/sandbox.py. Installed by deploy/setup-ai.sh.
+[Unit]
+Description=case_manager sandbox, one script
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/bin/python3 -I /opt/case-ai/sandbox.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+DynamicUser=yes
+PrivateNetwork=yes
+IPAddressDeny=any
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectProc=invisible
+ProcSubset=pid
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+NoNewPrivileges=true
+CapabilityBoundingSet=
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+InaccessiblePaths=-/opt/case_manager -/opt/case_progress_crawler -/etc/case-manager -/var/backups -/var/lib -/run/postgresql -/run/case-ai
+MemoryMax=200M
+MemorySwapMax=0
+TasksMax=16
+CPUQuota=60%
+RuntimeMaxSec=60
+OOMScoreAdjust=900

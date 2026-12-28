@@ -1,0 +1,13 @@
+# Where the web app sends Claude's Python scripts (ai_sandbox/sandbox.py). Installed by deploy/setup-ai.sh.
+[Unit]
+Description=case_manager sandbox for Claude's scripts
+
+[Socket]
+ListenStream=/run/case-ai-sandbox.sock
+SocketUser=case-manager
+SocketMode=0600
+Accept=yes
+MaxConnections=1
+
+[Install]
+WantedBy=sockets.target

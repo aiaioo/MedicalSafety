@@ -16,6 +16,7 @@ PAGES_PER_SESSION = 40  # after which a fresh session carries on, so that no ses
 MAX_SESSIONS = 100
 MAX_ROUNDS = 8
 MAX_FINDINGS = 150
+MAX_NOTEBOOK = 200
 MAX_QUESTIONS_PER_ROUND = 12
 MAX_REPORTS = 12
 MAX_STALLS = 2  # sessions in a row that got nowhere
@@ -26,7 +27,9 @@ QUESTION = "Full analysis of the selected material: was anything negligent or wr
 AGENTS = {"read": "Worker", "question": "Questioner", "answer": "Worker", "check": "Checker", "report": "Reporter"}
 MODELS = {"read": "sonnet", "question": "opus", "answer": "sonnet", "check": "opus", "report": "sonnet"}
 
-_READERS = {"list_materials", "read_pages", "view_page", "read_report", "search_literature", "ask_user", "finish_phase"}
+_READERS = {"list_materials", "read_pages", "view_page", "page_overview", "search_pages", "run_python", "fetch_page",
+            "read_report", "search_literature", "ask_user", "finish_phase",
+            "remember", "forget", "notebook"}
 _ALLEGATIONS = {"list_allegations", "add_allegation", "add_to_allegation", "propose_allegation_update"}
 _WORKER = {"record_pages", "record_finding", "save_paper"} | _ALLEGATIONS
 TOOLS = {"read": _READERS | _WORKER, "question": _READERS | {"ask_question"},
@@ -40,6 +43,9 @@ one session of one of them: only what is recorded with the tools is passed on. T
 claim that does not survive checking is recorded as such, never dressed up. Allegations and defences are both claims to \
 test, not evidence. Cite nothing you have not seen. Do not use submit_answer or save_note; end your part with \
 finish_phase. If you are told there is enough for this session, record what you have and end your turn.
+Keep the team's working notebook (notebook): leads still to follow, doubts, what you mean to check next, as they occur \
+to you, since you may be cut off. Mark an entry done once it is dealt with. Findings and page records go in their own \
+tools, not there.
 """
 SYSTEM = {
     "read": _COMMON + """You are the Worker, reading the material.
@@ -82,12 +88,51 @@ examined, and what records to ask for.
 }
 
 
+# A kept agent's instructions are fixed when it starts, so the Worker's cover both of its parts.
+SYSTEM["worker"] = SYSTEM["read"] + "\n\nLater turns may ask you to answer instead:\n" + SYSTEM["answer"][len(_COMMON):]
+AGENT_TOOLS = {"Worker": TOOLS["read"] | TOOLS["answer"], "Questioner": TOOLS["question"], "Checker": TOOLS["check"],
+               "Reporter": TOOLS["report"]}
+RECYCLE_PAGES = 120  # a kept agent is replaced once it has opened this many pages, before its context gets too long
+
+
+def system_for(phase: str) -> str:
+    return SYSTEM["worker" if AGENTS[phase] == "Worker" else phase]
+
+
+def resume_prompt(content: dict, notes_seen: int) -> str:
+    """For an agent that is still running and remembers: only what may have changed."""
+    full = content["full"]
+    parts = ["Your next turn. You are now to " + {"read": "carry on reading.", "question": "ask questions.",
+             "answer": "answer the open questions and challenges.", "check": "check the findings.",
+             "report": "write the reports."}[full["phase"]]
+             + (f" This is round {full['round']} of at most {full['rounds']}." if full["round"] else "")]
+    if content["team"]:
+        parts.append("Notes from the user's team:\n" + "\n".join(f"- {t}" for t in content["team"]))
+    if content["clarifications"]:
+        last = content["clarifications"][-1]
+        parts.append(f"Latest reply from the user: {last['answer']}")
+    if content["notes"][notes_seen:]:
+        parts.append("Page records added since your last turn:\n" + "\n".join(
+            f"- [{n['doc_id']} pp. {n['pages']}] {n['note']}" for n in content["notes"][notes_seen:]))
+    if content["findings"]:
+        parts.append("The findings ledger now:\n" + ledger(content))
+    if content["questions"]:
+        parts.append("Questions:\n" + "\n".join(
+            f"- {q['id']} (round {q['round']}): {q['question']}\n  " +
+            (f"Answer: {q['answer']}" if q["answer"] is not None else "OPEN") for q in content["questions"]))
+    if notebook(content):
+        parts.append(notebook(content))
+    parts.append("Still to do in this part:\n" + (outstanding(content) or "Nothing required; finish with finish_phase "
+                                                  "when you are done."))
+    return "\n\n".join(parts)
+
+
 def new(limit: int, rounds: int, sections: list) -> dict:
     """`sections`: [report_id, section, level] of each selected report section."""
     return {"full": {"limit": limit, "batch": limit, "rounds": rounds, "round": 0, "phase": "read", "ended": False,
                      "sections": sections, "opened": [], "session_pages": 0, "stalls": 0, "mark": None},
             "pages_done": {}, "sections_done": [], "findings": [], "changes": 0, "questions": [], "reports_made": [],
-            "team": []}
+            "team": [], "notebook": []}
 
 
 def suggested_sessions(pages: int, rounds: int) -> int:
@@ -223,6 +268,12 @@ def ledger(content: dict) -> str:
     return "\n".join(lines)
 
 
+def notebook(content: dict) -> str:
+    """The open entries of the working notebook, as a part of an agent's task; empty if none."""
+    lines = [f"- {n['id']} ({n['agent']}): {n['text']}" for n in content.get("notebook", []) if not n["done"]]
+    return "Open entries of the working notebook:\n" + "\n".join(lines) if lines else ""
+
+
 def prompt(content: dict) -> str:
     full = content["full"]
     parts = [f"Task:\n{content['question']}"]
@@ -245,6 +296,8 @@ def prompt(content: dict) -> str:
         parts.append("Questions so far:\n" + "\n".join(
             f"- {q['id']} (round {q['round']}): {q['question']}\n  " +
             (f"Answer: {q['answer']}" if q["answer"] is not None else "OPEN") for q in content["questions"]))
+    if notebook(content):
+        parts.append(notebook(content))
     if content["reports_made"]:
         parts.append("Reports already written:\n" + "\n".join(
             f"- [{r['class']}] {r['name']} (findings {', '.join(r['findings'])})" for r in content["reports_made"]))

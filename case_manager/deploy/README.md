@@ -80,13 +80,20 @@ it, give it an API key (Anthropic's terms don't allow serving other people from 
   with a token for that run: they read the case (blacked-out parts removed), search PubMed, save open-access PDFs from
   NCBI's PMC dataset into the cause's documents, write reports, and add to the cause's allegations. Search words leave the server.
 - After changing `ai_runner/runner.py` or the service file, run `deploy/setup-ai.sh` again (deploy.sh doesn't).
+- Claude's memory of each cause (`ai_memory.py`) is one encrypted file in the cause owner's storage. An entry is shown
+  only to someone who can still open what it may have been drawn from, with the same blackouts.
+- A full analysis keeps its Claude processes running between turns, so they remember what they read;
+  `CASE_AI_KEEP_AGENTS=0` starts each turn afresh. Their context is only in the runner's memory.
+- Claude's Python scripts run in a sandbox (`ai_sandbox/sandbox.py`), one throwaway systemd service for each, with no
+  network, no sight of the app's files, little memory, no swap and 60 seconds. Only the web app can reach its socket.
+  `setup-ai.sh` installs it too; until then Claude isn't offered the tool.
 - Selected scans the asker owns, never OCR'd before, are OCR'd first, after the asker agrees (it sends them to the OCR
   service). The causes offered are those of the workspace picked on the home page.
 - One job runs at a time. Jobs are kept encrypted in `storage/<owner of the workspace>/ai/`. No Claude session is saved.
 - A job pauses when 90% of a usage allowance is gone (`CASE_AI_USAGE_CEILING` in the web app's environment) and
   resumes after the reset. A restart locks the site, so jobs carry on once the encryption key is entered.
 
-Set up once, and again after a change to `ai_runner/` or the service file (a deploy doesn't do it):
+Set up once, and again after a change to `ai_runner/`, `ai_sandbox/` or their unit files (a deploy doesn't do it):
 
 ```bash
 sudo deploy/setup-ai.sh /home/<you>/.local/bin/claude     # from /opt/case_manager

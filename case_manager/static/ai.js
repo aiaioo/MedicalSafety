@@ -97,9 +97,32 @@
     countChosen();
   }
 
+  // What Claude remembers of the chosen cause, so that it can be read and put right.
+  function loadMemory() {
+    var cause = $('cause').value;
+    if (!cause) return;
+    call('/ai/api/memory?cause=' + encodeURIComponent(cause)).then(function (data) {
+      if (cause !== $('cause').value) return;
+      $('memory').hidden = !data.entries.length;
+      $('memoryTitle').textContent = 'Claude’s memory of this cause (' + data.entries.length + ')';
+      $('memoryList').textContent = '';
+      data.entries.forEach(function (e) {
+        $('memoryList').appendChild(el('div', { 'class': 'ai-memory' }, [
+          el('div', {}, [el('div', { text: e.text }),
+                         el('div', { 'class': 'ai-muted', text: e.agent + ', ' + new Date(e.at).toLocaleDateString() })]),
+          el('button', { type: 'button', 'class': 'ai-link', text: 'Forget', onclick: function () {
+            call('/ai/api/memory/' + e.id + '?cause=' + encodeURIComponent(cause), { method: 'DELETE' })
+              .then(loadMemory).catch(function (error) { problem(error.message); });
+          } })]));
+      });
+    }).catch(function (e) { problem(e.message); });
+  }
+
   function loadMaterials() {
     var cause = $('cause').value;
     if (!cause) return;
+    $('memory').hidden = true;
+    loadMemory();
     materials = { documents: [], reports: [] };
     showMaterials();
     call('/ai/api/materials?cause=' + encodeURIComponent(cause)).then(function (data) {
@@ -312,8 +335,8 @@
       var pdf = '/api/report/' + r.id + '/export';
       box.appendChild(el('div', { 'class': 'ai-report' }, [
         el('a', { href: '/reports?report=' + r.id, target: '_blank', text: r.name }),
-        el('span', { 'class': 'ai-muted' }, [el('a', { href: pdf + '?annexures=1', text: 'PDF' }), ' · ',
-                                            el('a', { href: pdf, text: 'Short PDF' })])]));
+        el('span', { 'class': 'ai-muted' }, [el('a', { href: pdf, text: 'PDF',
+                                                      title: 'Without the source pages; the report’s own page offers them' })])]));
     });
     return box;
   }
@@ -356,7 +379,17 @@
     }
     var talk = f.round ? el('details', { 'class': 'ai-part', 'data-k': 'rounds' },
                            [el('summary', { text: 'Rounds: questions, answers and checks' })].concat(rounds)) : null;
-    return [f.reports.length ? reportList(f.reports) : null, findings, talk, coverage].filter(Boolean);
+    var book = f.notebook.length ? el('details', { 'class': 'ai-part', 'data-k': 'notebook' }, [
+      el('summary', { text: 'Working notebook (' + f.notebook.filter(function (n) { return !n.done; }).length + ' open)' })
+    ].concat(f.notebook.map(function (n) {
+      return el('div', { 'class': 'ai-finding' + (n.done ? ' ai-muted' : '') }, [
+        el('div', { text: n.text }), el('div', { 'class': 'ai-muted', text: n.id + ' · ' + n.agent + (n.done ? ' · done' : '') })]);
+    }))) : null;
+    var t = f.tokens;
+    var used = t ? el('div', { 'class': 'ai-part ai-muted', text: 'Tokens so far: ' + [['read for the first time', t['new'] + t.written],
+      ['re-read from cache', t.cached], ['written by Claude', t.output]].map(function (p) {
+        return Math.round(p[1] / 1000) + 'k ' + p[0]; }).join(', ') }) : null;
+    return [f.reports.length ? reportList(f.reports) : null, findings, talk, book, coverage, used].filter(Boolean);
   }
 
   var STATES = { queued: 'Waiting its turn', running: 'Working', waiting: 'Needs your reply', paused: 'Paused',
@@ -589,6 +622,7 @@
     call('/ai/api/jobs').then(function (data) {
       showJobs(data.jobs);
       showUsage(data.usage, data.ceiling);
+      loadMemory();
       var busy = data.jobs.some(function (j) { return ['queued', 'running', 'paused'].indexOf(j.state) >= 0; });
       if (busy) timer = setTimeout(refresh, 3000);
     }).catch(function (e) { problem(e.message); });

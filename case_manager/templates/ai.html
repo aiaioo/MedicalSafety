@@ -96,6 +96,7 @@
   .ai-report { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; overflow-wrap: anywhere; }
   .ai-report > span { white-space: nowrap; }
   .ai-part { margin-top: 12px; font-size: 13px; }
+  .ai-memory { display: flex; justify-content: space-between; gap: 12px; border-top: 1px solid #eef0f4; padding: 8px 0; }
   .ai-part > summary { cursor: pointer; font-weight: 600; }
   .ai-finding { border-top: 1px solid #eef0f4; padding: 10px 0; margin-top: 8px; }
   .ai-follow { margin-top: 12px; }
@@ -125,6 +126,7 @@
       <div class="ai-list"><h3>Documents</h3><div class="ai-items" id="documents"></div></div>
       <div class="ai-list"><h3>Reports</h3><div class="ai-items" id="reports"></div></div>
     </div>
+    <details class="ai-part" id="memory" hidden><summary id="memoryTitle"></summary><div id="memoryList"></div></details>
   </section>
 
   <section class="ai-card">

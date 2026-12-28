@@ -40,6 +40,7 @@ import restart_notice
 import mailer
 import memlog
 import memtrim
+import ai_memory
 import ai_allegations
 import ai_materials
 import ai_report
@@ -6656,10 +6657,12 @@ def api_cause(cause_id):
         fallback_cause_id = resolve_default_cause_id(create=False, exclude_cause_id=cause_id)
         if not fallback_cause_id:
             raise DocumentError("Cannot delete your last remaining cause", 400)
+        memory = ai_memory.file_of(cause_id, g.user.id)  # whose it was can't be told once the cause is gone
         try:
             storage.delete_cause(cause_id, fallback_cause_id, g.user.id)
         except psycopg2.errors.ForeignKeyViolation:
             raise DocumentError("The replacement cause was just deleted; try again", 409)
+        storage.get_storage_backend().delete(memory)
         return jsonify({"ok": True})
 
     body = request.get_json(silent=True) or {}

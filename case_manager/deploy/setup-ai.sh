@@ -14,12 +14,15 @@ id case-ai >/dev/null 2>&1 || useradd --system --home /var/lib/case-ai --shell /
 install -d -m 755 /opt/case-ai
 install -d -m 700 -o case-ai -g case-ai /var/lib/case-ai /var/lib/case-ai/claude /var/lib/case-ai/work
 install -m 644 ai_runner/runner.py /opt/case-ai/runner.py
+install -m 644 ai_sandbox/sandbox.py /opt/case-ai/sandbox.py
+install -m 644 deploy/case-ai-sandbox.socket 'deploy/case-ai-sandbox@.service' /etc/systemd/system/
 if [ -n "${1:-}" ]; then
   install -m 755 "$(readlink -f "$1")" /opt/case-ai/claude
 fi
 [ -x /opt/case-ai/claude ] || { echo "No /opt/case-ai/claude yet: give the program to copy as the argument." >&2; exit 1; }
 install -m 644 deploy/case-ai-runner.service /etc/systemd/system/case-ai-runner.service
 systemctl daemon-reload
-systemctl enable --quiet case-ai-runner
+systemctl enable --quiet case-ai-runner case-ai-sandbox.socket
+systemctl restart case-ai-sandbox.socket
 systemctl restart case-ai-runner
 systemctl --no-pager --lines=0 status case-ai-runner

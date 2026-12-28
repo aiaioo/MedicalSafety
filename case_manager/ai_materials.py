@@ -10,15 +10,21 @@ import json
 import threading
 import unicodedata
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 import ai_allegations
 import ai_full
 import ai_jobs
 import ai_literature
+import ai_memory
+import ai_tools_extra
 import storage
 
 PAGES_PER_READ = 10
+FULL_WIDTH = 900  # pixels of a page picture: enough to read, at about half the tokens of a larger one
+OVERVIEW_PAGES, OVERVIEW_WIDTH = 6, 320
+MAX_MATCHES = 80
+MAX_FETCHES = 15
 CHARS_PER_READ = 60_000
 
 
@@ -177,14 +183,147 @@ def read_pages(job_id, user_id, content, args):
 def view_page(job_id, user_id, content, args):
     doc = _document(user_id, content, args.get("doc_id"))
     number = _page(doc, args.get("page"))
+    region = args.get("region")
+    if region is not None:  # a closer look at part of it: not the page having been read
+        if not (isinstance(region, list) and len(region) == 4 and all(isinstance(v, (int, float)) for v in region)):
+            raise ToolError("region is [x, y, width, height], each a fraction of the page from 0 to 1.")
+        x, y = (min(max(v, 0.0), 0.95) for v in region[:2])
+        clip = (x, y, min(max(region[2], 0.05), 1 - x), min(max(region[3], 0.05), 1 - y))
+        return [_image(pages.png(doc["id"], number, int(min(1000 / clip[2], 4000)), clip, []))]
     _session_room(content)
-    png = pages.png(doc["id"], number, 1300, None, [])
-    jpeg = io.BytesIO()
-    Image.open(io.BytesIO(png)).convert("RGB").save(jpeg, "JPEG", quality=80)
+    png = pages.png(doc["id"], number, FULL_WIDTH, None, [])
     _mark_read(job_id, doc["id"], [number])
     _opened(job_id, doc["id"], [number])
     ai_jobs.note_event(job_id, f"Looked at {doc['title']}, page {number}.")
-    return [{"type": "image", "data": base64.b64encode(jpeg.getvalue()).decode("ascii"), "mimeType": "image/jpeg"}]
+    return [_image(png)]
+
+
+def _image(picture) -> dict:
+    """A tool's picture, from PNG bytes or a PIL image."""
+    if isinstance(picture, bytes):
+        picture = Image.open(io.BytesIO(picture))
+    jpeg = io.BytesIO()
+    picture.convert("RGB").save(jpeg, "JPEG", quality=80)
+    return {"type": "image", "data": base64.b64encode(jpeg.getvalue()).decode("ascii"), "mimeType": "image/jpeg"}
+
+
+def page_overview(job_id, user_id, content, args):
+    """Small pictures of several pages at once, for finding one's way; too small to count as reading them."""
+    doc = _document(user_id, content, args.get("doc_id"))
+    first = _page(doc, args.get("first"))
+    numbers = range(first, min(doc["pages"], first + OVERVIEW_PAGES - 1) + 1)
+    thumbs = [Image.open(io.BytesIO(pages.png(doc["id"], n, OVERVIEW_WIDTH, None, []))).convert("RGB") for n in numbers]
+    width, height = OVERVIEW_WIDTH + 12, max(t.height for t in thumbs) + 28
+    sheet = Image.new("RGB", (width * min(3, len(thumbs)), height * ((len(thumbs) + 2) // 3)), "#888888")
+    draw = ImageDraw.Draw(sheet)
+    for i, (number, thumb) in enumerate(zip(numbers, thumbs)):
+        x, y = (i % 3) * width + 6, (i // 3) * height + 22
+        draw.text((x, y - 18), f"page {number}", fill="white", font_size=15)
+        sheet.paste(thumb, (x, y))
+    ai_jobs.note_event(job_id, f"Glanced at {doc['title']}, pages {numbers[0]}–{numbers[-1]}.")
+    return [_image(sheet)]
+
+
+def search_pages(job_id, user_id, content, args):
+    terms = [" ".join(str(t).split()).casefold() for t in (args.get("terms") or []) if str(t).strip()][:10]
+    if not terms:
+        raise ToolError("Give the words to look for, as a list; a line with any of them is returned.")
+    found, unsearchable, total = [], [], 0
+    for chosen in content["documents"]:
+        if args.get("doc_id") not in (None, "", chosen["id"]):
+            continue
+        doc = _document(user_id, content, chosen["id"])
+        for number in range(1, doc["pages"] + 1):
+            lines = page_text(doc["id"], number).split("\n")
+            if lines == [""]:
+                unsearchable.append(f"{doc['id']} p.{number}")
+            for i, line in enumerate(lines):
+                if any(t in " ".join(line.split()).casefold() for t in terms):
+                    total += 1
+                    if len(found) < MAX_MATCHES:
+                        found.append(f"{doc['id']} p.{number}: {' '.join(lines[max(0, i - 1):i + 2])[:240]}")
+    ai_jobs.note_event(job_id, f"Searched the pages for: {', '.join(terms)[:200]}")
+    out = "\n".join(found) or "No line has any of these words."
+    if total > len(found):
+        out += f"\n({total - len(found)} more matches: search for something narrower, or one document.)"
+    if unsearchable:
+        out += (f"\nNot searched, having no text ({len(unsearchable)} pages; look at them): "
+                + ", ".join(unsearchable[:30]))
+    return _text(out)
+
+
+def fetch_page(job_id, user_id, content, args):
+    url = str(args.get("url", "")).strip()
+    if content.get("fetches", 0) >= MAX_FETCHES * (4 if content.get("full") else 1):
+        raise ToolError("No more pages may be fetched for this question.")
+    ai_jobs.change(job_id, lambda c: c.update(fetches=c.get("fetches", 0) + 1))
+    start = args.get("start")
+    try:
+        text = ai_tools_extra.fetch(url, start if isinstance(start, int) and start > 0 else 0)
+    except ai_tools_extra.Unavailable as exc:
+        raise ToolError(str(exc)) from exc
+    ai_jobs.note_event(job_id, f"Read the web page {url[:200]}")
+    return _text(text)
+
+
+def run_python(job_id, user_id, content, args):
+    code = str(args.get("code", ""))
+    if not code.strip() or len(code) > 40_000:
+        raise ToolError("Give the script (up to 40,000 characters).")
+    texts, titles = {}, {}
+    for chosen in content["documents"]:
+        doc = _document(user_id, content, chosen["id"])
+        texts[doc["id"]] = [page_text(doc["id"], n) for n in range(1, doc["pages"] + 1)]
+        titles[doc["id"]] = doc["title"]
+    ai_jobs.note_event(job_id, "Ran a script on the page text.")
+    try:
+        return _text(ai_tools_extra.run_python(code, texts, titles))
+    except ai_tools_extra.Unavailable as exc:
+        raise ToolError(str(exc)) from exc
+
+
+def notebook(job_id, user_id, content, args):
+    """The agents' working notebook: kept with the job, so encrypted like the rest of it."""
+    if not content.get("full"):
+        raise ToolError("Use save_note.")
+    text, entry_id = str(args.get("text", "")).strip()[:1000], str(args.get("entry_id") or "")
+    done = args.get("done") is True
+    book = content.get("notebook", [])
+    if entry_id and not any(n["id"] == entry_id for n in book):
+        raise ToolError(f"There is no entry {entry_id}.")
+    if not entry_id and (not text or len(book) >= ai_full.MAX_NOTEBOOK):
+        raise ToolError("Give the entry's text." if not text else "The notebook is full: rewrite entries.")
+    made = []
+
+    def edit(c):
+        entries = c.setdefault("notebook", [])
+        entry = next((n for n in entries if n["id"] == entry_id), None)
+        if entry is None:
+            entry = {"id": f"N{len(entries) + 1:02d}", "agent": ai_full.AGENTS[c["full"]["phase"]], "text": text,
+                     "done": False}
+            entries.append(entry)
+        entry.update(text=text or entry["text"], done=done)
+        made.append(entry["id"])
+    ai_jobs.change(job_id, edit)
+    return _text(f"Noted as {made[0]}.")
+
+
+def remember(job_id, user_id, content, args):
+    agent = ai_full.AGENTS[content["full"]["phase"]] if content.get("full") else "Claude"
+    try:
+        entry = ai_memory.remember(content, user_id, agent, str(args.get("text", "")), str(args.get("entry_id") or ""))
+    except ai_memory.Refused as exc:
+        raise ToolError(str(exc)) from exc
+    ai_jobs.note_event(job_id, f"Remembered: {str(args.get('text', ''))[:200]}")
+    return _text(f"Kept as {entry}.")
+
+
+def forget(job_id, user_id, content, args):
+    try:
+        ai_memory.forget(content["scope"]["id"], user_id, str(args.get("entry_id", "")))
+    except ai_memory.Refused as exc:
+        raise ToolError(str(exc)) from exc
+    return _text("Forgotten.")
 
 
 def read_report(job_id, user_id, content, args):
@@ -555,8 +694,20 @@ TOOLS = [
     _tool("list_materials", "The documents and reports the user selected.", {}, []),
     _tool("read_pages", f"The text of up to {PAGES_PER_READ} pages of a document.",
           {"doc_id": _STR, "first": _INT, "last": _INT}, ["doc_id", "first"]),
-    _tool("view_page", "A picture of one page: for scans, handwriting, charts and tables.",
-          {"doc_id": _STR, "page": _INT}, ["doc_id", "page"]),
+    _tool("view_page", "A picture of one page: for scans, handwriting, charts and tables. Give region [x, y, width, "
+                       "height] (fractions of the page) to see that part enlarged.",
+          {"doc_id": _STR, "page": _INT, "region": {"type": "array", "items": {"type": "number"}}}, ["doc_id", "page"]),
+    _tool("page_overview", f"Small pictures of up to {OVERVIEW_PAGES} pages from `first`, to find your way. Does not "
+                           "count as reading them.", {"doc_id": _STR, "first": _INT}, ["doc_id", "first"]),
+    _tool("search_pages", "Lines of the selected documents' text containing any of the words or phrases, with page "
+                          "numbers. Use it to find things before opening pages.",
+          {"terms": {"type": "array", "items": _STR}, "doc_id": _STR}, ["terms"]),
+    _tool("run_python", "Run a Python 3 script (standard library only; no network or files) to calculate, compare or "
+                        "tabulate. `pages` is {doc_id: [text of page 1, ...]} and `titles` {doc_id: title}; print what "
+                        "you want back.", {"code": _STR}, ["code"]),
+    _tool("fetch_page", "The words of a web page or PDF on a government, PubMed Central, WHO, NICE, doi.org or Indian "
+                        "legal site. The address leaves this server: put nothing identifying anyone in it.",
+          {"url": _STR, "start": _INT}, ["url"]),
     _tool("read_report", "The text of one section of a selected report.",
           {"report_id": _STR, "section": _INT}, ["report_id", "section"]),
     _tool("search_literature", "Search PubMed for papers, reviews and guidelines; gives abstracts and links. The words "
@@ -597,6 +748,12 @@ TOOLS = [
            "detail": _STR, "reply": _STR, "citations": _objects({"doc_id": _STR, "page": _INT, "quote": _STR},
                                                  ["doc_id", "page", "quote"])},
           ["status"]),
+    _tool("notebook", "Write in the team's working notebook for this analysis, or change an entry by entry_id (done: "
+                      "true once dealt with).", {"text": _STR, "entry_id": _STR, "done": {"type": "boolean"}}, []),
+    _tool("remember", "Keep something about this cause for later questions and analyses: a lead still to follow, a fact "
+                      "hard to find again, a correction or preference of the user's. Give entry_id to rewrite an entry.",
+          {"text": _STR, "entry_id": _STR}, ["text"]),
+    _tool("forget", "Remove an entry of your memory that is wrong or done with.", {"entry_id": _STR}, ["entry_id"]),
     _tool("ask_user", "Ask the user for a clarification you cannot do without, then end your turn.",
           {"question": _STR}, ["question"]),
     _tool("submit_answer", "Give the final answer (Markdown) with its citations.",
@@ -614,14 +771,20 @@ _CLASSED = _tool("write_report", "Write one report of the analysis. body: the wh
                  {"title": _STR, "class": {"type": "string", "enum": list(ai_full.CLASSES)}, "body": _STR,
                   "findings": {"type": "array", "items": _STR}, "citations": _CITATIONS},
                  ["title", "class", "body", "findings", "citations"])
-_FULL_ONLY = {"record_pages", "record_finding", "ask_question", "answer_question", "check_finding", "finish_phase"}
+_FULL_ONLY = {"notebook", "record_pages", "record_finding", "ask_question", "answer_question", "check_finding", "finish_phase"}
 
 
 def tools_for(job_id: str) -> list:
+    return [t for t in _tools_for(job_id) if t["name"] != "run_python" or ai_tools_extra.can_run_python()]
+
+
+def _tools_for(job_id: str) -> list:
     row = storage.ai_job_row(job_id)
     content = storage.ai_job_content(row) if row is not None else {}
     if content.get("full"):
-        names = ai_full.TOOLS[content["full"]["phase"]]
+        phase = content["full"]["phase"]
+        # a kept agent is told its tools once, so all of its parts'; what each part may use is checked in call()
+        names = ai_full.AGENT_TOOLS[ai_full.AGENTS[phase]] if ai_jobs.KEEP_AGENTS else ai_full.TOOLS[phase]
         names = names if content.get("may_allege") else names - ai_full._ALLEGATIONS
         return [_CLASSED if t["name"] == "write_report" else t for t in TOOLS if t["name"] in names]
     hidden = _FULL_ONLY if content.get("may_write") else _FULL_ONLY | {"write_report"}
@@ -633,7 +796,8 @@ _HANDLERS = {f.__name__: f for f in (list_materials, read_pages, view_page, read
                                      submit_answer, write_report, search_literature, save_paper,
                                      list_allegations, add_allegation, add_to_allegation,
                                      propose_allegation_update, record_pages, record_finding,
-                                     ask_question, answer_question, check_finding, finish_phase)}
+                                     ask_question, answer_question, check_finding, finish_phase,
+                                     page_overview, search_pages, run_python, fetch_page, remember, forget, notebook)}
 
 
 def call(job_id: str, name: str, args: dict) -> tuple[list, bool]:

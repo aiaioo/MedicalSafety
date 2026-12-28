@@ -16,8 +16,8 @@ StateDirectory=case-ai
 StateDirectoryMode=0700
 
 # The droplet is small: Claude is the first thing to go if memory runs out, and never the site.
-MemoryHigh=350M
-MemoryMax=450M
+MemoryHigh=450M
+MemoryMax=550M
 MemorySwapMax=500M
 OOMScoreAdjust=800
 Nice=5

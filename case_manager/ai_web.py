@@ -12,6 +12,7 @@ import ai_allegations
 import ai_full
 import ai_jobs
 import ai_materials
+import ai_memory
 import storage
 
 log = logging.getLogger(__name__)
@@ -52,6 +53,7 @@ def init(app, helpers) -> None:
                                             helpers.part_of_run)
     ai_jobs.ocr_pages, ai_jobs.ocr_start = helpers.ocr_pages, helpers.ocr_start
     ai_materials.writer, ai_materials.add_paper = helpers.write_report, helpers.add_paper
+    ai_memory.blackouts = helpers.blackouts
     app.register_blueprint(bp)
     ai_jobs.start()
 
@@ -103,6 +105,24 @@ def api_materials():
             {"title": s["title"], "level": s["level"]}
             for s in ai_materials.report_sections(full["doc"] if full else None)]})
     return jsonify({"documents": documents, "reports": reports})
+
+
+@bp.route("/api/memory")
+def api_memory():
+    """What Claude remembers of a cause, as far as this user may see it."""
+    cause = _cause(request.args.get("cause"))
+    return jsonify({"entries": [{k: e[k] for k in ("id", "text", "agent", "at")}
+                                for e in ai_memory.visible(cause["id"], g.user.id)]})
+
+
+@bp.route("/api/memory/<entry_id>", methods=["DELETE"])
+def api_forget(entry_id):
+    cause = _cause(request.args.get("cause"))
+    try:
+        ai_memory.forget(cause["id"], g.user.id, entry_id)
+    except ai_memory.Refused as exc:
+        raise Refused(str(exc), 404) from exc
+    return jsonify({"ok": True})
 
 
 def _may_ocr(doc_id: str) -> bool:
@@ -285,7 +305,7 @@ def _full_summary(content: dict) -> dict:
             "questions": content["questions"],
             "reports": sorted(({k: r[k] for k in ("id", "name", "class")} for r in content["reports_made"]),
                               key=lambda r: order.index(r["class"])),
-            "team": content["team"]}
+            "team": content["team"], "tokens": content.get("tokens"), "notebook": content.get("notebook", [])}
 
 
 def _summary(row: dict, content: dict) -> dict:
