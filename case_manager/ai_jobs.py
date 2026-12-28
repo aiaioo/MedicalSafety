@@ -150,7 +150,7 @@ def _make_searchable(row: dict, content: dict) -> None:
     job_id = row["id"]
     titles = {d["id"]: d["title"] for d in content["documents"]}
     for doc_id in content.get("ocr", []):
-        pages = ocr_pages(doc_id) if storage.get_role(row["user_id"], "source", doc_id) == "owner" else []
+        pages = ocr_pages(doc_id) if storage.get_role(row["user_id"], "source", doc_id) in ("owner", "editor") else []
         if pages:
             note_event(job_id, f"Making {titles[doc_id]} searchable (OCR, {len(pages)} page{'s' if len(pages) > 1 else ''})…")
             while True:

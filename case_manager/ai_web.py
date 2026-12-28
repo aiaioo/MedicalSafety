@@ -127,7 +127,7 @@ def api_forget(entry_id):
 
 
 def _may_ocr(doc_id: str) -> bool:
-    return storage.get_role(g.user.id, "source", doc_id) == "owner"
+    return storage.get_role(g.user.id, "source", doc_id) in ("owner", "editor")
 
 
 @bp.route("/api/ocr-check", methods=["POST"])

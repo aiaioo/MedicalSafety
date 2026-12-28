@@ -131,7 +131,7 @@
       <div class="menu-dropdown" id="fileMenuDropdown">
         <button type="button" id="pageSetupBtn" title="Choose paper size, margins and page numbering for downloads">Page setup&hellip;</button>
         <button type="button" id="splitDocBtn" {% if not can_split %}disabled title="Only the owner can split this document"{% elif page_count < 2 %}disabled title="A one-page document can't be split"{% else %}title="Split this document into smaller documents at page numbers you choose"{% endif %}>Split document&hellip;</button>
-        <button type="button" id="ocrMenuBtn" {% if not can_split %}disabled title="Only the owner can do this"{% elif ai_user_needed %}disabled title="{{ ai_user_needed }}"{% elif not ocr_label %}disabled title="OCR isn't set up on this server"{% else %}title="Read a scanned document with OCR so that its text can be shown, searched and copied"{% endif %}>Make searchable (OCR)&hellip;</button>
+        <button type="button" id="ocrMenuBtn" {% if not can_ocr %}disabled title="Only the owner, or a collaborator with edit access, can do this"{% elif ai_user_needed %}disabled title="{{ ai_user_needed }}"{% elif not ocr_label %}disabled title="OCR isn't set up on this server"{% else %}title="Read a scanned document with OCR so that its text can be shown, searched and copied"{% endif %}>Make searchable (OCR)&hellip;</button>
         {% if can_transfer %}<button type="button" id="transferOwnerBtn" title="Make the owner of this workspace the owner of this document. This can't be undone by you.">Transfer ownership to workspace owner&hellip;</button>{% endif %}
         <hr>
         <button type="button" id="downloadBtn" title="Download the whole document with your annotations drawn on it">Download annotated PDF</button>
@@ -176,7 +176,7 @@
       <button type="button" id="zoomInBtn" title="Zoom in (Ctrl and plus, or pinch)" aria-label="Zoom in">+</button>
     </span>
     <span class="toolbar-sep"></span>
-    <button type="button" id="ocrBtn" hidden {% if not can_split %}data-blocked="Only the owner can OCR this document"{% elif ai_user_needed %}data-blocked="{{ ai_user_needed }}"{% elif not ocr_label %}data-blocked="OCR isn't set up on this server"{% endif %} title="This document has pages that are only pictures: read them with OCR, so their text can be searched and copied">OCR&hellip;</button>
+    <button type="button" id="ocrBtn" hidden {% if not can_ocr %}data-blocked="Only the owner, or a collaborator with edit access, can OCR this document"{% elif ai_user_needed %}data-blocked="{{ ai_user_needed }}"{% elif not ocr_label %}data-blocked="OCR isn't set up on this server"{% endif %} title="This document has pages that are only pictures: read them with OCR, so their text can be searched and copied">OCR&hellip;</button>
     <span class="search-group" id="searchGroup" hidden>
       <input type="search" id="searchInput" placeholder="Search text" maxlength="200" aria-label="Search the text of this document" title="Press Enter to search; Enter again for the next match, Shift+Enter for the one before">
       <button type="button" id="searchPrevBtn" title="Previous match" aria-label="Previous match" disabled>&#8249;</button>

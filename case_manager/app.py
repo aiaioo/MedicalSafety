@@ -3535,6 +3535,7 @@ def page_view():
         can_transfer=has_role("source", doc_id, "owner") and not g.user.is_guest
             and any(u != g.user.id for u in storage.document_cause_owner_ids(doc_id)),
         can_split=has_role("source", doc_id, "owner") and not g.user.is_guest,
+        can_ocr=has_role("source", doc_id, "editor") and not g.user.is_guest,
         split_url=url_for("api_doc_split", doc_id=doc_id),
         splitting=storage.is_document_splitting(doc_id),
         has_pre_ocr=storage.has_pre_ocr_original(doc_id),
@@ -4294,10 +4295,10 @@ def api_doc_text_kind(doc_id):
 
 @app.route("/api/doc/<doc_id>/ocr", methods=["GET", "POST"])
 def api_doc_ocr(doc_id):
-    """GET: whether the document has text, which of its pages have none, and how an OCR job is going. POST (owner):
-    makes it searchable. Those pages are read by the OCR service, from a copy with blacked-out parts removed, and
+    """GET: whether the document has text, which of its pages have none, and how an OCR job is going. POST (owner or
+    editor, not through a Share link): makes it searchable. Those pages are read by the OCR service, from a copy with blacked-out parts removed, and
     the document is replaced by one with the text added as an invisible layer; the old file is kept."""
-    _check_pdf_access(doc_id, request.args.get("type", "pdf"), "viewer" if request.method == "GET" else "owner")
+    _check_pdf_access(doc_id, request.args.get("type", "pdf"), "viewer" if request.method == "GET" else "editor")
     if request.method == "GET":
         job = ocr_job.status(doc_id) or {"state": None}
         missing, count = _pages_without_text(doc_id)
@@ -7683,7 +7684,7 @@ class AiHelpers:
     @staticmethod
     def ocr_pages(doc_id):
         """The pages (0-based) a question's OCR would read: those without text, of a document never OCR'd before
-        (reading one again stays the owner's own choice, on the annotations page)."""
+        (reading one again is done only by choice, on the annotations page)."""
         if not ocr.get_engine().available() or storage.is_document_splitting(doc_id) \
                 or storage.has_pre_ocr_original(doc_id):
             return []

@@ -69,7 +69,7 @@ Share link, get lines grouped by closeness instead.
 
 ## Make searchable (OCR), and search
 
-The toolbar's "OCR…" button (shown when some page has no text) and File > "Make searchable (OCR)…", both owner only,
+The toolbar's "OCR…" button (shown when some page has no text) and File > "Make searchable (OCR)…", both for the owner and collaborators with edit access who are AI users (not Share-link guests),
 replace a scanned PDF with the same PDF plus an invisible text layer. The documents page marks each card\nwith an icon for Text, Image or Mixed (`documents.text_kind`, filled in when first listed and cleared by OCR). The owner must also be an "AI user"
 (ticked on the admin page; `require_ai_user()` in app.py, for every AI feature). A document can be OCR'd once: not again
 after it has a pre-OCR original, except one OCR'd before blocks were kept, which may be run once more (from
