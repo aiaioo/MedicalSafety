@@ -3734,6 +3734,14 @@ def ai_usage() -> dict | None:
     return json.loads(backend.read_bytes(_AI_USAGE_KEY)) if backend.exists(_AI_USAGE_KEY) else None
 
 
+def is_agent_user(user_id: int) -> bool:
+    """May run the multi-agent full analysis: ticked "Agent user" as well as "AI user"."""
+    with _cursor() as cur:
+        cur.execute("SELECT ai_user AND agent_user AS ok FROM users WHERE id = %s", (user_id,))
+        row = cur.fetchone()
+    return bool(row and row["ok"])
+
+
 def is_ai_user(user_id: int) -> bool:
     with _cursor() as cur:
         cur.execute("SELECT ai_user FROM users WHERE id = %s", (user_id,))
@@ -3785,7 +3793,7 @@ def ai_job_next_due() -> dict | None:
     """The oldest job that can be run now: queued, or paused until a time that has come."""
     with _cursor() as cur:
         cur.execute("SELECT * FROM ai_jobs WHERE state = 'queued' OR (state = 'paused' AND resume_at <= now()) "
-                    "ORDER BY created_at LIMIT 1")
+                    "ORDER BY updated_at LIMIT 1")  # so a long analysis takes turns with others
         row = cur.fetchone()
     return dict(row) if row else None
 

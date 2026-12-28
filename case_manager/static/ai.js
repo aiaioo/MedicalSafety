@@ -143,6 +143,50 @@
     });
   }
 
+  // A full analysis is long and costly: say what it involves, and let the user choose how many sessions it may take.
+  function confirmFull(cause, documents) {
+    return call('/ai/api/full-check', { method: 'POST', body: { cause: cause, documents: documents } }).then(function (need) {
+      $('fullSize').textContent = need.pages + ' pages selected' + (need.scans ? ', ' + need.scans + ' of them images' : '') + '.';
+      var used = need.usage && Object.keys(need.usage.windows).map(function (k) {
+        var w = need.usage.windows[k];
+        return (k === 'five_hour' ? '5-hour limit ' : 'weekly limit ') + Math.round(100 * w.used) + '% used';
+      }).join(', ');
+      $('fullUsage').textContent = (used ? 'At the last reading: ' + used + '. ' : '') + 'It pauses at ' +
+        Math.round(100 * need.ceiling) + '% and carries on when the limit resets.';
+      $('fullSessions').value = need.sessions;
+      $('fullRounds').value = need.rounds;
+      var dialog = $('fullDialog');
+      dialog.returnValue = '';
+      dialog.showModal();
+      return new Promise(function (resolve) {
+        dialog.addEventListener('close', function () {
+          resolve(dialog.returnValue === 'start' ? { sessions: Number($('fullSessions').value) || need.sessions,
+                                                      rounds: Number($('fullRounds').value) || need.rounds } : null);
+        }, { once: true });
+      });
+    });
+  }
+
+  function fullAnalysis() {
+    var picked = chosen(), cause = $('cause').value;
+    problem('');
+    if (!picked.documents.length && !picked.reports.length) return problem('Select at least one document or report.');
+    $('full').disabled = true;
+    confirmFull(cause, picked.documents).then(function (limits) {
+      if (limits === null) return;
+      return agreeToOcr(cause, picked.documents).then(function (ocr) {
+        if (ocr === null) return;
+        return call('/ai/api/jobs', { method: 'POST', body: {
+          full: true, sessions: limits.sessions, rounds: limits.rounds, cause: cause, question: $('question').value,
+          documents: picked.documents, reports: picked.reports, ocr: ocr
+        } }).then(function () {
+          $('question').value = '';
+          refresh();
+        });
+      });
+    }).catch(function (e) { problem(e.message); }).then(function () { $('full').disabled = false; });
+  }
+
   function ask() {
     var picked = chosen(), cause = $('cause').value, question = $('question').value;
     problem('');
@@ -225,14 +269,14 @@
     return box;
   }
 
-  // The sources under an answer, closed until asked for; returns {node, show(n)}.
-  function citations(job) {
+  // The sources under an answer (or a finding), closed until asked for; returns {node, show(n)}.
+  function citations(job, finding) {
     var cards = {};
-    var list = job.answer.citations.map(function (c, i) {
+    var list = (finding || job.answer).citations.map(function (c, i) {
       var link = '/annotations?doc=' + encodeURIComponent(c.doc_id) + '&type=pdf&page=' + c.page;
-      var picture = el('img', { alt: 'The quoted part of page ' + c.page, loading: 'lazy', src: '/ai/api/job/' + job.id + '/snippet/' + i });
+      var picture = el('img', { alt: 'The quoted part of page ' + c.page, loading: 'lazy', src: '/ai/api/job/' + job.id + '/snippet/' + i + (finding ? '?finding=' + finding.id : '') });
       var card = el('div', { 'class': 'ai-cite' }, [
-        el('div', {}, ['[' + c.n + '] ', el('a', { href: link, target: '_blank', rel: 'noopener', text: c.title + ', page ' + c.page })]),
+        el('div', {}, [finding ? null : '[' + c.n + '] ', el('a', { href: link, target: '_blank', rel: 'noopener', text: c.title + ', page ' + c.page })]),
         el('blockquote', { text: '“' + c.quote + '”' }),
         c.checked ? null : el('div', { 'class': 'ai-muted', text: 'From a scan: the quote could not be checked against text. Please verify it.' }),
         c.checked ? picture : el('details', {}, [el('summary', { text: 'Show the page' }), picture])
@@ -240,7 +284,8 @@
       cards[c.n] = card;
       return card;
     });
-    var node = el('details', { 'class': 'ai-sources' }, [el('summary', { text: 'Sources (' + list.length + ')' })].concat(list));
+    var node = el('details', { 'class': 'ai-sources', 'data-k': 'sources' + (finding ? finding.id : '') },
+                  [el('summary', { text: 'Sources (' + list.length + ')' })].concat(list));
     return { node: node, show: function (n) {
       var card = cards[n];
       if (!card) return;
@@ -251,13 +296,80 @@
     } };
   }
 
+  var STATUS = { proved: 'Proved on the records', arguable: 'Arguable', not_borne_out: 'Not borne out',
+                 cannot_be_tested: 'Cannot be tested' };
+
+  var DOING = { read: 'the Worker is reading', question: 'the Questioner is asking', answer: 'the Worker is answering',
+                check: 'the Checker is testing the findings', report: 'the Reporter is writing' };
+
+  // The reports of a finished (or writing) analysis: the index, then by class.
+  function reportList(reports) {
+    var names = { index: 'Index', main: 'Main', supporting: 'Supporting', minor: 'Minor' }, last = null;
+    var box = el('div', { 'class': 'ai-reports' });
+    reports.forEach(function (r) {
+      if (r['class'] !== last) box.appendChild(el('div', { 'class': 'ai-muted', text: names[r['class']] }));
+      last = r['class'];
+      var pdf = '/api/report/' + r.id + '/export';
+      box.appendChild(el('div', { 'class': 'ai-report' }, [
+        el('a', { href: '/reports?report=' + r.id, target: '_blank', text: r.name }),
+        el('span', { 'class': 'ai-muted' }, [el('a', { href: pdf + '?annexures=1', text: 'PDF' }), ' · ',
+                                            el('a', { href: pdf, text: 'Short PDF' })])]));
+    });
+    return box;
+  }
+
+  // A full analysis: the ledger of findings, the rounds and what has been read.
+  function analysis(job) {
+    var f = job.full;
+    var counts = Object.keys(STATUS).map(function (s) {
+      var n = f.findings.filter(function (x) { return x.status === s; }).length;
+      return n ? n + ' ' + STATUS[s].toLowerCase() : null;
+    }).filter(Boolean).join(' · ');
+    var findings = el('details', { 'class': 'ai-part', 'data-k': 'findings' }, [
+      el('summary', { text: 'Findings (' + f.findings.length + ')' + (counts ? ': ' + counts : '') })
+    ].concat(f.findings.map(function (x) {
+      return el('div', { 'class': 'ai-finding' }, [
+        el('div', {}, [el('strong', { text: x.id + ' ' + x.claim })]),
+        el('div', { 'class': 'ai-muted', text: STATUS[x.status] + ' · ' + (x.check === 'upheld' ? 'Upheld by the Checker'
+          : x.check === 'challenged' ? 'Disputed by the Checker' : 'Not yet checked') }),
+        x.detail ? el('div', { text: x.detail }) : null,
+        x.check === 'challenged' ? el('div', { 'class': 'ai-exchange', text: 'Checker: ' + x.checks[x.checks.length - 1].reason }) : null,
+        x.citations.length ? citations(job, x).node : null]);
+    })));
+    var coverage = el('details', { 'class': 'ai-part', 'data-k': 'coverage' }, [el('summary', { text: 'Coverage' })].concat(
+      f.coverage.map(function (c) {
+        return el('div', { text: c.title + ': ' + c.done + ' of ' + c.total + ' pages' +
+                                 (c.not_relevant ? ' (' + c.not_relevant + ' not relevant)' : '') });
+      })));
+    var rounds = [];
+    for (var n = 1; n <= f.round; n++) {
+      rounds.push(el('div', { 'class': 'ai-finding' }, [el('strong', { text: 'Round ' + n })].concat(
+        f.questions.filter(function (q) { return q.round === n; }).map(function (q) {
+          return el('div', { 'class': 'ai-exchange' }, [el('div', { text: q.id + ' ' + q.question }),
+                                                       el('div', { 'class': 'ai-muted', text: q.answer || 'Not yet answered' })]);
+        }),
+        [].concat.apply([], f.findings.map(function (x) {
+          return x.checks.filter(function (c) { return c.round === n; }).map(function (c) {
+            return el('div', { text: x.id + ' ' + c.verdict + ': ' + c.reason });
+          });
+        })))));
+    }
+    var talk = f.round ? el('details', { 'class': 'ai-part', 'data-k': 'rounds' },
+                           [el('summary', { text: 'Rounds: questions, answers and checks' })].concat(rounds)) : null;
+    return [f.reports.length ? reportList(f.reports) : null, findings, talk, coverage].filter(Boolean);
+  }
+
   var STATES = { queued: 'Waiting its turn', running: 'Working', waiting: 'Needs your reply', paused: 'Paused',
                  done: 'Answered', failed: 'Failed', stopped: 'Stopped' };
 
   function jobBox(job) {
     var active = ['queued', 'running', 'waiting', 'paused'].indexOf(job.state) >= 0;
-    var about = [job.cause, job.model === 'opus' ? 'Opus' : 'Sonnet', new Date(job.created_at).toLocaleString(),
-                 job.pages_read + ' of ' + job.pages_total + ' selected pages read'].filter(Boolean).join(' · ');
+    var about = [job.cause, job.full ? 'Sonnet and Opus' : job.model === 'opus' ? 'Opus' : 'Sonnet', new Date(job.created_at).toLocaleString(),
+                 job.pages_read + ' of ' + job.pages_total + ' selected pages read',
+                 job.full ? 'Full analysis, session ' + job.full.sessions + ' of up to ' + job.full.limit : null,
+                 job.full && active ? (job.full.round ? 'round ' + job.full.round + ' of up to ' + job.full.rounds + ': ' : '') +
+                   DOING[job.full.phase] : null]
+      .filter(Boolean).join(' · ');
     var children = [
       el('div', { 'class': 'ai-job-head' }, [el('h2', { text: job.question }),
                                              el('span', { 'class': 'ai-state ' + job.state, text: STATES[job.state] })]),
@@ -280,8 +392,20 @@
         el('div', { 'class': 'ai-muted', text: 'Claude asked: ' + c.question.replace(/\*\*/g, '') }),
         el('div', { text: 'You replied: ' + c.answer })]));
     });
+    if (job.full) analysis(job).forEach(function (part) { children.push(part); });
+    if (job.full && active) {
+      job.full.team.forEach(function (t) { children.push(el('div', { 'class': 'ai-exchange', text: 'You told the team: ' + t })); });
+      var note = el('textarea', { maxlength: '4000', 'data-k': 'note', 'aria-label': 'Tell the team something',
+                                  placeholder: 'Tell the team something; it is taken up from the next session' });
+      children.push(el('div', { 'class': 'ai-follow' }, [note,
+        el('button', { type: 'button', 'class': 'btn', text: 'Send', onclick: function () {
+          if (!note.value.trim()) return;
+          call('/ai/api/job/' + job.id + '/note', { method: 'POST', body: { text: note.value } })
+            .then(function () { note.value = ''; refresh(); }).catch(function (e) { problem(e.message); });
+        } })]));
+    }
     if (job.state === 'waiting' && job.asking) {
-      var reply = el('textarea', { maxlength: '4000', 'aria-label': 'Your reply' });
+      var reply = el('textarea', { maxlength: '4000', 'data-k': 'reply', 'aria-label': 'Your reply' });
       children.push(el('div', { 'class': 'ai-ask' }, [markdown(job.asking.question), reply,
         el('button', { type: 'button', 'class': 'ai-primary', text: 'Reply', onclick: function () {
           call('/ai/api/job/' + job.id + '/reply', { method: 'POST', body: { text: reply.value } })
@@ -289,7 +413,8 @@
         } })]));
     }
     // A report says it all: its link is enough, without the summary and sources here too.
-    if (job.answer && !job.report) {
+    var written = job.full && job.full.reports.length;
+    if (job.answer && !job.report && !written) {
       var sources = job.answer.citations.length ? citations(job) : null;
       children.push(markdown(job.answer.text, sources && sources.show));
       if (sources) children.push(sources.node);
@@ -327,7 +452,7 @@
                                              text: 'Open the allegations' })]));
     }
     var follow = null, write = null;
-    if (job.state === 'done' && job.answer && !job.report) {
+    if (job.state === 'done' && job.answer && !job.report && !written) {
       write = el('button', { type: 'button', 'class': 'btn', text: 'Write a report',
                              title: 'A report on this and the questions before it, quoting the documents and highlighting what it quotes',
                              onclick: function () {
@@ -340,7 +465,7 @@
       } });
     }
     if (job.state === 'done' && job.answer) {
-      var more = el('textarea', { maxlength: '8000', 'aria-label': 'Your follow-up question',
+      var more = el('textarea', { maxlength: '8000', 'data-k': 'more', 'aria-label': 'Your follow-up question',
                                   placeholder: 'Ask more about this answer, using the same material' });
       var send = el('button', { type: 'button', 'class': 'ai-primary', text: 'Ask', onclick: function () {
         if (!more.value.trim()) return;
@@ -362,9 +487,18 @@
         if (!form.hidden) more.focus();
       } });
     }
+    var hold = null;
+    var held = job.state === 'paused' && !job.resume_at;
+    if (job.full && (held || ['queued', 'running', 'paused'].indexOf(job.state) >= 0)) {
+      hold = el('button', { type: 'button', 'class': 'btn', text: held ? 'Resume' : 'Pause', onclick: function () {
+        call('/ai/api/job/' + job.id + (held ? '/resume' : '/pause'), { method: 'POST' })
+          .then(refresh).catch(function (e) { problem(e.message); });
+      } });
+    }
     children.push(el('div', { 'class': 'ai-job-foot' }, [
       write,
       follow,
+      hold,
       el('button', { type: 'button', 'class': 'btn', text: active ? 'Stop' : 'Delete', onclick: function () {
         if (!active && !window.confirm('Delete this question and its answer?')) return;
         call('/ai/api/job/' + job.id + (active ? '/stop' : ''), { method: active ? 'POST' : 'DELETE' })
@@ -390,9 +524,18 @@
       if (!old || old.key !== key) {
         var box = jobBox(job);
         if (old) {
-          var typed = old.box.querySelector('textarea'), fresh = box.querySelector('textarea');
-          if (typed && fresh) fresh.value = typed.value;
+          // what was typed, opened and being typed in stays so
+          var focused = null;
+          old.box.querySelectorAll('textarea[data-k], details[data-k]').forEach(function (was) {
+            var is = box.querySelector(was.tagName + '[data-k="' + was.dataset.k + '"]');
+            if (!is) return;
+            if (was.tagName === 'DETAILS') { is.open = was.open; return; }
+            is.value = was.value;
+            if (was === document.activeElement) focused = [is, was.selectionStart, was.selectionEnd];
+            if (was.parentNode.className === 'ai-follow') is.parentNode.hidden = was.parentNode.hidden;
+          });
           old.box.replaceWith(box);
+          if (focused) { focused[0].focus({ preventScroll: true }); focused[0].setSelectionRange(focused[1], focused[2]); }
         }
         shown[job.id] = { key: key, box: box };
       }
@@ -462,9 +605,11 @@
   ['documents', 'reports'].forEach(function (id) { $(id).addEventListener('change', countChosen); });
   $('cause').addEventListener('change', loadMaterials);
   $('ask').addEventListener('click', ask);
+  $('full').addEventListener('click', fullAnalysis);
   call('/ai/api/causes').then(function (data) {
     data.causes.forEach(function (c) { $('cause').appendChild(el('option', { value: c.id, text: c.title })); });
     if (data.causes.some(function (c) { return c.id === data.default; })) $('cause').value = data.default;
+    $('full').hidden = !data.agent;
     if (!data.runner) problem('The AI runner isn’t set up on this server, so questions can’t be asked yet.');
     if (!data.causes.length) {
       problem('There are no causes in this workspace.');

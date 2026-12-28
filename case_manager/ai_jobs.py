@@ -18,6 +18,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
+import ai_full
 import key_manager
 import ocr_job
 import storage
@@ -164,21 +165,24 @@ def note_event(job_id: str, text: str) -> None:
 
 def create(user_id: int, storage_owner: str, question: str, scope: dict, documents: list, reports: list,
            model: str, ocr: list, blackouts: dict, history: list = (), notes: list = (),
-           target: dict | None = None, thread: str | None = None) -> str:
+           target: dict | None = None, thread: str | None = None, full: dict | None = None) -> str:
     job_id = secrets.token_hex(16)
     storage.ai_job_create(job_id, user_id, storage_owner, {
         "question": question, "scope": scope, "ocr": ocr, "documents": documents, "reports": reports, "model": model,
         "blackouts": blackouts, "history": list(history)[-MAX_HISTORY:], "events": [], "notes": list(notes)[-MAX_NOTES:],
         "read": {}, "clarifications": [], "asking": None, "answer": None,
-        "attempts": 0, "cost": 0.0, "target": target, "may_write": wants_report(question), "report": None,
-        "may_allege": speaks_of_allegations(question), "thread": thread})
+        "attempts": 0, "cost": 0.0, "target": target, "may_write": not full and wants_report(question),
+        "report": None, "may_allege": speaks_of_allegations(question), "thread": thread, **(full or {})})
     _wake.set()
     return job_id
 
 
 def exchange(content: dict) -> dict:
     """What a follow-up is told about an answered job."""
-    return {"question": content["question"], "clarifications": content["clarifications"],
+    found = {"findings": [{"id": f["id"], "status": f["status"], "claim": f["claim"], "quotes": [
+        {k: c[k] for k in ("doc_id", "page", "quote")} for c in f["citations"][:3]]} for f in content["findings"]]} \
+        if content.get("findings") else {}
+    return {**found, "question": content["question"], "clarifications": content["clarifications"],
             "answer": content["answer"]["text"][:12_000],
             "quotes": [{k: c[k] for k in ("n", "doc_id", "page", "quote")} for c in content["answer"]["citations"]]}
 
@@ -190,9 +194,11 @@ def answer_question(job_id: str, text: str) -> bool:
             return False
 
         def edit(c):
+            if c["asking"].get("limit"):  # another batch of sessions
+                c["full"]["limit"] = c["attempts"] + c["full"]["batch"]
             c["clarifications"].append({"question": c["asking"]["question"], "answer": text})
             c["asking"] = None
-            c["may_write"] = bool(c.get("may_write")) or wants_report(text)
+            c["may_write"] = not c.get("full") and (bool(c.get("may_write")) or wants_report(text))
             c["may_allege"] = bool(c.get("may_allege")) or speaks_of_allegations(text)
         change(job_id, edit)
         storage.ai_job_set_state(job_id, "queued")
@@ -208,6 +214,26 @@ def stop(job_id: str) -> bool:
     return moved
 
 
+def pause(job_id: str) -> bool:
+    """Set aside until resumed: unlike a pause for the usage limit, it has no time to carry on by itself."""
+    moved = storage.ai_job_set_state(job_id, "paused", only_from=("queued", "running", "paused"))
+    conn = _stopping.get(job_id)
+    if moved and conn is not None:
+        _hang_up(conn)
+    if moved:
+        note_event(job_id, "Paused by you.")
+    return moved
+
+
+def resume(job_id: str) -> bool:
+    row = storage.ai_job_row(job_id)
+    if row is None or row["resume_at"] is not None:
+        return False
+    moved = storage.ai_job_set_state(job_id, "queued", only_from=("paused",))
+    _wake.set()
+    return moved
+
+
 def job_for_token(token: str) -> str | None:
     return _tokens.get(token)
 
@@ -220,6 +246,8 @@ def _hang_up(conn: socket.socket) -> None:
 
 
 def _prompt(content: dict) -> str:
+    if content.get("full"):
+        return ai_full.prompt(content)
     parts = []
     if content.get("history"):
         parts.append("This is a follow-up. The earlier questions on the same material, your answers, and the quotes they "
@@ -243,6 +271,7 @@ class _Run:
         self.error = ""
         self.text = ""
         self.finished = False
+        self.fatal = False  # not to be tried again
 
     def take(self, job_id: str, event: dict) -> bool:
         """Records `event`. False if the run should be cut off."""
@@ -251,6 +280,7 @@ class _Run:
             strangers = [t for t in event.get("tools", []) if not t.startswith("mcp__case__") and t != "WebSearch"]
             if strangers:  # fail closed: nothing but the case tools may be there
                 self.error = "Claude Code offered tools it shouldn't have (" + ", ".join(strangers[:5]) + ")."
+                self.fatal = True
                 return False
         elif kind == "rate_limit_event":
             return self._limits(event.get("rate_limit_info") or {})
@@ -298,16 +328,23 @@ def _run(row: dict) -> None:
     job_id = row["id"]
     if not storage.ai_job_set_state(job_id, "running", only_from=("queued", "paused")):
         return
-    content = change(job_id, lambda c: c.update(attempts=c["attempts"] + 1))
-    if not storage.is_ai_user(row["user_id"]):  # unticked since the question was asked
+    def begin(c):
+        c["attempts"] += 1
+        if c.get("full"):
+            c["full"].update(opened=[], session_pages=0, ended=False)
+            c["model"] = ai_full.MODELS[c["full"]["phase"]]
+    content = change(job_id, begin)
+    full = content.get("full")
+    if not storage.is_ai_user(row["user_id"]) or (full and not storage.is_agent_user(row["user_id"])):  # unticked since the question was asked
         note_event(job_id, "Your account is no longer enabled for AI features.")
         storage.ai_job_set_state(job_id, "failed", only_from=("running",))
         return
-    if content["attempts"] > MAX_ATTEMPTS:
+    if not full and content["attempts"] > MAX_ATTEMPTS:
         note_event(job_id, "Given up: this job has been restarted too many times.")
         storage.ai_job_set_state(job_id, "failed", only_from=("running",))
         return
-    note_event(job_id, "Started." if content["attempts"] == 1 else "Carrying on.")
+    note_event(job_id, f"{ai_full.AGENTS[full['phase']]}, session {content['attempts']} of up to {full['limit']}." if full
+               else "Started." if content["attempts"] == 1 else "Carrying on.")
     try:
         _make_searchable(row, content)
         _still_running(job_id)
@@ -321,8 +358,10 @@ def _run(row: dict) -> None:
     try:
         _tokens[token], _stopping[job_id] = job_id, conn
         conn.connect(SOCKET)
-        request = {"prompt": _prompt(content), "system": SYSTEM + (SYSTEM_REPORT if content.get("may_write") else "")
-                   + (SYSTEM_ALLEGATIONS if content.get("may_allege") else ""), "model": content["model"], "mcp_url": MCP_URL,
+        request = {"prompt": _prompt(content), "system": SYSTEM + (ai_full.SYSTEM[full["phase"]] if full else "")
+                   + (SYSTEM_REPORT if content.get("may_write") else "")
+                   + (SYSTEM_ALLEGATIONS if content.get("may_allege")
+                      and (not full or "add_allegation" in ai_full.TOOLS[full["phase"]]) else ""), "model": content["model"], "mcp_url": MCP_URL,
                    "mcp_token": token, "user_key": storage_key_for(row["user_id"])}
         conn.sendall((json.dumps(request) + "\n").encode("utf-8"))
         with conn.makefile("rb") as stream:
@@ -357,6 +396,8 @@ def _finish(job_id: str, run: _Run) -> None:
     elif run.resume_at:
         note_event(job_id, "Paused: the Claude usage limit is used up, or nearly.")
         state, resume_at = "paused", run.resume_at
+    elif content.get("full") and not run.fatal:
+        state, resume_at = _after_session(job_id, run), None
     elif run.error or not run.text:
         note_event(job_id, run.error or "Claude finished without an answer.")
         state, resume_at = "failed", None
@@ -365,6 +406,25 @@ def _finish(job_id: str, run: _Run) -> None:
         note_event(job_id, "Answered, without checked citations.")
         state, resume_at = "done", None
     storage.ai_job_set_state(job_id, state, resume_at, only_from=("running",))
+
+
+def _after_session(job_id: str, run: _Run) -> str:
+    """A session of a full analysis ended with it unfinished: whether another follows."""
+    content = change(job_id, ai_full.progressed)
+    full = content["full"]
+    if full["stalls"] >= ai_full.MAX_STALLS:
+        note_event(job_id, run.error or "Stopped: two sessions in a row got no further.")
+        return "failed"
+    left = sum(len(c["left"]) for c in ai_full.coverage(content))
+    where = f"{left} pages still to read" if left else f"the {ai_full.AGENTS[full['phase']]}'s part under way"
+    if content["attempts"] >= full["limit"]:
+        change(job_id, lambda c: c.update(asking={"limit": True, "question":
+               f"The limit of {full['limit']} sessions is reached, with {where}. Reply to allow {full['batch']} more "
+               "(anything you write is passed on), or press Stop."}))
+        note_event(job_id, "Waiting for your reply.")
+        return "waiting"
+    note_event(job_id, f"Session ended; next, the {ai_full.AGENTS[full['phase']]}.")
+    return "queued"
 
 
 def storage_key_for(user_id: int) -> str:

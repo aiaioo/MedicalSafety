@@ -1,0 +1,289 @@
+"""The full analysis (for accounts ticked "Agent user"): four Claude agents work through a case, over as many sessions
+as it takes. The Worker reads everything and keeps a ledger of findings; then, in rounds, the Questioner argues for
+negligence and asks questions, the Worker answers, and the Checker tries to break the findings; then the Reporter writes
+the reports. Each session is one agent in one phase, and the app passes on between them what they recorded.
+
+What has been covered is recorded here from the tool calls, not taken from what Claude says it read: a page counts once
+it was opened and then recorded, in the same session. A phase ends only when finish_phase finds its work done. This
+module only reads and changes a job's content; the tools are in ai_materials.py.
+"""
+
+from __future__ import annotations
+
+import math
+
+PAGES_PER_SESSION = 40  # after which a fresh session carries on, so that no session's context grows too large
+MAX_SESSIONS = 100
+MAX_ROUNDS = 8
+MAX_FINDINGS = 150
+MAX_QUESTIONS_PER_ROUND = 12
+MAX_REPORTS = 12
+MAX_STALLS = 2  # sessions in a row that got nowhere
+STATUSES = ("proved", "arguable", "not_borne_out", "cannot_be_tested")
+CLASSES = ("main", "supporting", "minor")
+QUESTION = "Full analysis of the selected material: was anything negligent or wrong?"
+
+AGENTS = {"read": "Worker", "question": "Questioner", "answer": "Worker", "check": "Checker", "report": "Reporter"}
+MODELS = {"read": "sonnet", "question": "opus", "answer": "sonnet", "check": "opus", "report": "sonnet"}
+
+_READERS = {"list_materials", "read_pages", "view_page", "read_report", "search_literature", "ask_user", "finish_phase"}
+_ALLEGATIONS = {"list_allegations", "add_allegation", "add_to_allegation", "propose_allegation_update"}
+_WORKER = {"record_pages", "record_finding", "save_paper"} | _ALLEGATIONS
+TOOLS = {"read": _READERS | _WORKER, "question": _READERS | {"ask_question"},
+         "answer": _READERS | _WORKER | {"answer_question"}, "check": _READERS | {"check_finding"},
+         "report": _READERS | _ALLEGATIONS | {"write_report"}}
+
+_COMMON = """
+
+This is a full analysis, not a single question. Several agents work on it in turn over several sessions, and you are \
+one session of one of them: only what is recorded with the tools is passed on. The truth matters more than winning: a \
+claim that does not survive checking is recorded as such, never dressed up. Allegations and defences are both claims to \
+test, not evidence. Cite nothing you have not seen. Do not use submit_answer or save_note; end your part with \
+finish_phase. If you are told there is enough for this session, record what you have and end your turn.
+"""
+SYSTEM = {
+    "read": _COMMON + """You are the Worker, reading the material.
+- Read every page of every selected document, and every selected report section. The task says what is outstanding.
+- After each batch of pages, call record_pages for them: the facts that matter, or, if a page has nothing bearing on the \
+case, why not.
+- Keep the ledger with record_finding: one claim each, its status (proved: shown by the records; arguable; \
+not_borne_out; cannot_be_tested), what supports and what weighs against it, and citations. Update a finding by its id \
+rather than adding it again.
+- Find the protocols and papers that applied at the time of the events.
+- When nothing is outstanding and the ledger is in order, call finish_phase.""",
+    "question": _COMMON + """You are the Questioner. You argue for negligence, on the patient's side.
+- From the page records and the ledger, ask (ask_question) what would matter most: omissions, delays, contradictions, \
+lines of evidence not followed, standards of the time not applied, findings dismissed too easily. Push back on denials. \
+Open pages yourself to check what you rely on.
+- Ask only what the material or published sources could answer, and nothing already asked and answered. Asking nothing \
+is right when there is nothing left worth asking.
+- Then call finish_phase.""",
+    "answer": _COMMON + """You are the Worker, answering.
+- Answer every open question with answer_question, from the material and the literature, saying plainly when the answer \
+is no or cannot be known. Where it changes the ledger, call record_finding too.
+- For every finding the Checker has challenged, call record_finding on it: concede (change its status or wording), \
+correct it, or support it better. Say which in "reply".
+- Then call finish_phase.""",
+    "check": _COMMON + """You are the Checker. You try to break the findings.
+- For every finding awaiting a check, open the cited pages and whatever else bears on it, look for what the Worker \
+missed, for the other side's best answer, for standards later than the events, and for causation assumed rather than \
+shown. Then call check_finding: upheld, or challenged with what is wrong and what would settle it.
+- Then call finish_phase.""",
+    "report": _COMMON + """You are the Reporter. Write the reports from what survived, with write_report.
+- Class each: main (bears on whether there was negligence and what it caused), supporting (backs a main report), or \
+minor. Usually one to three main reports, then as many others as the matter needs.
+- Every finding in the ledger, including those not borne out or untestable, belongs in at least one report: list its ids \
+in "findings". Mark a finding the Checker still challenges as disputed, and give both sides.
+- Each report: what it covers, a chronology where it helps, the findings with their citations [n], the standard that \
+applied in India at the time (and whether a source is later), your opinion kept apart and labelled, what was not \
+examined, and what records to ask for.
+- An index is made automatically; don't write one.
+- Then call finish_phase with a short summary of the outcome.""",
+}
+
+
+def new(limit: int, rounds: int, sections: list) -> dict:
+    """`sections`: [report_id, section, level] of each selected report section."""
+    return {"full": {"limit": limit, "batch": limit, "rounds": rounds, "round": 0, "phase": "read", "ended": False,
+                     "sections": sections, "opened": [], "session_pages": 0, "stalls": 0, "mark": None},
+            "pages_done": {}, "sections_done": [], "findings": [], "changes": 0, "questions": [], "reports_made": [],
+            "team": []}
+
+
+def suggested_sessions(pages: int, rounds: int) -> int:
+    return min(MAX_SESSIONS, math.ceil(pages / PAGES_PER_SESSION) * 2 + rounds * 3 + 2)
+
+
+def allowed(content: dict) -> set:
+    return set() if content["full"]["ended"] else TOOLS[content["full"]["phase"]]
+
+
+def required(content: dict) -> list:
+    """The documents that must be read through: those selected, not the papers Claude added itself."""
+    return [d for d in content["documents"] if d["id"] not in content.get("papers", [])]
+
+
+def coverage(content: dict) -> list[dict]:
+    out = []
+    for d in required(content):
+        done = content["pages_done"].get(d["id"], {})
+        left = [n for n in range(1, d["pages"] + 1) if str(n) not in done]
+        out.append({"doc_id": d["id"], "title": d["title"], "total": d["pages"], "done": d["pages"] - len(left),
+                    "not_relevant": sum(1 for relevant in done.values() if not relevant), "left": left})
+    return out
+
+
+def _ranges(numbers: list) -> str:
+    spans: list = []
+    for n in numbers:
+        if spans and n == spans[-1][1] + 1:
+            spans[-1][1] = n
+        else:
+            spans.append([n, n])
+    return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in spans)
+
+
+def unread(content: dict) -> str:
+    """What is still to be read, in words; empty if nothing."""
+    lines = [f"- {c['doc_id']}: pages {_ranges(c['left'])}" for c in coverage(content) if c["left"]]
+    done = {tuple(s) for s in content["sections_done"]}
+    reports: dict = {}
+    for report_id, section, _level in content["full"]["sections"]:
+        if (report_id, section) not in done:
+            reports.setdefault(report_id, []).append(section)
+    lines += [f"- report {r}: sections {', '.join(map(str, s))}" for r, s in reports.items()]
+    return "\n".join(lines)
+
+
+def open_questions(content: dict) -> list:
+    return [q for q in content["questions"] if q["answer"] is None]
+
+
+def challenged(content: dict) -> list:
+    return [f for f in content["findings"] if f["check"] == "challenged"]
+
+
+def unchecked(content: dict) -> list:
+    return [f for f in content["findings"] if f["check"] is None]
+
+
+def unreported(content: dict) -> list:
+    covered = {i for r in content["reports_made"] for i in r["findings"]}
+    return [f["id"] for f in content["findings"] if f["id"] not in covered]
+
+
+def outstanding(content: dict) -> str:
+    """What the present phase still has to do, in words; empty if it may be finished."""
+    phase = content["full"]["phase"]
+    if phase == "read":
+        return unread(content)
+    if phase == "answer":
+        lines = [f"- answer question {q['id']}" for q in open_questions(content)]
+        return "\n".join(lines + [f"- respond to the challenge to {f['id']}" for f in challenged(content)])
+    if phase == "check":
+        return "\n".join(f"- check {f['id']}" for f in unchecked(content))
+    if phase == "report":
+        if not content["reports_made"]:
+            return "- write the reports"
+        return f"- findings in no report yet: {', '.join(unreported(content))}" if unreported(content) else ""
+    return ""
+
+
+def after(content: dict) -> tuple[str, int]:
+    """The phase and round that follow the present phase, once its work is done; "done" at the end."""
+    full = content["full"]
+    phase, number = full["phase"], full["round"]
+    report = ("report" if content.get("target") else "done"), number
+    asked = any(q["round"] == number for q in content["questions"])
+    if phase == "read":
+        return "question", 1
+    if phase == "question":
+        if open_questions(content) or challenged(content):
+            return "answer", number
+        return ("check", number) if unchecked(content) else report
+    if phase == "answer":
+        return "check", number
+    if phase == "check":
+        # another round while the Checker objects or the Questioner still had something to ask
+        return ("question", number + 1) if number < full["rounds"] and (asked or challenged(content)) else report
+    return "done", number
+
+
+def section_read(content: dict, report_id: str, section: int) -> None:
+    """A section's text includes its subsections, so reading it covers them."""
+    mine = [(s, level) for r, s, level in content["full"]["sections"] if r == report_id]
+    covered, within = [], None
+    for s, level in mine:
+        if s == section:
+            covered.append(s)
+            within = level
+        elif within is not None and s > section and level > within > 0:
+            covered.append(s)
+        elif within is not None and s > section:
+            break
+    for s in covered:
+        if [report_id, s] not in content["sections_done"]:
+            content["sections_done"].append([report_id, s])
+
+
+CHECKS = {"upheld": "upheld by the Checker", "challenged": "challenged by the Checker", None: "not yet checked"}
+
+
+def ledger(content: dict) -> str:
+    lines = []
+    for f in content["findings"]:
+        lines.append(f"- {f['id']} [{f['status']}; {CHECKS[f['check']]}] {f['claim']}"
+                     + (f" — {f['detail']}" if f["detail"] else ""))
+        lines += [f"    cites {c['doc_id']} p. {c['page']}: \"{c['quote']}\"" for c in f["citations"]]
+        if f["checks"] and f["check"] != "upheld":
+            last = f["checks"][-1]
+            lines.append(f"    Checker, round {last['round']}: {last['reason']}")
+            if f["reply"]:
+                lines.append(f"    Worker's reply: {f['reply']}")
+    return "\n".join(lines)
+
+
+def prompt(content: dict) -> str:
+    full = content["full"]
+    parts = [f"Task:\n{content['question']}"]
+    if full["round"]:
+        parts.append(f"This is round {full['round']} of at most {full['rounds']}.")
+    if content["team"]:
+        parts.append("Notes from the user's team while you work:\n" + "\n".join(f"- {t}" for t in content["team"]))
+    if content["clarifications"]:
+        parts.append("What was asked of the user, and their replies:\n" + "\n".join(
+            f"- Q: {c['question']}\n  A: {c['answer']}" for c in content["clarifications"]))
+    parts.append("The material selected:\n" + "\n".join(
+        f"- {d['id']}: {d['title']}, {d['pages']} pages" for d in content["documents"])
+        + "".join(f"\n- report {r['id']}" for r in content["reports"]))
+    if content["notes"]:
+        parts.append("Page records:\n" + "\n".join(
+            f"- [{n['doc_id']} pp. {n['pages']}] {n['note']}" for n in content["notes"]))
+    if content["findings"]:
+        parts.append("The findings ledger:\n" + ledger(content))
+    if content["questions"]:
+        parts.append("Questions so far:\n" + "\n".join(
+            f"- {q['id']} (round {q['round']}): {q['question']}\n  " +
+            (f"Answer: {q['answer']}" if q["answer"] is not None else "OPEN") for q in content["questions"]))
+    if content["reports_made"]:
+        parts.append("Reports already written:\n" + "\n".join(
+            f"- [{r['class']}] {r['name']} (findings {', '.join(r['findings'])})" for r in content["reports_made"]))
+    parts.append("Still to do in this part:\n" + (outstanding(content) or "Nothing required; finish with finish_phase "
+                                                  "when you are done."))
+    return "\n\n".join(parts)
+
+
+def _cell(text: str) -> str:
+    return " ".join(str(text).split()).replace("|", "/")
+
+
+def index_markdown(content: dict, summary: str) -> str:
+    """The index report: made here, so that it says exactly what was recorded."""
+    lines = ["## Outcome", "", summary, "", "## Reports", "", "| Class | Report | Findings |", "| --- | --- | --- |"]
+    for cls in CLASSES:
+        lines += [f"| {cls.title()} | {_cell(r['name'])} | {', '.join(r['findings'])} |"
+                  for r in content["reports_made"] if r["class"] == cls]
+    lines += ["", "## Findings", "", "| Finding | Status | Checker |", "| --- | --- | --- |"]
+    for f in content["findings"]:
+        lines.append(f"| {f['id']} {_cell(f['claim'])} | {f['status'].replace('_', ' ')} | "
+                     f"{'disputed' if f['check'] == 'challenged' else f['check'] or 'not checked'} |")
+    if challenged(content):
+        lines += ["", "## Still disputed", ""] + [f"- {f['id']}: {_cell(f['checks'][-1]['reason'])}"
+                                                  for f in challenged(content)]
+    lines += ["", "## What was read", ""]
+    lines += [f"- {c['title']}: {c['done']} of {c['total']} pages recorded"
+              + (f", {c['not_relevant']} of them not relevant" if c["not_relevant"] else "") for c in coverage(content)]
+    lines.append(f"- Rounds of questions and checks: {content['full']['round']}. "
+                 f"Questions asked: {len(content['questions'])}.")
+    return "\n".join(lines)
+
+
+def progressed(content: dict) -> bool:
+    """Notes where the analysis has got to; whether that is further than at the last session's end."""
+    full = content["full"]
+    mark = [sum(len(v) for v in content["pages_done"].values()), len(content["sections_done"]), content["changes"],
+            full["phase"], full["round"], len(content["reports_made"])]
+    moved = mark != full["mark"] and mark != [0, 0, 0, "read", 0, 0]
+    full["mark"] = mark
+    full["stalls"] = 0 if moved else full["stalls"] + 1
+    return moved

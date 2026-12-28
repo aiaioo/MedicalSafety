@@ -91,6 +91,13 @@
   .ai-change { margin-top: 10px; white-space: pre-wrap; }
   .ai-new { font-weight: 600; }
   .ai-choices { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .ai-actions { display: flex; gap: 8px; }
+  .ai-reports { margin-top: 14px; }
+  .ai-report { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; overflow-wrap: anywhere; }
+  .ai-report > span { white-space: nowrap; }
+  .ai-part { margin-top: 12px; font-size: 13px; }
+  .ai-part > summary { cursor: pointer; font-weight: 600; }
+  .ai-finding { border-top: 1px solid #eef0f4; padding: 10px 0; margin-top: 8px; }
   .ai-follow { margin-top: 12px; }
   .ai-follow textarea { min-height: 64px; margin-bottom: 8px; }
   .ai-job-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
@@ -127,7 +134,10 @@
       <label class="ai-muted">Model
         <select id="model"><option value="sonnet">Sonnet</option><option value="opus">Opus (uses more of the limit)</option></select>
       </label>
-      <button type="button" class="ai-primary" id="ask">Ask Claude</button>
+      <div class="ai-actions">
+        <button type="button" class="btn" id="full" hidden title="Claude works through every selected page over several sessions, testing the findings and writing reports">Full analysis</button>
+        <button type="button" class="ai-primary" id="ask">Ask Claude</button>
+      </div>
     </div>
     <div class="ai-usage" id="usage" hidden></div>
     <p class="ai-muted ai-privacy">
@@ -143,6 +153,19 @@
     <form method="dialog" class="ai-dialog-actions">
       <button class="btn" value="cancel">Cancel</button>
       <button class="ai-primary" value="ocr">OCR and ask</button>
+    </form>
+  </dialog>
+
+  <dialog class="ai-dialog" id="fullDialog" aria-labelledby="fullTitle">
+    <h2 id="fullTitle">Full analysis</h2>
+    <p id="fullSize"></p>
+    <p>A Worker reads every selected page and keeps a list of findings. A Questioner and a Checker then test them in rounds, and a Reporter writes the reports. It uses much more of the limit than a question, partly on Opus.</p>
+    <p id="fullUsage"></p>
+    <p><label>At most <input type="number" id="fullRounds" min="1" max="8" style="width: 4em"> rounds of questions and checks</label></p>
+    <p><label>Ask me before going beyond <input type="number" id="fullSessions" min="1" max="100" style="width: 5em"> sessions</label></p>
+    <form method="dialog" class="ai-dialog-actions">
+      <button class="btn" value="cancel">Cancel</button>
+      <button class="ai-primary" value="start">Start</button>
     </form>
   </dialog>
 

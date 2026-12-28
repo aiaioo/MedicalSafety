@@ -13,6 +13,7 @@ import unicodedata
 from PIL import Image
 
 import ai_allegations
+import ai_full
 import ai_jobs
 import ai_literature
 import storage
@@ -117,6 +118,27 @@ def _text(value: str) -> list:
     return [{"type": "text", "text": value}]
 
 
+def _session_room(content: dict) -> int:
+    """How many more pages this session may open (a full analysis only; others aren't limited)."""
+    if not content.get("full"):
+        return PAGES_PER_READ
+    room = ai_full.PAGES_PER_SESSION - content["full"]["session_pages"]
+    if room <= 0:
+        raise ToolError("Enough pages for this session: record what you have, " + (
+            "then end your turn. You will be started again for the rest." if ai_full.outstanding(content)
+            else "then call finish_phase now."))
+    return room
+
+
+def _opened(job_id: str, doc_id: str, numbers: list) -> None:
+    def edit(c):
+        if not c.get("full"):
+            return
+        c["full"]["session_pages"] += len(numbers)
+        c["full"]["opened"] += [f"{doc_id}:{n}" for n in numbers if f"{doc_id}:{n}" not in c["full"]["opened"]]
+    ai_jobs.change(job_id, edit)
+
+
 def list_materials(job_id, user_id, content, args):
     documents = [{"doc_id": d["id"], "title": d["title"], "pages": d["pages"],
                   "pages_read_before": content["read"].get(d["id"], [])} for d in content["documents"]]
@@ -134,7 +156,7 @@ def list_materials(job_id, user_id, content, args):
 def read_pages(job_id, user_id, content, args):
     doc = _document(user_id, content, args.get("doc_id"))
     first = _page(doc, args.get("first"))
-    last = min(_page(doc, args.get("last", first)), first + PAGES_PER_READ - 1)
+    last = min(_page(doc, args.get("last", first)), first + min(PAGES_PER_READ, _session_room(content)) - 1)
     out, size, done = [], 0, []
     for number in range(first, last + 1):
         text = page_text(doc["id"], number)
@@ -144,7 +166,9 @@ def read_pages(job_id, user_id, content, args):
         size += len(text)
         done.append(number)
         out.append(f"--- {doc['id']} page {number} ---\n" + (text or "(no text layer: use view_page to look at it)"))
-    _mark_read(job_id, doc["id"], [n for n in done if page_text(doc["id"], n)])
+    with_text = [n for n in done if page_text(doc["id"], n)]
+    _mark_read(job_id, doc["id"], with_text)
+    _opened(job_id, doc["id"], with_text)
     ai_jobs.note_event(job_id, f"Read {doc['title']}, page{'s' if len(done) > 1 else ''} "
                                f"{done[0]}{f'–{done[-1]}' if len(done) > 1 else ''}.")
     return _text("\n\n".join(out))
@@ -153,10 +177,12 @@ def read_pages(job_id, user_id, content, args):
 def view_page(job_id, user_id, content, args):
     doc = _document(user_id, content, args.get("doc_id"))
     number = _page(doc, args.get("page"))
+    _session_room(content)
     png = pages.png(doc["id"], number, 1300, None, [])
     jpeg = io.BytesIO()
     Image.open(io.BytesIO(png)).convert("RGB").save(jpeg, "JPEG", quality=80)
     _mark_read(job_id, doc["id"], [number])
+    _opened(job_id, doc["id"], [number])
     ai_jobs.note_event(job_id, f"Looked at {doc['title']}, page {number}.")
     return [{"type": "image", "data": base64.b64encode(jpeg.getvalue()).decode("ascii"), "mimeType": "image/jpeg"}]
 
@@ -171,6 +197,8 @@ def read_report(job_id, user_id, content, args):
     if not isinstance(index, int) or not 0 <= index < len(sections) \
             or (chosen["sections"] is not None and index not in chosen["sections"]):
         raise ToolError("No such selected section; see list_materials.")
+    if content.get("full") and len(sections[index]["text"]) <= CHARS_PER_READ:
+        ai_jobs.change(job_id, lambda c: ai_full.section_read(c, chosen["id"], index))
     ai_jobs.note_event(job_id, f"Read the report {report['name']}: {sections[index]['title']}.")
     return _text(sections[index]["text"][:CHARS_PER_READ])
 
@@ -198,7 +226,7 @@ def search_literature(job_id, user_id, content, args):
     query = " ".join(str(args.get("query", "")).split())
     if not query:
         raise ToolError("Give the search words.")
-    if content.get("searches", 0) >= MAX_SEARCHES:
+    if content.get("searches", 0) >= MAX_SEARCHES * (4 if content.get("full") else 1):
         raise ToolError("No more searches for this question.")
     ai_jobs.change(job_id, lambda c: c.update(searches=c.get("searches", 0) + 1))
     ai_jobs.note_event(job_id, f"Searched PubMed for: {query[:200]}")
@@ -223,7 +251,7 @@ def _save_paper(job_id, user_id, content, args):
         raise ToolError("Give the article's PubMed number.")
     if not content.get("target"):
         raise ToolError("The user may not add documents to this cause. Give the article's link instead.")
-    if len(content.get("papers", [])) >= MAX_PAPERS:
+    if len(content.get("papers", [])) >= MAX_PAPERS * (3 if content.get("full") else 1):
         raise ToolError("No more papers may be saved for this question. Give links instead.")
     try:
         found = ai_literature.articles([pmid])
@@ -318,6 +346,136 @@ def _checked(user_id, content, args) -> list:
     return citations
 
 
+def record_pages(job_id, user_id, content, args):
+    if not content.get("full"):
+        raise ToolError("Use save_note.")
+    doc = _document(user_id, content, args.get("doc_id"))
+    first = _page(doc, args.get("first"))
+    last = _page(doc, args.get("last", first))
+    note, relevant = str(args.get("note", "")).strip()[:4000], args.get("relevant")
+    if last < first or not note or not isinstance(relevant, bool):
+        raise ToolError("Give first and last page, whether they are relevant, and a note (the facts, or why not).")
+    numbers = list(range(first, last + 1))
+    unopened = [n for n in numbers if f"{doc['id']}:{n}" not in content["full"]["opened"]]
+    if unopened:
+        raise ToolError(f"Not recorded: open these pages first (in this session): {unopened[:20]}. A page without a "
+                        "text layer has to be looked at with view_page.")
+
+    def edit(c):
+        c["pages_done"].setdefault(doc["id"], {}).update({str(n): relevant for n in numbers})
+        c["notes"].append({"doc_id": doc["id"], "pages": str(first) if first == last else f"{first}-{last}",
+                           "note": note if relevant else f"Not relevant: {note}"})
+    ai_jobs.change(job_id, edit)
+    return _text("Recorded.")
+
+
+def record_finding(job_id, user_id, content, args):
+    claim = str(args.get("claim", "")).strip()[:1000]
+    detail = str(args.get("detail", "")).strip()[:3000]
+    reply = str(args.get("reply", "")).strip()[:2000]
+    status, finding_id = args.get("status"), str(args.get("finding_id") or "")
+    if status not in ai_full.STATUSES:
+        raise ToolError("The status is one of: " + ", ".join(ai_full.STATUSES))
+    old = next((f for f in content["findings"] if f["id"] == finding_id), None)
+    if finding_id and old is None:
+        raise ToolError(f"There is no finding {finding_id}.")
+    if old is None and (not claim or len(content["findings"]) >= ai_full.MAX_FINDINGS):
+        raise ToolError("Give the claim." if not claim else "The ledger is full: update what is there.")
+    citations = _checked(user_id, content, args)[:12]
+    if status == "proved" and not (citations or (old and old["citations"])):
+        raise ToolError("A proved finding needs a citation to the page that proves it.")
+    made = []
+
+    def edit(c):
+        finding = next((f for f in c["findings"] if f["id"] == finding_id), None)
+        if finding is None:
+            finding = {"id": f"F{len(c['findings']) + 1:02d}", "claim": claim, "detail": detail, "citations": [],
+                       "checks": [], "reply": ""}
+            c["findings"].append(finding)
+        finding.update(status=status, claim=claim or finding["claim"], detail=detail or finding["detail"],
+                       citations=citations or finding["citations"], reply=reply, check=None)  # to be checked (again)
+        c["changes"] += 1
+        made.append(finding["id"])
+    ai_jobs.change(job_id, edit)
+    ai_jobs.note_event(job_id, f"Finding {made[0]} ({status.replace('_', ' ')}): {claim or old['claim']}"[:300])
+    return _text(f"Recorded as {made[0]}.")
+
+
+def ask_question(job_id, user_id, content, args):
+    question = str(args.get("question", "")).strip()[:2000]
+    number = content["full"]["round"]
+    if not question:
+        raise ToolError("Give the question.")
+    if sum(q["round"] == number for q in content["questions"]) >= ai_full.MAX_QUESTIONS_PER_ROUND:
+        raise ToolError("That is enough questions for this round. Call finish_phase.")
+
+    def edit(c):
+        c["questions"].append({"id": f"Q{len(c['questions']) + 1:02d}", "round": number, "question": question,
+                               "answer": None})
+        c["changes"] += 1
+    ai_jobs.change(job_id, edit)
+    ai_jobs.note_event(job_id, f"Question: {question}"[:300])
+    return _text("Asked.")
+
+
+def answer_question(job_id, user_id, content, args):
+    answer = str(args.get("answer", "")).strip()[:4000]
+    found = next((q for q in content["questions"] if q["id"] == args.get("question_id")), None)
+    if found is None or not answer:
+        raise ToolError("Give the question_id of a question asked, and the answer.")
+
+    def edit(c):
+        next(q for q in c["questions"] if q["id"] == found["id"])["answer"] = answer
+        c["changes"] += 1
+    ai_jobs.change(job_id, edit)
+    ai_jobs.note_event(job_id, f"Answered {found['id']}: {answer}"[:300])
+    return _text("Recorded.")
+
+
+def check_finding(job_id, user_id, content, args):
+    verdict, reason = args.get("verdict"), str(args.get("reason", "")).strip()[:3000]
+    found = next((f for f in content["findings"] if f["id"] == args.get("finding_id")), None)
+    if found is None or verdict not in ("upheld", "challenged") or not reason:
+        raise ToolError("Give a finding_id in the ledger, the verdict (upheld or challenged) and the reason.")
+
+    def edit(c):
+        finding = next(f for f in c["findings"] if f["id"] == found["id"])
+        finding["check"] = verdict
+        finding["checks"].append({"round": c["full"]["round"], "verdict": verdict, "reason": reason})
+        c["changes"] += 1
+    ai_jobs.change(job_id, edit)
+    ai_jobs.note_event(job_id, f"{found['id']} {verdict}: {reason}"[:300])
+    return _text("Recorded.")
+
+
+def finish_phase(job_id, user_id, content, args):
+    left = ai_full.outstanding(content)
+    if left:
+        raise ToolError("Not finished. Still to do:\n" + left)
+    phase, number = ai_full.after(content)
+    if phase == "done":
+        _conclude(job_id, user_id, content, str(args.get("summary", "")).strip()[:6000])
+
+    def edit(c):
+        c["full"].update(phase=c["full"]["phase"] if phase == "done" else phase, round=number, ended=True)
+        c["changes"] += 1
+    ai_jobs.change(job_id, edit)
+    return _text("Done. End your turn now.")
+
+
+def _conclude(job_id: str, user_id: int, content: dict, summary: str) -> None:
+    """The analysis is over: its index report, and the answer a follow-up is told of."""
+    counts = ", ".join(f"{sum(f['status'] == s for f in content['findings'])} {s.replace('_', ' ')}"
+                       for s in ai_full.STATUSES)
+    summary = summary or f"{len(content['findings'])} findings: {counts}."
+    made = []
+    if content.get("target") and content["reports_made"]:
+        report = writer(user_id, content, "Index of the analysis", ai_full.index_markdown(content, summary), [])
+        made = [{**report, "class": "index", "findings": []}]
+    ai_jobs.change(job_id, lambda c: c.update(answer={"text": summary, "citations": []},
+                                              reports_made=made + c["reports_made"]))
+
+
 def submit_answer(job_id, user_id, content, args):
     answer = str(args.get("answer", "")).strip()
     if not answer:
@@ -329,9 +487,12 @@ def submit_answer(job_id, user_id, content, args):
 
 def write_report(job_id, user_id, content, args):
     title, summary, body = (str(args.get(k, "")).strip() for k in ("title", "summary", "body"))
+    if content.get("full"):
+        return _write_classed(job_id, user_id, content, args, title, body)
     if not (title and summary and body):
         raise ToolError("Give the title, the summary and the body.")
-    if not content.get("may_write"):
+    full = content.get("full")
+    if not (full or content.get("may_write")):
         raise ToolError("The user did not ask for a report. Answer with submit_answer.")
     if content["answer"]:
         raise ToolError("This question is already answered.")
@@ -347,6 +508,27 @@ def write_report(job_id, user_id, content, args):
                                               report=report))
     then = " Make any change to the allegations the user asked for, then end" if content.get("may_allege") else " End"
     return _text(f"The report is saved, with report_id {report['id']}.{then} your turn.")
+
+
+def _write_classed(job_id, user_id, content, args, title, body):
+    """One of the reports of a full analysis."""
+    cls, ids = args.get("class"), args.get("findings")
+    known = {f["id"] for f in content["findings"]}
+    if not (title and body) or cls not in ai_full.CLASSES or not isinstance(ids, list) or not set(ids) <= known:
+        raise ToolError("Give the title, the body, the class (main, supporting or minor) and the ids of the findings "
+                        "it covers.")
+    if len(content["reports_made"]) >= ai_full.MAX_REPORTS:
+        raise ToolError("No more reports. Call finish_phase.")
+    citations = _checked(user_id, content, args)
+    for c in citations:
+        if not isinstance(c["n"], int):
+            raise ToolError("Every citation needs its number n.")
+    ai_jobs.note_event(job_id, f"Writing the {cls} report: {title}"[:300])
+    report = writer(user_id, content, f"{cls.title()}: {title}"[:180], body[:150_000], citations)
+    ai_jobs.change(job_id, lambda c: c["reports_made"].append({**report, "class": cls, "findings": sorted(set(ids))}))
+    left = ai_full.unreported(storage.ai_job_content(storage.ai_job_row(job_id)))
+    return _text(f"Saved, with report_id {report['id']}. " + (
+        f"Findings in no report yet: {', '.join(left)}." if left else "Every finding is in a report."))
 
 
 def _tool(name, description, properties, required):
@@ -398,6 +580,23 @@ TOOLS = [
           ["allegation_id"]),
     _tool("save_note", "Keep what you learnt from some pages; notes survive a restart of your session.",
           {"doc_id": _STR, "pages": _STR, "note": _STR}, ["doc_id", "pages", "note"]),
+    _tool("record_pages", "Record pages you opened in this session: the facts that matter, or why they don't bear on "
+                          "the case.",
+          {"doc_id": _STR, "first": _INT, "last": _INT, "relevant": {"type": "boolean"}, "note": _STR},
+          ["doc_id", "first", "relevant", "note"]),
+    _tool("ask_question", "Put a question to the Worker.", {"question": _STR}, ["question"]),
+    _tool("answer_question", "Answer one of the Questioner's questions.", {"question_id": _STR, "answer": _STR},
+          ["question_id", "answer"]),
+    _tool("check_finding", "Give your verdict on a finding.",
+          {"finding_id": _STR, "verdict": {"type": "string", "enum": ["upheld", "challenged"]}, "reason": _STR},
+          ["finding_id", "verdict", "reason"]),
+    _tool("finish_phase", "End your part, once its work is done.", {"summary": _STR}, []),
+    _tool("record_finding", "Add a finding to the ledger, or update one by its finding_id. reply: your answer to the "
+                            "Checker's challenge.",
+          {"finding_id": _STR, "claim": _STR, "status": {"type": "string", "enum": list(ai_full.STATUSES)},
+           "detail": _STR, "reply": _STR, "citations": _objects({"doc_id": _STR, "page": _INT, "quote": _STR},
+                                                 ["doc_id", "page", "quote"])},
+          ["status"]),
     _tool("ask_user", "Ask the user for a clarification you cannot do without, then end your turn.",
           {"question": _STR}, ["question"]),
     _tool("submit_answer", "Give the final answer (Markdown) with its citations.",
@@ -410,18 +609,31 @@ TOOLS = [
 ]
 
 
+# For a full analysis the report tool differs: one of several, classed, listing the findings it covers.
+_CLASSED = _tool("write_report", "Write one report of the analysis. body: the whole report in Markdown citing [n].",
+                 {"title": _STR, "class": {"type": "string", "enum": list(ai_full.CLASSES)}, "body": _STR,
+                  "findings": {"type": "array", "items": _STR}, "citations": _CITATIONS},
+                 ["title", "class", "body", "findings", "citations"])
+_FULL_ONLY = {"record_pages", "record_finding", "ask_question", "answer_question", "check_finding", "finish_phase"}
+
+
 def tools_for(job_id: str) -> list:
     row = storage.ai_job_row(job_id)
     content = storage.ai_job_content(row) if row is not None else {}
-    hidden = set() if content.get("may_write") else {"write_report"}
+    if content.get("full"):
+        names = ai_full.TOOLS[content["full"]["phase"]]
+        names = names if content.get("may_allege") else names - ai_full._ALLEGATIONS
+        return [_CLASSED if t["name"] == "write_report" else t for t in TOOLS if t["name"] in names]
+    hidden = _FULL_ONLY if content.get("may_write") else _FULL_ONLY | {"write_report"}
     if not content.get("may_allege"):
-        hidden |= {"list_allegations", "add_allegation", "add_to_allegation", "propose_allegation_update"}
+        hidden = hidden | ai_full._ALLEGATIONS
     return [t for t in TOOLS if t["name"] not in hidden]
 
 _HANDLERS = {f.__name__: f for f in (list_materials, read_pages, view_page, read_report, save_note, ask_user,
                                      submit_answer, write_report, search_literature, save_paper,
                                      list_allegations, add_allegation, add_to_allegation,
-                                     propose_allegation_update)}
+                                     propose_allegation_update, record_pages, record_finding,
+                                     ask_question, answer_question, check_finding, finish_phase)}
 
 
 def call(job_id: str, name: str, args: dict) -> tuple[list, bool]:
@@ -430,6 +642,10 @@ def call(job_id: str, name: str, args: dict) -> tuple[list, bool]:
     if row is None or row["state"] != "running" or name not in _HANDLERS:
         return _text("Not available."), True
     try:
-        return _HANDLERS[name](job_id, row["user_id"], storage.ai_job_content(row), args or {}), False
+        content = storage.ai_job_content(row)
+        if content.get("full") and name not in ai_full.allowed(content) \
+                or not content.get("full") and name in _FULL_ONLY:
+            return _text("Not available in this part. If you have finished, end your turn."), True
+        return _HANDLERS[name](job_id, row["user_id"], content, args or {}), False
     except ToolError as exc:
         return _text(str(exc)), True

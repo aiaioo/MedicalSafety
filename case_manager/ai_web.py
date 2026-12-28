@@ -9,6 +9,7 @@ import logging
 from flask import Blueprint, Response, g, jsonify, render_template, request
 
 import ai_allegations
+import ai_full
 import ai_jobs
 import ai_materials
 import storage
@@ -86,7 +87,8 @@ def _material(kind: str, items: list, cause_id: str) -> list:
 @bp.route("/api/causes")
 def api_causes():
     causes, default = _causes()
-    return jsonify({"causes": causes, "default": default, "runner": ai_jobs.available()})
+    return jsonify({"causes": causes, "default": default, "runner": ai_jobs.available(),
+                    "agent": g.user.agent_user})
 
 
 @bp.route("/api/materials")
@@ -158,8 +160,48 @@ def _question(data: dict) -> str:
     return question
 
 
+def _agent_only() -> None:
+    if not g.user.agent_user:
+        raise Refused("Your account isn't enabled for the full analysis. Ask an administrator to tick \"Agent user\".",
+                      403)
+
+
+@bp.route("/api/full-check", methods=["POST"])
+def api_full_check():
+    """What a full analysis of the chosen documents would involve, for the page to confirm before starting it."""
+    _agent_only()
+    data = request.get_json(silent=True) or {}
+    cause = _cause(data.get("cause"))
+    mine = {d["id"] for d in _material("source", storage.list_documents(g.user.id), cause["id"])}
+    chosen = [d for d in dict.fromkeys(data.get("documents") or []) if d in mine]
+    pages = sum(_app.page_count(d) for d in chosen)
+    rounds = 3
+    return jsonify({"pages": pages, "scans": sum(len(_app.ocr_pages(d)) for d in chosen),
+                    "sessions": ai_full.suggested_sessions(pages, rounds), "rounds": rounds, "usage": storage.ai_usage(),
+                    "ceiling": ai_jobs.USAGE_CEILING})
+
+
+def _full(data: dict, reports: list) -> dict:
+    """What a full analysis's job holds besides the usual."""
+    sections = []
+    for chosen in reports:
+        report = storage.get_report(chosen["id"])
+        for i, section in enumerate(ai_materials.report_sections(report["doc"] if report else None)):
+            if chosen["sections"] is None or i in chosen["sections"]:
+                sections.append([chosen["id"], i, section["level"]])
+    limit = data.get("sessions")
+    limit = min(max(limit, 1), ai_full.MAX_SESSIONS) if isinstance(limit, int) else 10
+    rounds = data.get("rounds")
+    rounds = min(max(rounds, 1), ai_full.MAX_ROUNDS) if isinstance(rounds, int) else 3
+    return ai_full.new(limit, rounds, sections)
+
+
 def _create():
     data = request.get_json(silent=True) or {}
+    full = data.get("full") is True
+    if full:
+        _agent_only()
+        data["question"] = str(data.get("question", "")).strip() or ai_full.QUESTION
     question = _question(data)
     cause = _cause(data.get("cause"))
     mine = {d["id"]: d for d in _material("source", storage.list_documents(g.user.id), cause["id"])}
@@ -183,8 +225,10 @@ def _create():
     model = "opus" if data.get("model") == "opus" else "sonnet"
     agreed = set(data.get("ocr") or [])  # the documents the user said may be sent to the OCR service
     ocr = [d["id"] for d in documents if d["id"] in agreed and _may_ocr(d["id"])]
-    return jsonify({"id": ai_jobs.create(g.user.id, owner, question, cause, documents, reports, model, ocr,
-                                    _blackouts(documents), target=_app.report_target(cause["id"]))}), 201
+    return jsonify({"id": ai_jobs.create(g.user.id, owner, question, cause, documents, reports,
+                                         "sonnet" if full else model, ocr, _blackouts(documents),
+                                         target=_app.report_target(cause["id"]),
+                                         full=_full(data, reports) if full else None)}), 201
 
 
 def _blackouts(documents: list) -> dict:
@@ -225,12 +269,34 @@ def _follow(job_id: str, question: str):
     return jsonify({"id": new_id}), 201
 
 
+def _public(citations: list) -> list:
+    return [{k: c.get(k) for k in ("n", "doc_id", "title", "page", "quote", "checked")} for c in citations]
+
+
+def _full_summary(content: dict) -> dict:
+    full = content["full"]
+    order = ("index", *ai_full.CLASSES)
+    return {"sessions": content["attempts"], "limit": full["limit"], "phase": full["phase"],
+            "agent": ai_full.AGENTS[full["phase"]], "round": full["round"], "rounds": full["rounds"],
+            "coverage": [{k: c[k] for k in ("title", "total", "done", "not_relevant")}
+                         for c in ai_full.coverage(content)],
+            "findings": [{**{k: f[k] for k in ("id", "claim", "status", "detail", "check", "checks", "reply")},
+                          "citations": _public(f["citations"])} for f in content["findings"]],
+            "questions": content["questions"],
+            "reports": sorted(({k: r[k] for k in ("id", "name", "class")} for r in content["reports_made"]),
+                              key=lambda r: order.index(r["class"])),
+            "team": content["team"]}
+
+
 def _summary(row: dict, content: dict) -> dict:
     total = sum(d["pages"] for d in content["documents"])
     answer = content["answer"]
     if answer:
-        answer = {"text": answer["text"], "citations": [
-            {k: c[k] for k in ("n", "doc_id", "title", "page", "quote", "checked")} for c in answer["citations"]]}
+        answer = {"text": answer["text"], "citations": _public(answer["citations"])}
+    full = _full_summary(content) if content.get("full") else None
+    read = sum(len(v) for v in content["read"].values())
+    if full:
+        read, total = (sum(c[k] for c in full["coverage"]) for k in ("done", "total"))
     return {"id": row["id"], "state": row["state"], "question": content["question"],
             "cause": content["scope"].get("title"), "model": content["model"],
             "report": content.get("report"),
@@ -242,7 +308,7 @@ def _summary(row: dict, content: dict) -> dict:
             "resume_at": row["resume_at"].isoformat() if row["resume_at"] else None,
             "events": content["events"][-12:], "asking": content["asking"], "answer": answer,
             "clarifications": content["clarifications"],
-            "pages_read": sum(len(v) for v in content["read"].values()), "pages_total": total}
+            "pages_read": read, "pages_total": total, "full": full}
 
 
 def _own_job(job_id: str) -> dict:
@@ -264,6 +330,28 @@ def api_job(job_id):
 def api_stop(job_id):
     _own_job(job_id)
     ai_jobs.stop(job_id)
+    return jsonify({"ok": True})
+
+
+@bp.route("/api/job/<job_id>/<any(pause, resume):action>", methods=["POST"])
+def api_pause(job_id, action):
+    _own_job(job_id)
+    if not (ai_jobs.pause if action == "pause" else ai_jobs.resume)(job_id):
+        raise Refused("That can't be done now.", 409)
+    return jsonify({"ok": True})
+
+
+@bp.route("/api/job/<job_id>/note", methods=["POST"])
+def api_note(job_id):
+    """Something the user wants the analysis told; it goes in from its next session."""
+    row = _own_job(job_id)
+    text = str((request.get_json(silent=True) or {}).get("text", "")).strip()
+    content = storage.ai_job_content(row)
+    if not content.get("full") or row["state"] not in ai_jobs.ACTIVE:
+        raise Refused("This isn't an analysis in progress.", 409)
+    if not text or len(text) > MAX_REPLY_CHARS or len(content["team"]) >= 30:
+        raise Refused(f"Write a note (up to {MAX_REPLY_CHARS} characters, 30 notes in all).")
+    ai_jobs.change(job_id, lambda c: c["team"].append(text))
     return jsonify({"ok": True})
 
 
@@ -299,9 +387,14 @@ def api_proposal(job_id, index):
 @bp.route("/api/job/<job_id>/snippet/<int:index>")
 def api_snippet(job_id, index):
     """The part of the page a citation quotes, with the quoted words boxed (the whole page if it couldn't be
-    checked)."""
+    checked). With ?finding=F01, a citation of that finding."""
     content = storage.ai_job_content(_own_job(job_id))
-    citations = (content["answer"] or {}).get("citations") or []
+    finding = request.args.get("finding")
+    if finding:
+        holder = next((f for f in content.get("findings", []) if f["id"] == finding), None)
+    else:
+        holder = content["answer"]
+    citations = (holder or {}).get("citations") or []
     if not 0 <= index < len(citations):
         raise Refused("No such citation.", 404)
     cite = citations[index]
