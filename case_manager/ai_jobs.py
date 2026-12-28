@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -104,7 +105,10 @@ def speaks_of_allegations(text: str) -> bool:
 def wants_report(text: str) -> bool:
     return bool(re.search(r"\b(reports?|write|analyse|analyze|analysis|plaints?|affidavits?)\b", text, re.IGNORECASE))
 
+SESSION_SECONDS = 180  # what a session is taken to last, until the analysis has had one of its own
+
 _lock = threading.RLock()  # one change to a job's content at a time
+slot = threading.Lock()  # held from asking whether an analysis may go ahead until it is queued
 _tokens: dict[str, str] = {}  # MCP token -> job id, while that run lasts
 _stopping: dict[str, socket.socket] = {}  # job id -> the runner connection of its run
 _wake = threading.Event()
@@ -169,6 +173,35 @@ def note_event(job_id: str, text: str) -> None:
     def edit(c):
         c["events"] = (c["events"] + [{"at": now(), "text": text}])[-MAX_EVENTS:]
     change(job_id, edit)
+
+
+def running_analysis() -> tuple[dict, dict] | None:
+    """The full analysis now under way, anyone's, as (row, content): only one is let run at a time. One waiting for
+    its user (a reply, or Resume) doesn't count, or it could shut everyone else out for good."""
+    for row in storage.ai_jobs_carrying_on():
+        try:
+            content = storage.ai_job_content(row)
+        except FileNotFoundError:  # deleted just now
+            continue
+        if content.get("full"):
+            return row, content
+    return None
+
+
+def expected_end(row: dict, content: dict) -> datetime:
+    """When the analysis should be done at the latest, roughly: if it needs every round, and not counting pauses for
+    usage limits still to come."""
+    full = content["full"]
+    if full["phase"] == "report":
+        sessions = 1
+    else:
+        unread = sum(len(c["left"]) for c in ai_full.coverage(content))
+        sessions = math.ceil(unread / ai_full.PAGES_PER_SESSION) * 2 \
+            + (full["rounds"] - max(full["round"] - 1, 0)) * 3 + 1
+    sessions = max(min(sessions, full["limit"] - content["attempts"] + 1), 1)
+    each = full["seconds"] / full["timed"] if full.get("timed") else SESSION_SECONDS
+    start = max(row["resume_at"], datetime.now(timezone.utc)) if row["resume_at"] else datetime.now(timezone.utc)
+    return start + timedelta(seconds=sessions * each)
 
 
 def create(user_id: int, storage_owner: str, question: str, scope: dict, documents: list, reports: list,
@@ -276,6 +309,7 @@ class _Run:
 
     def __init__(self):
         self.resume_at = None  # set when a usage limit means: not before then
+        self.limit = None  # which usage limit that is, if one is
         self.error = ""
         self.text = ""
         self.finished = False
@@ -317,6 +351,7 @@ class _Run:
                 self.error = str(event.get("result") or "Claude Code reported an error.")[:500]
                 if event.get("api_error_status") == 429 and not self.resume_at:
                     self.resume_at = datetime.now(timezone.utc) + timedelta(minutes=20)
+                    self.limit = "unknown"
         elif kind == "runner_exit" and not self.finished:
             self.error = self.error or f"Claude Code stopped ({event.get('code')}). {event.get('stderr', '')[-300:]}"
         elif kind == "runner_busy":
@@ -333,12 +368,13 @@ class _Run:
             except Exception:  # only for showing: never a reason to lose the run
                 log.warning("Could not save the usage figures", exc_info=True)
         if info.get("status") == "rejected":
-            windows["limit"] = info
-        full = [w["resetsAt"] for w in windows.values() if w.get("resetsAt")
+            windows[info.get("rateLimitType") or "unknown"] = info
+        full = [(w["resetsAt"], name) for name, w in windows.items() if w.get("resetsAt")
                 and (w.get("status") == "rejected" or (w.get("utilization") or 0) >= USAGE_CEILING)]
         if not full:
             return True
-        self.resume_at = datetime.fromtimestamp(max(full), timezone.utc) + timedelta(minutes=1)
+        resets_at, self.limit = max(full)
+        self.resume_at = datetime.fromtimestamp(resets_at, timezone.utc) + timedelta(minutes=1)
         return False
 
 
@@ -351,7 +387,7 @@ def _begin(row: dict) -> dict | None:
     def begin(c):
         c["attempts"] += 1
         if c.get("full"):
-            c["full"].update(opened=[], session_pages=0, ended=False)
+            c["full"].update(opened=[], session_pages=0, ended=False, began=time.time())
             c["model"] = ai_full.MODELS[c["full"]["phase"]]
     content = change(job_id, begin)
     full = content.get("full")
@@ -457,6 +493,15 @@ def _finish(job_id: str, run: _Run) -> None:
     if row is None or row["state"] != "running":  # stopped or deleted meanwhile
         return
     content = storage.ai_job_content(row)
+
+    def ended(c):
+        c["pause"] = run.limit if run.resume_at else None
+        full = c.get("full")
+        if full and full.get("began"):  # how long sessions take, for saying when the analysis should end
+            began = full.pop("began")
+            if not run.resume_at:  # one cut off by a usage limit says nothing about that
+                full.update(seconds=full.get("seconds", 0) + time.time() - began, timed=full.get("timed", 0) + 1)
+    content = change(job_id, ended)
     if content["answer"]:
         note_event(job_id, "Answered.")
         state, resume_at = "done", None

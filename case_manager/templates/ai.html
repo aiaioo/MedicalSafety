@@ -45,6 +45,9 @@
   .ai-usage > p { flex-basis: 100%; margin: 0; }
   .ai-usage .ai-progress { margin: 4px 0; }
   .ai-usage .ai-progress div.high { background: #c98a00; }
+  .ai-running, .ai-limit { background: #fdf6e3; border: 1px solid #ecd9a0; border-radius: 6px; padding: 8px 12px; }
+  .ai-running { margin: 12px 0 0; font-size: 0.82rem; }
+  #full:disabled { opacity: 0.45; cursor: default; }
   .ai-privacy { display: flex; gap: 8px; align-items: flex-start; margin: 12px 0 0; }
   .ai-privacy svg { flex-shrink: 0; margin-top: 1px; }
   .ai-error { background: #fdecee; color: #8c0019; border-radius: 8px; padding: 10px 14px; }
@@ -141,6 +144,7 @@
         <button type="button" class="ai-primary" id="ask">Ask Claude</button>
       </div>
     </div>
+    <p class="ai-running" id="running" role="status" hidden></p>
     <div class="ai-usage" id="usage" hidden></div>
     <p class="ai-muted ai-privacy">
       <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>
@@ -149,10 +153,9 @@
   </section>
 
   <dialog class="ai-dialog" id="privacyDialog" aria-labelledby="privacyTitle">
-    <h2 id="privacyTitle">The AI and AI firms will see personal information</h2>
-    <p>They get to see any personal information in what you use here, unless you first black out what you don’t want the AI or its suppliers to see.</p>
+    <h2 id="privacyTitle">The AI and AI firms will see personal information unless you first black out what you don’t want the AI or its suppliers to see.</h2>
     <p>Suppliers include Anthropic (which makes Claude), the OCR service that reads scans, and the search services that get Claude’s search words.</p>
-    <p>Blacking out hides parts of documents only. Reports, allegations, titles and what you type are sent as they are, so remove personal details from those yourself.</p>
+    <p>Blacking out is available for documents only. Reports, allegations, titles and what you type are sent as they are, so remove personal details from those yourself.</p>
     <div class="ai-dialog-actions">
       <a class="btn" href="{{ url_for('index') }}">Go back</a>
       <form method="dialog"><button class="ai-primary" autofocus>I understand</button></form>

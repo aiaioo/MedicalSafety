@@ -151,7 +151,8 @@ def api_jobs():
     jobs = [(row, storage.ai_job_content(row)) for row in storage.ai_job_rows(g.user.id)]
     threads = _threads(jobs)
     return jsonify({"jobs": [{**_summary(row, content), "thread": threads[row["id"]]} for row, content in jobs],
-                    "usage": storage.ai_usage(), "ceiling": ai_jobs.USAGE_CEILING})
+                    "usage": storage.ai_usage(), "ceiling": ai_jobs.USAGE_CEILING,
+                    "analysis": _running_analysis()})
 
 
 def _threads(jobs: list) -> dict:
@@ -201,6 +202,23 @@ def api_full_check():
                     "ceiling": ai_jobs.USAGE_CEILING})
 
 
+def _one_at_a_time() -> None:
+    if ai_jobs.running_analysis():
+        raise Refused("Another full analysis is running, and only one can run at a time. Try again when it ends.", 409)
+
+
+def _running_analysis() -> dict | None:
+    """What the page is told of the analysis under way. Of someone else's, only when it should end."""
+    found = ai_jobs.running_analysis()
+    if not found:
+        return None
+    row, content = found
+    mine = row["user_id"] == g.user.id
+    return {"mine": mine, "cause": content["scope"].get("title") if mine else None,
+            "ends": ai_jobs.expected_end(row, content).isoformat(timespec="seconds"),
+            "resume_at": row["resume_at"].isoformat() if row["resume_at"] else None, "limit": content.get("pause")}
+
+
 def _full(data: dict, reports: list) -> dict:
     """What a full analysis's job holds besides the usual."""
     sections = []
@@ -245,10 +263,13 @@ def _create():
     model = "opus" if data.get("model") == "opus" else "sonnet"
     agreed = set(data.get("ocr") or [])  # the documents the user said may be sent to the OCR service
     ocr = [d["id"] for d in documents if d["id"] in agreed and _may_ocr(d["id"])]
-    return jsonify({"id": ai_jobs.create(g.user.id, owner, question, cause, documents, reports,
-                                         "sonnet" if full else model, ocr, _blackouts(documents),
-                                         target=_app.report_target(cause["id"]),
-                                         full=_full(data, reports) if full else None)}), 201
+    with ai_jobs.slot:
+        if full:
+            _one_at_a_time()
+        return jsonify({"id": ai_jobs.create(g.user.id, owner, question, cause, documents, reports,
+                                             "sonnet" if full else model, ocr, _blackouts(documents),
+                                             target=_app.report_target(cause["id"]),
+                                             full=_full(data, reports) if full else None)}), 201
 
 
 def _blackouts(documents: list) -> dict:
@@ -327,6 +348,7 @@ def _summary(row: dict, content: dict) -> dict:
             "created_at": row["created_at"].isoformat(),
             "resume_at": row["resume_at"].isoformat() if row["resume_at"] else None,
             "events": content["events"][-12:], "asking": content["asking"], "answer": answer,
+            "limit": content.get("pause"),
             "clarifications": content["clarifications"],
             "pages_read": read, "pages_total": total, "full": full}
 
@@ -355,9 +377,12 @@ def api_stop(job_id):
 
 @bp.route("/api/job/<job_id>/<any(pause, resume):action>", methods=["POST"])
 def api_pause(job_id, action):
-    _own_job(job_id)
-    if not (ai_jobs.pause if action == "pause" else ai_jobs.resume)(job_id):
-        raise Refused("That can't be done now.", 409)
+    row = _own_job(job_id)
+    with ai_jobs.slot:
+        if action == "resume" and storage.ai_job_content(row).get("full"):
+            _one_at_a_time()
+        if not (ai_jobs.pause if action == "pause" else ai_jobs.resume)(job_id):
+            raise Refused("That can't be done now.", 409)
     return jsonify({"ok": True})
 
 
@@ -377,12 +402,15 @@ def api_note(job_id):
 
 @bp.route("/api/job/<job_id>/reply", methods=["POST"])
 def api_reply(job_id):
-    _own_job(job_id)
+    row = _own_job(job_id)
     text = str((request.get_json(silent=True) or {}).get("text", "")).strip()
     if not text or len(text) > MAX_REPLY_CHARS:
         raise Refused(f"Write a reply (up to {MAX_REPLY_CHARS} characters).")
-    if not ai_jobs.answer_question(job_id, text):
-        raise Refused("This question isn't waiting for a reply.", 409)
+    with ai_jobs.slot:
+        if row["state"] == "waiting" and storage.ai_job_content(row).get("full"):
+            _one_at_a_time()
+        if not ai_jobs.answer_question(job_id, text):
+            raise Refused("This question isn't waiting for a reply.", 409)
     return jsonify({"ok": True})
 
 

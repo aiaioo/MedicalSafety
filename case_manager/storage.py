@@ -3798,6 +3798,14 @@ def ai_job_next_due() -> dict | None:
     return dict(row) if row else None
 
 
+def ai_jobs_carrying_on() -> list[dict]:
+    """Everyone's jobs that are under way or will carry on by themselves: not those waiting for their user."""
+    with _cursor() as cur:
+        cur.execute("SELECT * FROM ai_jobs WHERE state IN ('queued', 'running') "
+                    "OR (state = 'paused' AND resume_at IS NOT NULL) ORDER BY created_at")
+        return [dict(r) for r in cur.fetchall()]
+
+
 def ai_jobs_requeue_interrupted() -> None:
     """After a restart: what was running when the process ended goes back in the queue."""
     with _cursor() as cur:

@@ -194,7 +194,8 @@
     var picked = chosen(), cause = $('cause').value;
     problem('');
     if (!picked.documents.length && !picked.reports.length) return problem('Select at least one document or report.');
-    $('full').disabled = true;
+    starting = true;
+    showRunning();
     confirmFull(cause, picked.documents).then(function (limits) {
       if (limits === null) return;
       return agreeToOcr(cause, picked.documents).then(function (ocr) {
@@ -207,7 +208,7 @@
           refresh();
         });
       });
-    }).catch(function (e) { problem(e.message); }).then(function () { $('full').disabled = false; });
+    }).catch(function (e) { problem(e.message); }).then(function () { starting = false; showRunning(); });
   }
 
   function ask() {
@@ -392,6 +393,33 @@
     return [f.reports.length ? reportList(f.reports) : null, findings, talk, book, coverage, used].filter(Boolean);
   }
 
+  function when(iso) {
+    var d = new Date(iso);
+    return (d.toDateString() === new Date().toDateString() ? '' : d.toLocaleDateString([], { weekday: 'short', day: 'numeric',
+      month: 'short' }) + ', ') + d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  }
+
+  function limitReached(name) {
+    var which = { five_hour: 'The 5-hour Claude usage limit', seven_day: 'The weekly Claude usage limit' }[name];
+    return (which || 'A Claude usage limit') + ' has been reached, or nearly.';
+  }
+
+  // Only one full analysis runs at a time: while one does, the button is off and says until when.
+  var starting = false, analysing = null;
+  function showRunning(analysis) {
+    if (analysis !== undefined) analysing = analysis;
+    $('full').disabled = starting || !!analysing;
+    var a = analysing;
+    $('running').hidden = !a || $('full').hidden;
+    if (!a) return;
+    $('running').textContent = (a.mine ? 'Your full analysis of ' + (a.cause || 'a cause') + ' is running.'
+      : 'Another user’s full analysis is running.') + ' Only one can run at a time. ' +
+      (a.resume_at && a.limit ? limitReached(a.limit) + ' It refreshes at about ' + when(a.resume_at) +
+        ', when the analysis resumes. ' : '') +
+      'It should end by about ' + when(a.ends) + ': a rough estimate, sooner if the findings are settled early, later if ' +
+      'usage limits pause it.';
+  }
+
   var STATES = { queued: 'Waiting its turn', running: 'Working', waiting: 'Needs your reply', paused: 'Paused',
                  done: 'Answered', failed: 'Failed', stopped: 'Stopped' };
 
@@ -410,7 +438,9 @@
     ];
     if (job.follows) children.push(el('div', { 'class': 'ai-exchange ai-muted', text: 'Follow-up to: ' + job.follows }));
     if (job.state === 'paused' && job.resume_at) {
-      children.push(el('div', { 'class': 'ai-exchange', text: 'Carries on after ' + new Date(job.resume_at).toLocaleString() + '.' }));
+      children.push(el('div', { 'class': 'ai-exchange ai-limit', role: 'status', text: job.limit
+        ? limitReached(job.limit) + ' It refreshes at about ' + when(job.resume_at) + ', and this then resumes by itself.'
+        : 'Carries on after ' + when(job.resume_at) + '.' }));
     }
     if (active && job.pages_total) {
       var bar = el('div');
@@ -623,8 +653,10 @@
       showJobs(data.jobs);
       showUsage(data.usage, data.ceiling);
       loadMemory();
+      showRunning(data.analysis);
       var busy = data.jobs.some(function (j) { return ['queued', 'running', 'paused'].indexOf(j.state) >= 0; });
-      if (busy) timer = setTimeout(refresh, 3000);
+      // someone else's analysis is looked at now and then, so that the button comes back when it ends
+      if (busy || data.analysis) timer = setTimeout(refresh, busy ? 3000 : 30000);
     }).catch(function (e) { problem(e.message); });
   }
 
@@ -645,6 +677,7 @@
     data.causes.forEach(function (c) { $('cause').appendChild(el('option', { value: c.id, text: c.title })); });
     if (data.causes.some(function (c) { return c.id === data.default; })) $('cause').value = data.default;
     $('full').hidden = !data.agent;
+    showRunning();
     if (!data.runner) problem('The AI runner isn’t set up on this server, so questions can’t be asked yet.');
     if (!data.causes.length) {
       problem('There are no causes in this workspace.');
