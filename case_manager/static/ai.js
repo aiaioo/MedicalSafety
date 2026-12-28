@@ -425,8 +425,9 @@
     var a = analysing;
     $('running').hidden = !a || $('full').hidden;
     if (!a) return;
-    $('running').textContent = (a.mine ? 'Your full agentic analysis of ' + (a.cause || 'a cause') + ' is running.'
-      : 'Another user’s full agentic analysis is running.') + ' Only one can run at a time. ' +
+    $('running').textContent = (a.mine ? 'Your full agentic analysis of ' + (a.here ? 'this' : 'another') + ' cause is running.'
+      : 'Another user’s full agentic analysis is running.') + ' Only one agentic analysis may run at a time' +
+      (a.mine ? '. ' : ': you can start your agentic analysis after the other user’s analysis is over. ') +
       (a.resume_at && a.limit ? limitReached(a.limit) + ' It refreshes at about ' + when(a.resume_at) +
         ', when the analysis resumes. ' : '') +
       'It should end by about ' + when(a.ends) + ': a rough estimate, sooner if the findings are settled early, later if ' +
@@ -660,9 +661,12 @@
       '. Updated when a question runs. Questions pause at ' + Math.round(ceiling * 100) + '%.' }));
   }
 
+  // Only the chosen cause's questions are shown.
   function refresh() {
     clearTimeout(timer);
-    call('/ai/api/jobs').then(function (data) {
+    var cause = $('cause').value;
+    call('/ai/api/jobs' + (cause ? '?cause=' + encodeURIComponent(cause) : '')).then(function (data) {
+      if (cause !== $('cause').value) return;
       showJobs(data.jobs);
       showUsage(data.usage, data.ceiling);
       loadMemory();
@@ -682,7 +686,13 @@
     countChosen();
   });
   ['documents', 'reports'].forEach(function (id) { $(id).addEventListener('change', countChosen); });
-  $('cause').addEventListener('change', loadMaterials);
+  $('cause').addEventListener('change', function () {
+    problem('');
+    goTo = null;
+    showJobs([]);
+    loadMaterials();
+    refresh();
+  });
   $('privacyDialog').showModal();
   $('question').addEventListener('input', showButtons);
   showButtons();  // the browser may have restored what was typed
@@ -700,6 +710,6 @@
       showButtons();
     }
     loadMaterials();
+    refresh();
   }).catch(function (e) { problem(e.message); });
-  refresh();
 })();

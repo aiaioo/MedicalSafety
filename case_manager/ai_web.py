@@ -22,6 +22,7 @@ bp = Blueprint("ai", __name__, url_prefix="/ai")
 MAX_QUESTION_CHARS = 8000
 MAX_REPLY_CHARS = 4000
 _app = None  # the helpers of app.py this needs, given by init()
+_job_causes: dict = {}  # {job id: its cause's id}, which never changes: so each job's file is read once for this
 
 
 class Refused(Exception):
@@ -149,11 +150,20 @@ def api_ocr_check():
 def api_jobs():
     if request.method == "POST":
         return _create()
-    jobs = [(row, storage.ai_job_content(row)) for row in storage.ai_job_rows(g.user.id)]
+    # Only the chosen cause's, which must be one of the workspace's: none while the page has no cause chosen.
+    cause = request.args.get("cause")
+    rows = [row for row in storage.ai_job_rows(g.user.id, None) if _cause_of(row) == _cause(cause)["id"]] if cause else []
+    jobs = [(row, storage.ai_job_content(row)) for row in rows[:30]]
     threads = _threads(jobs)
     return jsonify({"jobs": [{**_summary(row, content), "thread": threads[row["id"]]} for row, content in jobs],
                     "usage": storage.ai_usage(), "ceiling": ai_jobs.USAGE_CEILING,
                     "analysis": _running_analysis()})
+
+
+def _cause_of(row: dict) -> str:
+    if row["id"] not in _job_causes:
+        _job_causes[row["id"]] = storage.ai_job_content(row)["scope"]["id"]
+    return _job_causes[row["id"]]
 
 
 def _threads(jobs: list) -> dict:
@@ -205,17 +215,18 @@ def api_full_check():
 
 def _one_at_a_time() -> None:
     if ai_jobs.running_analysis():
-        raise Refused("Another full agentic analysis is running, and only one can run at a time. Try again when it ends.", 409)
+        raise Refused("Another full agentic analysis is running, and only one agentic analysis may run at a time. Try again when it ends.", 409)
 
 
 def _running_analysis() -> dict | None:
-    """What the page is told of the analysis under way. Of someone else's, only when it should end."""
+    """What the page is told of the analysis under way: whose it is, and when it should end. Never its cause's name,
+    as the page may be showing another cause or workspace; only whether it is of the cause shown."""
     found = ai_jobs.running_analysis()
     if not found:
         return None
     row, content = found
     mine = row["user_id"] == g.user.id
-    return {"mine": mine, "cause": content["scope"].get("title") if mine else None,
+    return {"mine": mine, "here": mine and content["scope"]["id"] == request.args.get("cause"),
             "ends": ai_jobs.expected_end(row, content).isoformat(timespec="seconds"),
             "resume_at": row["resume_at"].isoformat() if row["resume_at"] else None, "limit": content.get("pause")}
 
@@ -295,6 +306,7 @@ def _follow(job_id: str, question: str):
     content = storage.ai_job_content(row)
     if row["state"] != "done" or not content["answer"]:
         raise Refused("Only an answered question can be followed up.", 409)
+    _cause(content["scope"]["id"])  # a page left open may be of a workspace the user has since left
     documents, reports = content["documents"], content["reports"]
     if not all(storage.get_role(g.user.id, "source", d["id"]) for d in documents) \
             or not all(storage.get_role(g.user.id, "report", r["id"]) for r in reports):
