@@ -37,6 +37,12 @@
     $('problem').hidden = !message;
   }
 
+  // What stops a question being sent is said beside the buttons that send it.
+  function askProblem(message) {
+    $('askProblem').textContent = message || '';
+    $('askProblem').hidden = !message;
+  }
+
   // -- choosing ------------------------------------------------------------------------------------------------------
 
   function checkbox(cls, value, label) {
@@ -45,6 +51,7 @@
   }
 
   function countChosen() {
+    askProblem('');  // the selection changed, so an earlier complaint about it no longer holds
     var picked = chosen();
     var sections = picked.reports.length;
     $('chosen').textContent = picked.documents.length + (picked.documents.length === 1 ? ' document, ' : ' documents, ') +
@@ -192,8 +199,8 @@
 
   function fullAnalysis() {
     var picked = chosen(), cause = $('cause').value;
-    problem('');
-    if (!picked.documents.length && !picked.reports.length) return problem('Select at least one document or report.');
+    askProblem('');
+    if (!picked.documents.length && !picked.reports.length) return askProblem('Select at least one document or report.');
     starting = true;
     showRunning();
     confirmFull(cause, picked.documents).then(function (limits) {
@@ -205,18 +212,20 @@
           documents: picked.documents, reports: picked.reports, ocr: ocr
         } }).then(function () {
           $('question').value = '';
+          showButtons();
           refresh();
         });
       });
-    }).catch(function (e) { problem(e.message); }).then(function () { starting = false; showRunning(); });
+    }).catch(function (e) { askProblem(e.message); }).then(function () { starting = false; showRunning(); });
   }
 
   function ask() {
     var picked = chosen(), cause = $('cause').value, question = $('question').value;
-    problem('');
-    if (!question.trim()) return problem('Write a question.');
-    if (!picked.documents.length && !picked.reports.length) return problem('Select at least one document or report.');
-    $('ask').disabled = true;
+    askProblem('');
+    if (!question.trim()) return askProblem('Write a question.');
+    if (!picked.documents.length && !picked.reports.length) return askProblem('Select at least one document or report.');
+    asking = true;
+    showButtons();
     agreeToOcr(cause, picked.documents).then(function (ocr) {
       if (ocr === null) return;
       return call('/ai/api/jobs', { method: 'POST', body: {
@@ -226,7 +235,7 @@
         $('question').value = '';
         refresh();
       });
-    }).catch(function (e) { problem(e.message); }).then(function () { $('ask').disabled = false; });
+    }).catch(function (e) { askProblem(e.message); }).then(function () { asking = false; showButtons(); });
   }
 
   // -- answers -------------------------------------------------------------------------------------------------------
@@ -405,10 +414,17 @@
   }
 
   // Only one full analysis runs at a time: while one does, the button is off and says until when.
-  var starting = false, analysing = null;
+  var starting = false, analysing = null, asking = false, noCauses = false;
+  // Both buttons under the question stay off until one is typed.
+  function showButtons() {
+    var blank = !$('question').value.trim();
+    $('ask').disabled = blank || asking || noCauses;
+    $('full').disabled = blank || starting || !!analysing;
+  }
+
   function showRunning(analysis) {
     if (analysis !== undefined) analysing = analysis;
-    $('full').disabled = starting || !!analysing;
+    showButtons();
     var a = analysing;
     $('running').hidden = !a || $('full').hidden;
     if (!a) return;
@@ -671,6 +687,8 @@
   ['documents', 'reports'].forEach(function (id) { $(id).addEventListener('change', countChosen); });
   $('cause').addEventListener('change', loadMaterials);
   $('privacyDialog').showModal();
+  $('question').addEventListener('input', showButtons);
+  showButtons();  // the browser may have restored what was typed
   $('ask').addEventListener('click', ask);
   $('full').addEventListener('click', fullAnalysis);
   call('/ai/api/causes').then(function (data) {
@@ -681,7 +699,8 @@
     if (!data.runner) problem('The AI runner isn’t set up on this server, so questions can’t be asked yet.');
     if (!data.causes.length) {
       problem('There are no causes in this workspace.');
-      $('ask').disabled = true;
+      noCauses = true;
+      showButtons();
     }
     loadMaterials();
   }).catch(function (e) { problem(e.message); });

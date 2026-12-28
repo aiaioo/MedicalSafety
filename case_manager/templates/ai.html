@@ -138,13 +138,14 @@
   <section class="ai-card">
     <div class="ai-head"><h2><label for="question">Your question</label></h2></div>
     <textarea id="question" maxlength="8000" placeholder="For example: was there a delay in treatment, and what do the records show?"></textarea>
+    <p class="ai-error" id="askProblem" role="alert" hidden></p>
     <div class="ai-composer-row">
       <label class="ai-muted">Model
         <select id="model"><option value="sonnet">Sonnet</option><option value="opus">Opus (uses more of the limit)</option></select>
       </label>
       <div class="ai-actions">
-        <button type="button" class="btn" id="full" hidden title="Claude works through every selected page over several sessions, testing the findings and writing reports">Full agentic analysis</button>
-        <button type="button" class="ai-primary" id="ask">Ask Claude</button>
+        <button type="button" class="btn" id="full" hidden disabled title="Claude works through every selected page over several sessions, testing the findings and writing reports">Full agentic analysis</button>
+        <button type="button" class="ai-primary" id="ask" disabled>Ask Claude</button>
       </div>
     </div>
     <p class="ai-running" id="running" role="status" hidden></p>
