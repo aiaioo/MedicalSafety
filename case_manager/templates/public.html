@@ -96,7 +96,7 @@
   .article-card-grid > .pa-empty { grid-column: 1 / -1; }
   .pa-card { cursor: grab; }
   .pa-card .draft { display: inline-block; font-size: 11px; background: #fff3cd; color: #7a5b00; border-radius: 4px; padding: 1px 6px; margin-bottom: 6px; }
-  .pa-tray { margin-top: 48px; padding: 8px 10px 14px; border: 1px dashed #b8bfce; border-radius: 10px; }
+  .pa-tray { margin-top: 24px; padding: 8px 10px 14px; border: 1px dashed #b8bfce; border-radius: 10px; }
   .pa-tray h2 { font-size: 16px; margin: 8px 0 2px; }
   .public-page .article-card-grid { grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); }
   .pa-mini-link { font-size: 12px; color: #2266dd; }
@@ -135,12 +135,13 @@
     {% with stats=case_tracker, year=none, q='', outcome=none, periods=case_tracker.periods, period=case_tracker.period, period_url=case_tracker.period_url, plabel=case_tracker.plabel %}<div id="analytics">{% include "case_tracker/_period_nav.html" %}{% include "case_tracker/_analytics.html" %}</div>{% endwith %}
   </div>
   {% endif %}
-  <div id="paSections" class="public-section-list"></div>
   <div class="pa-tray" id="paTray">
     <h2>Articles not yet placed</h2>
     <p class="public-section-description">Articles that are not in any bucket of this website. Drag one into a bucket to add it; drag one back here to take it off this website.</p>
     <div class="article-card-grid" id="paTrayGrid"></div>
   </div>
+  <nav id="paIndex" class="bucket-index" aria-label="Buckets"></nav>
+  <div id="paSections" class="public-section-list"></div>
 
   <div class="modal-overlay" id="paModal">
     <div class="modal">

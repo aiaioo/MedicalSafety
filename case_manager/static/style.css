@@ -569,6 +569,10 @@ a.tag:hover { background: #d7deec; }
 .section-move:hover { background: #e7ebf3; }
 .section-move:disabled { color: #cfd4e0; background: none; cursor: default; }
 .report-section-grid { min-height: 40px; }
+.bucket-index { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; padding: 0 8px; }
+.bucket-index:empty { display: none; }
+.bucket-index button { font-size: 13px; color: #2266dd; background: #fff; border: 1px solid #d5d9e3; border-radius: 999px; padding: 4px 12px; cursor: pointer; }
+.bucket-index button:hover { background: #f3f7ff; border-color: #2266dd; }
 .report-list { display: flex; flex-direction: column; gap: 8px; max-height: 50vh; overflow-y: auto; }
 .report-list .report-card { padding: 10px 14px; }
 

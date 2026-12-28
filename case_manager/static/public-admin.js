@@ -12,6 +12,7 @@
   const sectionsEl = document.getElementById("paSections");
   const legalEl = document.getElementById("paLegal");
   const trayEl = document.getElementById("paTray");
+  const indexEl = document.getElementById("paIndex");
   const trayGrid = document.getElementById("paTrayGrid");
 
   const fill = (tpl, map) => Object.keys(map).reduce((u, k) => u.replace(k, encodeURIComponent(map[k])), tpl);
@@ -309,7 +310,15 @@
 
   function render() {
     sectionsEl.innerHTML = "";
-    for (const s of sections.filter((x) => x.kind !== "legal_tools")) sectionsEl.appendChild(buildSection(s));
+    indexEl.innerHTML = "";
+    for (const s of sections.filter((x) => x.kind !== "legal_tools")) {
+      const wrap = buildSection(s);
+      sectionsEl.appendChild(wrap);
+      const link = el("button", "", s.title);
+      link.type = "button";
+      link.addEventListener("click", () => wrap.scrollIntoView({ behavior: "smooth", block: "start" }));
+      indexEl.appendChild(link);
+    }
     if (!sectionsEl.children.length) sectionsEl.appendChild(el("p", "pa-empty", "No buckets yet. Use + Add bucket."));
     renderLegal();
     trayGrid.innerHTML = "";

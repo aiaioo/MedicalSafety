@@ -459,6 +459,22 @@ import { TableTools, setupTableToolbar, handleTableTab } from "./tableTools.js";
     if (next) next.focus();
   }
 
+  // Jumps to a bucket, listed by name.
+  function bucketIndex() {
+    const nav = document.createElement("nav");
+    nav.className = "bucket-index";
+    nav.setAttribute("aria-label", "Buckets");
+    for (const sec of sections) {
+      const link = document.createElement("button");
+      link.type = "button";
+      link.textContent = sec.name;
+      link.addEventListener("click", () => reportListLanding.querySelector(`.report-section[data-section-id="${CSS.escape(sec.id)}"]`)
+        .scrollIntoView({ behavior: "smooth", block: "start" }));
+      nav.appendChild(link);
+    }
+    return nav;
+  }
+
   function buildSection(title, sectionId) {
     const wrap = document.createElement("section");
     wrap.className = "report-section";
@@ -584,12 +600,12 @@ import { TableTools, setupTableToolbar, handleTableTab } from "./tableTools.js";
         card.addEventListener("dragend", () => { dragReportId = null; card.classList.remove("dragging"); });
       }
     };
-    sections.forEach((sec, i) => fill(buildSection(sec.name, sec.id), sectionCards[i]));
-    // General comes after the buckets, so that a new one is at the top of the
-    // page. It is titled only when there are buckets (a lone General needs no
+    // General is shown only when buckets exist (a lone General needs no
     // heading) but is always a valid drop target for moving cards back.
     fill(buildSection("General", null), general);
     if (!showSections) reportListLanding.firstChild.querySelector(".report-section-head").style.display = "none";
+    if (sections.length) reportListLanding.appendChild(bucketIndex());
+    sections.forEach((sec, i) => fill(buildSection(sec.name, sec.id), sectionCards[i]));
   }
 
   if (addSectionBtn) {

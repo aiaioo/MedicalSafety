@@ -154,6 +154,22 @@
       if (next) next.focus();
     }
 
+    // Jumps to a bucket, listed by name.
+    function bucketIndex() {
+      const nav = document.createElement("nav");
+      nav.className = "bucket-index";
+      nav.setAttribute("aria-label", "Buckets");
+      for (const sec of sections) {
+        const link = document.createElement("button");
+        link.type = "button";
+        link.textContent = sec.name;
+        link.addEventListener("click", () => sectionsEl.querySelector(`.report-section[data-section-id="${CSS.escape(sec.id)}"]`)
+          .scrollIntoView({ behavior: "smooth", block: "start" }));
+        nav.appendChild(link);
+      }
+      return nav;
+    }
+
     function buildSection(title, sectionId) {
       const wrap = document.createElement("section");
       wrap.className = "report-section";
@@ -255,11 +271,11 @@
           card.draggable = canArrange;
         }
       };
-      sections.forEach((sec, i) => fill(buildSection(sec.name, sec.id), sectionIds[i]));
-      // General comes after the buckets, so that a new one is at the top of the page. It is only titled when there
-      // are buckets, but is always a valid drop target for moving cards back.
+      // General is only titled when buckets exist, but is always a valid drop target for moving cards back.
       fill(buildSection("General", null), general);
       if (!sections.length) sectionsEl.firstChild.querySelector(".report-section-head").style.display = "none";
+      if (sections.length) sectionsEl.appendChild(bucketIndex());
+      sections.forEach((sec, i) => fill(buildSection(sec.name, sec.id), sectionIds[i]));
     }
 
     cards.forEach((card, id) => {
