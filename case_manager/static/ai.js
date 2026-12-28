@@ -638,6 +638,7 @@
   });
   ['documents', 'reports'].forEach(function (id) { $(id).addEventListener('change', countChosen); });
   $('cause').addEventListener('change', loadMaterials);
+  $('privacyDialog').showModal();
   $('ask').addEventListener('click', ask);
   $('full').addEventListener('click', fullAnalysis);
   call('/ai/api/causes').then(function (data) {
