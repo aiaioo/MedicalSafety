@@ -34,16 +34,18 @@ class ToolError(Exception):
 
 class Pages:
     """The document pages, through the app's own readers (given by ai_web.init): count(doc_id), runs(doc_id, page)
-    (the text, without what is blacked out), png(doc_id, page, width, clip, marks) and part(run, start, end)."""
+    (the text, without what is blacked out), chars(doc_id, page) (the same with each character's box),
+    png(doc_id, page, width, clip, marks) and part(run, start, end)."""
 
-    def __init__(self, count, runs, png, part):
-        self.count, self.runs, self.png, self.part = count, runs, png, part
+    def __init__(self, count, runs, png, part, chars):
+        self.count, self.runs, self.png, self.part, self.chars = count, runs, png, part, chars
 
 
 pages: Pages | None = None
 add_paper = None  # app.py's: add_paper(user_id, content, pdf, title, description) -> {"id", "title", "pages"}
 MAX_PAPERS = 5  # saved for one question
 MAX_SEARCHES = 15
+blacker = None  # app.py's: blacker(doc_id, {page: boxes}, user_id) -> how many places, or None if not allowed
 writer = None  # app.py's: writer(user_id, content, title, markdown, citations) -> {"id", "name"}
 
 
@@ -308,6 +310,52 @@ def notebook(job_id, user_id, content, args):
     return _text(f"Noted as {made[0]}.")
 
 
+def black_out(job_id, user_id, content, args):
+    """Blacks out personal information: words wherever they occur in a document's text, and regions of a page."""
+    if not content.get("may_redact"):
+        raise ToolError("The user did not ask for anything to be blacked out.")
+    doc = _document(user_id, content, args.get("doc_id"))
+    terms = [t.strip() for t in args.get("terms") or [] if isinstance(t, str) and len(_squeeze(t)[0]) >= 3][:100]
+    regions = [r for r in args.get("regions") or []
+               if isinstance(r, list) and len(r) == 4 and all(isinstance(v, (int, float)) for v in r)][:60]
+    if not terms and not regions:
+        raise ToolError("Give terms (at least three characters each), or a page and regions.")
+    found: dict = {}  # page -> boxes
+    said, textless = [], []
+    if regions:
+        number = _page(doc, args.get("page"))
+        for x, y, w, h in regions:
+            x, y = min(max(x, 0.0), 1.0), min(max(y, 0.0), 1.0)
+            w, h = min(max(w, 0.0), 1 - x), min(max(h, 0.0), 1 - y)
+            if w > 0 and h > 0:
+                found.setdefault(number, []).append({"x": x, "y": y, "w": w, "h": h})
+    if terms:
+        counts = [0] * len(terms)
+        for number in range(1, doc["pages"] + 1):
+            runs = pages.chars(doc["id"], number)  # exactly where each character is, so nothing sticks out
+            if not runs:
+                textless.append(number)
+                continue
+            for i, term in enumerate(terms):
+                for boxes, whole in _places(runs, term):
+                    if whole:
+                        counts[i] += 1
+                        found.setdefault(number, []).extend(
+                            {"x": max(b["x"] - 0.003, 0), "y": max(b["y"] - 0.002, 0),
+                             "w": b["w"] + 0.006, "h": b["h"] + 0.004} for b in boxes)
+        said.append("Places found for each term, in order: " + ", ".join(map(str, counts)) + ".")
+    made = blacker(doc["id"], found, user_id)
+    if made is None:
+        raise ToolError("The user may not annotate this document (or it is being split), so nothing was blacked out.")
+    said.append(f"Blacked out {made} place{'' if made == 1 else 's'} on page{'' if len(found) == 1 else 's'} "
+                f"{', '.join(map(str, sorted(found))) or '(none)'}.")
+    if textless:
+        said.append(f"Pages with no text layer, which the terms could not be looked for on: {textless}. Look at each "
+                    "and give regions.")
+    ai_jobs.note_event(job_id, f"{doc['title']}: blacked out {made} place{'' if made == 1 else 's'}.")
+    return _text(" ".join(said))
+
+
 def remember(job_id, user_id, content, args):
     agent = ai_full.AGENTS[content["full"]["phase"]] if content.get("full") else "Claude"
     try:
@@ -451,8 +499,18 @@ def _squeeze(text: str) -> tuple[str, list[int]]:
     return "".join(out), at
 
 
-def locate(runs: list, quote: str) -> list | None:
-    """The boxes (fractions of the page) of `quote` among a page's text runs; None if it isn't there."""
+def _box(run: dict, start: int, end: int) -> dict:
+    """The box of characters start..end of a run: from where each one is, if the run says, else by estimate."""
+    boxes = [b for b in run.get("c", [])[start:end] if b]
+    if not boxes:
+        return pages.part(run, start, end)
+    x0, y0 = min(b[0] for b in boxes), min(b[1] for b in boxes)
+    return {"x": x0, "y": y0, "w": max(b[2] for b in boxes) - x0, "h": max(b[3] for b in boxes) - y0}
+
+
+def _places(runs: list, quote: str):
+    """Each place `quote` occurs among a page's text runs: (boxes as fractions of the page, whether it stands as whole
+    words there)."""
     text, starts = "", []
     for run in runs:
         starts.append(len(text))
@@ -460,11 +518,18 @@ def locate(runs: list, quote: str) -> list | None:
     hay, at = _squeeze(text)
     needle = _squeeze(quote)[0]
     found = hay.find(needle) if needle else -1
-    if found < 0:
-        return None
-    begin, end = at[found], at[found + len(needle) - 1] + 1
-    return [pages.part(run, max(begin - s, 0), min(end - s, len(run["t"])))
-            for run, s in zip(runs, starts) if begin < s + len(run["t"]) and end > s]
+    while found >= 0:
+        begin, end = at[found], at[found + len(needle) - 1] + 1
+        whole = not (begin and text[begin - 1].isalnum() and text[begin].isalnum()) \
+            and not (end < len(text) and text[end].isalnum() and text[end - 1].isalnum())
+        yield [_box(run, max(begin - s, 0), min(end - s, len(run["t"])))
+               for run, s in zip(runs, starts) if begin < s + len(run["t"]) and end > s], whole
+        found = hay.find(needle, found + len(needle))
+
+
+def locate(runs: list, quote: str) -> list | None:
+    """The boxes (fractions of the page) of `quote` among a page's text runs; None if it isn't there."""
+    return next((boxes for boxes, _whole in _places(runs, quote)), None)
 
 
 def _checked(user_id, content, args) -> list:
@@ -748,6 +813,12 @@ TOOLS = [
            "detail": _STR, "reply": _STR, "citations": _objects({"doc_id": _STR, "page": _INT, "quote": _STR},
                                                  ["doc_id", "page", "quote"])},
           ["status"]),
+    _tool("black_out", "Black out personal information in a document. terms: words to black out wherever they occur as "
+                       "whole words on any page with text (a name and each way it is written, a number, an address "
+                       "line). page and regions [[x, y, width, height], ...], as fractions of the page: for scans, "
+                       "handwriting, signatures, stamps, photographs and barcodes.",
+          {"doc_id": _STR, "terms": {"type": "array", "items": {"type": "string"}}, "page": _INT,
+           "regions": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}}}, ["doc_id"]),
     _tool("notebook", "Write in the team's working notebook for this analysis, or change an entry by entry_id (done: "
                       "true once dealt with).", {"text": _STR, "entry_id": _STR, "done": {"type": "boolean"}}, []),
     _tool("remember", "Keep something about this cause for later questions and analyses: a lead still to follow, a fact "
@@ -788,6 +859,8 @@ def _tools_for(job_id: str) -> list:
         names = names if content.get("may_allege") else names - ai_full._ALLEGATIONS
         return [_CLASSED if t["name"] == "write_report" else t for t in TOOLS if t["name"] in names]
     hidden = _FULL_ONLY if content.get("may_write") else _FULL_ONLY | {"write_report"}
+    # what a blacking-out run learns is what must not be kept
+    hidden = hidden | ({"remember"} if content.get("may_redact") else {"black_out"})
     if not content.get("may_allege"):
         hidden = hidden | ai_full._ALLEGATIONS
     return [t for t in TOOLS if t["name"] not in hidden]
@@ -797,7 +870,7 @@ _HANDLERS = {f.__name__: f for f in (list_materials, read_pages, view_page, read
                                      list_allegations, add_allegation, add_to_allegation,
                                      propose_allegation_update, record_pages, record_finding,
                                      ask_question, answer_question, check_finding, finish_phase,
-                                     page_overview, search_pages, run_python, fetch_page, remember, forget, notebook)}
+                                     page_overview, search_pages, run_python, fetch_page, remember, forget, notebook, black_out)}
 
 
 def call(job_id: str, name: str, args: dict) -> tuple[list, bool]:
@@ -807,6 +880,8 @@ def call(job_id: str, name: str, args: dict) -> tuple[list, bool]:
         return _text("Not available."), True
     try:
         content = storage.ai_job_content(row)
+        if content.get("may_redact") and name == "remember":
+            return _text("Not available while blacking out: keep nothing of what you see."), True
         if content.get("full") and name not in ai_full.allowed(content) \
                 or not content.get("full") and name in _FULL_ONLY:
             return _text("Not available in this part. If you have finished, end your turn."), True

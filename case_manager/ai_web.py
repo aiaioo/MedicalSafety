@@ -50,9 +50,10 @@ def init(app, helpers) -> None:
     global _app
     _app = helpers
     ai_materials.pages = ai_materials.Pages(helpers.page_count, helpers.page_runs, helpers.page_png,
-                                            helpers.part_of_run)
+                                            helpers.part_of_run, helpers.page_chars)
     ai_jobs.ocr_pages, ai_jobs.ocr_start = helpers.ocr_pages, helpers.ocr_start
     ai_materials.writer, ai_materials.add_paper = helpers.write_report, helpers.add_paper
+    ai_materials.blacker = helpers.black_out
     ai_memory.blackouts = helpers.blackouts
     app.register_blueprint(bp)
     ai_jobs.start()

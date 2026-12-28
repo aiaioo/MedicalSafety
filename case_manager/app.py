@@ -766,11 +766,12 @@ def _pdfium_render_region(f, page, zoom, clip=None, doc_id=None, max_pixels=None
                 doc.close()
 
 
-def _pdfium_page_text(doc_id, page, hidden=()):
+def _pdfium_page_text(doc_id, page, hidden=(), chars=False):
     """The text of 1-based `page` as runs for the annotator's text layer: {"t": text, "x", "y", "w", "h" as
     fractions of the page as displayed, "rot": 0/90/180/270 clockwise, the way the writing runs}. A run ends at
     a line break, a change of direction or a wide gap (the next table column). Characters touching a rectangle
-    in `hidden` (blackout annotations) are left out. None if `page` is out of range."""
+    in `hidden` (blackout annotations) are left out. None if `page` is out of range. With `chars`, each run also has
+    "c": the box of each character of "t" (None for a space), as (x0, y0, x1, y1)."""
     import ctypes
     import pypdfium2.raw as pdfium_c
     scale = 1_000_000  # FPDF_PageToDevice answers in whole device units
@@ -801,7 +802,8 @@ def _pdfium_page_text(doc_id, page, hidden=()):
                     else:
                         rot = 90 if dy > 0 else 270
                     runs.append({"t": run["t"].strip(), "rot": rot, "x": round(x0, 5), "y": round(y0, 5),
-                                 "w": round(x1 - x0, 5), "h": round(y1 - y0, 5)})
+                                 "w": round(x1 - x0, 5), "h": round(y1 - y0, 5),
+                                 **({"c": run["c"][:len(run["t"].strip())]} if chars else {})})
                 run = None
 
             rect = pdfium_c.FS_RECTF()
@@ -814,6 +816,7 @@ def _pdfium_page_text(doc_id, page, hidden=()):
                 if char.isspace():
                     if run:
                         run["t"] += " "
+                        run["c"].append(None)
                     continue
                 if not pdfium_c.FPDFText_GetLooseCharBox(textpage.raw, i, rect):
                     continue
@@ -836,9 +839,10 @@ def _pdfium_page_text(doc_id, page, hidden=()):
                     old = run["box"]
                     run["box"] = (min(old[0], box[0]), min(old[1], box[1]), max(old[2], box[2]), max(old[3], box[3]))
                     run["t"] += char
+                    run["c"].append(box)
                     run["last"] = centre
                 else:
-                    run = {"t": char, "box": box, "first": centre, "last": centre, "angle": angle}
+                    run = {"t": char, "c": [box], "box": box, "first": centre, "last": centre, "angle": angle}
             finish()
             return runs
         finally:
@@ -1578,8 +1582,8 @@ def annotations_with_authors(doc_id, annotations):
 def redact_under_blackouts(page, annotations, page_rect):
     """Removes the text, image pixels and line art under each blackout from the
     in-memory page, so a downloaded PDF's covered PII can't be selected,
-    copied or lifted out of the file. Done for Share-link visitors, who are
-    unidentified; the black rectangle itself is drawn afterwards."""
+    copied or lifted out of the file. The black rectangle itself is drawn
+    afterwards. The stored document is not changed."""
     blackouts = [a for a in annotations if a["kind"] == "blackout"]
     if not blackouts:
         return
@@ -1631,9 +1635,8 @@ def draw_annotations_on_page(page, annotations, page_rect, line_width=None):
         finally:
             page.set_rotation(rotation)
         return
-    user = getattr(g, "user", None)
-    if user is not None and user.is_guest:
-        redact_under_blackouts(page, annotations, page_rect)
+    # For everyone: a file with a black box over text still there is a file that gives the text away.
+    redact_under_blackouts(page, annotations, page_rect)
     shape = page.new_shape()
     for a in annotations:
         color = _hex_to_rgb01(a["color"])
@@ -2230,7 +2233,7 @@ def inline_doc_images(node, images=None):
 
 def _as_this_user(load):
     """`load`, made able to run after the request is over (while an export is being streamed), still knowing who asked:
-    drawing annotations depends on that (a Share-link visitor's blackouts remove what is under them)."""
+    drawing annotations may depend on that."""
     app_object, user = current_app._get_current_object(), g.user
 
     def run(*args, **kwargs):
@@ -4818,7 +4821,8 @@ def _annotated_pdf_bytes_whole(doc_id, annotated_only):
                 if not annotated_pages:
                     raise DocumentError("This document has no annotated or snippet pages.", 400)
                 d.select(sorted(annotated_pages))
-            annotated_pdf_bytes = d.tobytes(deflate=True)
+            # garbage: or what was on a page before its redaction would stay in the file, unused but readable
+            annotated_pdf_bytes = d.tobytes(deflate=True, garbage=3)
         pdf_bytes = None  # the source copy isn't needed while the response is sent
 
     return annotated_pdf_bytes
@@ -4826,8 +4830,8 @@ def _annotated_pdf_bytes_whole(doc_id, annotated_only):
 
 def _annotated_single_page(src, index, annotations):
     """A one-page pikepdf document: page `index` of the (lazily read) pikepdf document `src` with
-    `annotations` burned in. Only that one page is handed to PyMuPDF, so the existing drawing and (for a
-    Share-link visitor) redaction code is reused without loading the rest of the document."""
+    `annotations` burned in. Only that one page is handed to PyMuPDF, so the existing drawing and
+    redaction code is reused without loading the rest of the document."""
     import pikepdf
     one = pikepdf.new()
     one.pages.append(src.pages[index])
@@ -4944,7 +4948,8 @@ def _annotated_pdf_response(doc_id, annotated_only):
                 raise DocumentError("This document has no annotated or snippet pages.", 400)
         for index, annotations in annotated.items():
             _burn_annotations_into_page(src, index, annotations)
-        if g.user.is_guest:  # so no bookmark or link carries an unredacted page into the file
+        # so no bookmark or link carries an unredacted page into the file
+        if g.user.is_guest or any(a["kind"] == "blackout" for anns in annotated.values() for a in anns):
             splitter.drop_page_references(src)
         if keep is not None:
             for index in reversed(range(page_count)):
@@ -7498,8 +7503,36 @@ def _ai_highlight(doc_id, page, boxes, user_id, note):
             "width": round(width * css), "height": round(height * css)}
 
 
+def _ai_black_out(doc_id, found, user_id):
+    """Adds the AI's blackouts, {page: boxes}, for someone who may annotate the document. Gives how many were added,
+    or None if they may not (or it is being split)."""
+    if storage.get_role(user_id, "source", doc_id) not in ("owner", "editor") or storage.is_document_splitting(doc_id):
+        return None
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    made = 0
+    for page, boxes in sorted(found.items()):
+        with annotations_lock:
+            annotations = storage.get_page_annotations(doc_id, page)
+            added = []
+            for box in boxes:
+                if not any(a.get("kind") == "blackout" and all(abs(a[k] - box[k]) < 0.002 for k in box)
+                           for a in annotations + added):
+                    added.append({"kind": "blackout", "color": "#000000", **box, "aid": uuid.uuid4().hex[:16],
+                                  "by": "ai", "askedBy": user_id, "at": now})
+            if len(annotations) + len(added) > 500:  # no more than this are drawn: say so rather than seem to hide
+                return None
+            if added:
+                try:
+                    storage.set_page_annotations(doc_id, page, annotations + added)
+                except storage.DocumentLocked:
+                    return None
+                made += len(added)
+    return made
+
+
 class AiHelpers:
     part_of_run = staticmethod(_part_of_run)
+    black_out = staticmethod(_ai_black_out)
 
     in_workspace = staticmethod(in_viewed_account)
 
@@ -7610,6 +7643,10 @@ class AiHelpers:
     @staticmethod
     def page_runs(doc_id, page):
         return _pdfium_page_text(doc_id, page, _ai_blackouts(doc_id, page))
+
+    @staticmethod
+    def page_chars(doc_id, page):
+        return _pdfium_page_text(doc_id, page, _ai_blackouts(doc_id, page), chars=True)
 
     @staticmethod
     def page_png(doc_id, page, width, clip, marks):

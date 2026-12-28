@@ -95,6 +95,24 @@ and add to the allegations as needed without asking. Where you proposed new word
 rewrites still wait for the user's choice. An affidavit states only what its deponent can swear to from their own \
 knowledge; keep expert opinion and inferences from the records apart and marked. Leave a visible blank for any party, \
 forum, date or amount you don't know, or ask; never make one up."""
+# Added, and black_out offered, only when the user's own words ask for blacking out.
+SYSTEM_REDACT = """
+- The user asks you to black out personal information. Use black_out; the user can remove any blackout afterwards. \
+Unless they say otherwise, black out what identifies the patient, any of their relatives (near or distant) and anyone attending or signing for them: names, addresses, phone numbers, \
+email addresses, identity, hospital, registration, insurance and bill numbers, date of birth, signatures, photographs \
+and barcodes. Leave clinical facts and the dates of events. Leave the names of doctors, staff and the hospital unless \
+asked, and say that you left them.
+- Read every page. Give black_out the terms once you have them, with each variant (initials, surname alone, other \
+spellings); use regions for what has no text or is handwritten. Then look at pages again to check what remains.
+- Never write any of the blacked-out details in your notes, your answer or a search. In your answer say what kinds of \
+thing you blacked out, on which pages, what you left, and which pages the user should check by eye."""
+
+
+def wants_redaction(text: str) -> bool:
+    return bool(re.search(r"\b(black(ed|en|ing)?[ -]?out|redact\w*|anonymi[sz]\w*|de-?identif\w*|PII)\b", text,
+                          re.IGNORECASE))
+
+
 REPORT_REQUEST = "Write a report on the analyses above, with references to the documents analysed."
 
 
@@ -213,7 +231,8 @@ def create(user_id: int, storage_owner: str, question: str, scope: dict, documen
         "blackouts": blackouts, "history": list(history)[-MAX_HISTORY:], "events": [], "notes": list(notes)[-MAX_NOTES:],
         "read": {}, "clarifications": [], "asking": None, "answer": None,
         "attempts": 0, "cost": 0.0, "target": target, "may_write": not full and wants_report(question),
-        "report": None, "may_allege": speaks_of_allegations(question), "thread": thread, **(full or {})})
+        "report": None, "may_allege": speaks_of_allegations(question),
+        "may_redact": not full and wants_redaction(question), "thread": thread, **(full or {})})
     _wake.set()
     return job_id
 
@@ -241,6 +260,7 @@ def answer_question(job_id: str, text: str) -> bool:
             c["asking"] = None
             c["may_write"] = not c.get("full") and (bool(c.get("may_write")) or wants_report(text))
             c["may_allege"] = bool(c.get("may_allege")) or speaks_of_allegations(text)
+            c["may_redact"] = not c.get("full") and (bool(c.get("may_redact")) or wants_redaction(text))
         change(job_id, edit)
         storage.ai_job_set_state(job_id, "queued")
     _wake.set()
@@ -408,6 +428,7 @@ def _request(row: dict, content: dict, token: str, seen: dict) -> dict:
     full = content.get("full")
     system = SYSTEM + (ai_full.system_for(full["phase"]) if full else "") \
         + (SYSTEM_REPORT if content.get("may_write") else "") \
+        + (SYSTEM_REDACT if content.get("may_redact") else "") \
         + (SYSTEM_ALLEGATIONS if content.get("may_allege")
            and (not full or "add_allegation" in ai_full.TOOLS[full["phase"]]) else "")
     memory = ai_memory.prompt(content["scope"]["id"], row["user_id"])
