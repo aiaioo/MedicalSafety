@@ -274,7 +274,7 @@
       // General is only titled when buckets exist, but is always a valid drop target for moving cards back.
       fill(buildSection("General", null), general);
       if (!sections.length) sectionsEl.firstChild.querySelector(".report-section-head").style.display = "none";
-      if (sections.length) sectionsEl.appendChild(bucketIndex());
+      if (sections.length > 1) sectionsEl.appendChild(bucketIndex());
       sections.forEach((sec, i) => fill(buildSection(sec.name, sec.id), sectionIds[i]));
     }
 

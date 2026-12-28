@@ -319,6 +319,7 @@
       link.addEventListener("click", () => wrap.scrollIntoView({ behavior: "smooth", block: "start" }));
       indexEl.appendChild(link);
     }
+    if (indexEl.children.length < 2) indexEl.innerHTML = ""; // one bucket is right below anyway
     if (!sectionsEl.children.length) sectionsEl.appendChild(el("p", "pa-empty", "No buckets yet. Use + Add bucket."));
     renderLegal();
     trayGrid.innerHTML = "";

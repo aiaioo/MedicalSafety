@@ -604,7 +604,7 @@ import { TableTools, setupTableToolbar, handleTableTab } from "./tableTools.js";
     // heading) but is always a valid drop target for moving cards back.
     fill(buildSection("General", null), general);
     if (!showSections) reportListLanding.firstChild.querySelector(".report-section-head").style.display = "none";
-    if (sections.length) reportListLanding.appendChild(bucketIndex());
+    if (sections.length > 1) reportListLanding.appendChild(bucketIndex());
     sections.forEach((sec, i) => fill(buildSection(sec.name, sec.id), sectionCards[i]));
   }
 
