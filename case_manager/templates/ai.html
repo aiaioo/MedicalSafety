@@ -19,6 +19,7 @@
   .ai select { padding: 7px 10px; max-width: 100%; }
   .ai textarea { width: 100%; box-sizing: border-box; min-height: 96px; padding: 12px; resize: vertical; line-height: 1.45; }
   .ai select:focus-visible, .ai textarea:focus-visible, .ai button:focus-visible { outline: 2px solid #2266dd; outline-offset: 1px; }
+  .ai-templates { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
   .ai-cause { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .ai-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 14px 0 6px; }
   .ai-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
@@ -136,7 +137,16 @@
   </section>
 
   <section class="ai-card">
-    <div class="ai-head"><h2><label for="question">Your question</label></h2></div>
+    <div class="ai-head">
+      <h2><label for="question">Your question</label></h2>
+      <div class="ai-templates" role="group" aria-label="Prompt templates">
+        <span class="ai-muted">Templates:</span>
+        <button type="button" class="btn" data-template="complainant" title="Questions the complainant should be ready for">Complainant’s cross-examination</button>
+        <button type="button" class="btn" data-template="respondents" title="Questions the respondents should be ready for">Respondents’ cross-examination</button>
+        <button type="button" class="btn" data-template="blackout" title="Then press Ask Claude. Claude sees the pages as they are in order to black them out.">Black out personal information</button>
+        <button type="button" class="btn" data-template="negligence" title="Then press Full agentic analysis" hidden>Negligence analysis</button>
+      </div>
+    </div>
     <textarea id="question" maxlength="8000" placeholder="For example: was there a delay in treatment, and what do the records show?"></textarea>
     <p class="ai-error" id="askProblem" role="alert" hidden></p>
     <div class="ai-composer-row">

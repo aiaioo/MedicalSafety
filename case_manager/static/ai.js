@@ -410,6 +410,44 @@
     return (which || 'A Claude usage limit') + ' has been reached, or nearly.';
   }
 
+  // Prompts for common tasks, put in the question box to be read and changed before asking. "Black out" must stay in
+  // the blacking-out one: it is what lets Claude do it (see wants_redaction in ai_jobs.py).
+  function crossExamination(asker, whose) {
+    return 'Create a list of questions that the ' + asker + ' might ask in cross-examination to disprove the assertions in ' +
+      whose + '. Choose questions whose answers are in the medical records or reference documents and would weaken the ' +
+      'assertions, and point to the relevant pages. For each question, explain how the other side can show the statement ' +
+      'to be false if the witness persists in it, and what happens to the assertion if the witness agrees with the ' +
+      'cross-examiner, including cases where both answers defeat it.';
+  }
+
+  var TEMPLATES = {
+    complainant: crossExamination('respondents', 'the complainant\u2019s allegations'),
+    respondents: crossExamination('complainant', 'the respondents\u2019 written versions, replies and affidavits'),
+    blackout: 'Black out the personal information in the selected documents: whatever identifies the patient, any of their ' +
+      'relatives, and anyone attending or signing for them (names, addresses, phone numbers, email addresses, identity, ' +
+      'hospital, registration, insurance and bill numbers, dates of birth, signatures, photographs and barcodes). Leave ' +
+      'the clinical facts, the dates of events, and the names of doctors, staff and the hospital. Check every page, and ' +
+      'list the pages I should check by eye.',
+    negligence: 'Analyse the documents to identify any instances of negligence, and identify the supporting evidence, ' +
+      'protocols, papers, legislation, regulations and NABH rules, using agents, and produce reports proving all matters ' +
+      'of negligence, if any. Classify the reports as main (where causality is most strongly established), supporting ' +
+      '(matters of negligence where the causality is not direct, but where the errors could have contributed to the main ' +
+      'issues) and minor (errors which may have had little impact on outcomes). Run the agents until the information in ' +
+      'all the selected documents has been analysed.'
+  };
+
+  function useTemplate(name) {
+    var box = $('question');
+    var own = box.value.trim() && !Object.keys(TEMPLATES).some(function (k) { return TEMPLATES[k] === box.value; });
+    if (own && !window.confirm('Replace what you have typed with this template?')) return;
+    box.value = TEMPLATES[name];
+    askProblem('');
+    showButtons();
+    box.style.height = 'auto';
+    box.style.height = box.scrollHeight + 2 + 'px';
+    box.focus();
+  }
+
   // Only one full analysis runs at a time: while one does, the button is off and says until when.
   var starting = false, analysing = null, asking = false, noCauses = false;
   // Both buttons under the question stay off until one is typed.
@@ -697,11 +735,15 @@
   $('question').addEventListener('input', showButtons);
   showButtons();  // the browser may have restored what was typed
   $('ask').addEventListener('click', ask);
+  document.querySelectorAll('[data-template]').forEach(function (b) {
+    b.addEventListener('click', function () { useTemplate(b.dataset.template); });
+  });
   $('full').addEventListener('click', fullAnalysis);
   call('/ai/api/causes').then(function (data) {
     data.causes.forEach(function (c) { $('cause').appendChild(el('option', { value: c.id, text: c.title })); });
     if (data.causes.some(function (c) { return c.id === data.default; })) $('cause').value = data.default;
     $('full').hidden = !data.agent;
+    document.querySelector('[data-template="negligence"]').hidden = !data.agent;
     showRunning();
     if (!data.runner) problem('The AI runner isn’t set up on this server, so questions can’t be asked yet.');
     if (!data.causes.length) {
