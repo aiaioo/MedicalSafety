@@ -3290,7 +3290,8 @@ def admin_website_layout(website_id: str) -> dict:
         articles = cur.fetchall()
         cur.execute(
             "SELECT asec.article_id, asec.section_id FROM article_sections asec "
-            "JOIN website_sections ws ON ws.id = asec.section_id WHERE ws.website_id = %s",
+            "JOIN website_sections ws ON ws.id = asec.section_id JOIN articles a ON a.id = asec.article_id "
+            "WHERE ws.website_id = %s ORDER BY asec.position, a.position, a.updated_at DESC",
             (website_id,),
         )
         placements = cur.fetchall()
@@ -3304,11 +3305,10 @@ def admin_website_layout(website_id: str) -> dict:
     for p in placements:
         by_section.setdefault(p["section_id"], []).append(p["article_id"])
         placed.add(p["article_id"])
-    order = {a["id"]: i for i, a in enumerate(articles)}
     return {
         "sections": [
             {"id": s["id"], "title": s["title"], "description": s["description"], "kind": s["kind"],
-             "articles": [cards[i] for i in sorted(by_section.get(s["id"], []), key=order.get)]}
+             "articles": [cards[i] for i in by_section.get(s["id"], [])]}
             for s in sections
         ],
         "unplaced": [c for i, c in cards.items() if i not in placed],
@@ -3321,6 +3321,24 @@ def is_legal_tools_section(section_id: str) -> bool:
         return cur.fetchone() is not None
 
 
+def _place_article(cur, article_id: str, section_id: str) -> None:
+    """Puts the article in the bucket, at the top, unless it is there already."""
+    cur.execute(
+        "INSERT INTO article_sections (article_id, section_id, position) "
+        "SELECT %s, %s, COALESCE(MIN(position), 0) - 1 FROM article_sections WHERE section_id = %s "
+        "ON CONFLICT DO NOTHING",
+        (article_id, section_id, section_id),
+    )
+
+
+def reorder_articles(section_id: str, article_ids: list[str]) -> None:
+    """Sets the order of a bucket's cards to `article_ids` (ids not in the bucket are ignored)."""
+    with _cursor() as cur:
+        for position, article_id in enumerate(article_ids):
+            cur.execute("UPDATE article_sections SET position = %s WHERE section_id = %s AND article_id = %s",
+                        (position, section_id, article_id))
+
+
 def move_article(article_id: str, to_section_id: str | None, from_section_id: str | None) -> None:
     """Drag-and-drop on the public page: places the article in
     `to_section_id` and/or takes it out of `from_section_id`. An article
@@ -3331,10 +3349,7 @@ def move_article(article_id: str, to_section_id: str | None, from_section_id: st
             cur.execute("DELETE FROM article_sections WHERE article_id = %s AND section_id = %s",
                         (article_id, from_section_id))
         if to_section_id:
-            cur.execute(
-                "INSERT INTO article_sections (article_id, section_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
-                (article_id, to_section_id),
-            )
+            _place_article(cur, article_id, to_section_id)
         cur.execute(
             "UPDATE articles SET published = FALSE WHERE id = %s "
             "AND NOT EXISTS (SELECT 1 FROM article_sections WHERE article_id = %s)",
@@ -3353,12 +3368,11 @@ def _set_article_sections(cur, article_id: str, section_ids: list[str]) -> None:
     """Makes this article's section placements exactly `section_ids`
     (de-duplicated, order-preserving) -- called from create_article/
     save_article inside the same transaction as the article row write."""
-    cur.execute("DELETE FROM article_sections WHERE article_id = %s", (article_id,))
+    # A placement that stays keeps its position, so saving an article doesn't move its card.
+    cur.execute("DELETE FROM article_sections WHERE article_id = %s AND NOT section_id = ANY(%s::text[])",
+                (article_id, list(section_ids)))
     for section_id in dict.fromkeys(section_ids):
-        cur.execute(
-            "INSERT INTO article_sections (article_id, section_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
-            (article_id, section_id),
-        )
+        _place_article(cur, article_id, section_id)
 
 
 def list_articles(user_id: int) -> list[dict]:
@@ -3520,7 +3534,7 @@ def public_sections(website_id: str) -> list[dict]:
             JOIN article_sections asec ON asec.article_id = a.id
             JOIN website_sections ws ON ws.id = asec.section_id AND ws.website_id = %s AND ws.kind = 'section'
             WHERE a.published
-            ORDER BY a.position, a.updated_at DESC
+            ORDER BY asec.position, a.position, a.updated_at DESC
             """,
             (website_id,),
         )
@@ -3555,7 +3569,7 @@ def public_legal_tools_section(website_id: str) -> dict | None:
             SELECT a.id, a.title, a.summary, a.thumbnail_image_id, a.updated_at
             FROM articles a JOIN article_sections asec ON asec.article_id = a.id
             WHERE asec.section_id = %s AND a.published
-            ORDER BY a.position, a.updated_at DESC
+            ORDER BY asec.position, a.position, a.updated_at DESC
             """,
             (section["id"],),
         )

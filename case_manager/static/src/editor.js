@@ -401,7 +401,8 @@ import { TableTools, setupTableToolbar, handleTableTab } from "./tableTools.js";
       fetch(sectionsUrl, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(sections),
+        body: JSON.stringify(generalOrder.length
+          ? sections.concat({ id: GENERAL, name: "General", reports: generalOrder }) : sections),
       })
         .then(async (res) => {
           if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
@@ -433,13 +434,38 @@ import { TableTools, setupTableToolbar, handleTableTab } from "./tableTools.js";
     }
   }
   let sections = [];
+  // General isn't a bucket, but the order its cards are dragged into is saved beside them, under this id.
+  const GENERAL = "_general";
+  let generalOrder = [];
+  function takeLayout(layout) {
+    const general = layout.find((s) => s.id === GENERAL);
+    generalOrder = general ? general.reports : [];
+    sections = layout.filter((s) => s.id !== GENERAL);
+  }
   let landingReports = [];
   const addSectionBtn = document.getElementById("addSectionBtn");
   if (addSectionBtn) addSectionBtn.disabled = true;
 
   function moveReportToSection(reportId, sectionId) {
     for (const sec of sections) sec.reports = sec.reports.filter((id) => id !== reportId);
+    generalOrder = generalOrder.filter((id) => id !== reportId);
     if (sectionId) sections.find((s) => s.id === sectionId).reports.push(reportId);
+    saveSections();
+    renderLanding();
+  }
+
+  // Puts a card just before or after another one, in whichever bucket that one is.
+  function placeReport(reportId, targetCard, after) {
+    const wrap = targetCard.closest(".report-section");
+    const sectionId = wrap.dataset.sectionId || null;
+    const shown = Array.from(wrap.querySelectorAll("[data-report-id]"), (c) => c.dataset.reportId);
+    const order = window.placeBeside(shown, reportId, targetCard.dataset.reportId, after);
+    for (const sec of sections) sec.reports = sec.reports.filter((id) => id !== reportId);
+    generalOrder = generalOrder.filter((id) => id !== reportId);
+    // Anything listed there that this page isn't showing stays listed, after the rest.
+    const sec = sections.find((s) => s.id === sectionId);
+    if (sec) sec.reports = order.concat(sec.reports.filter((id) => !order.includes(id)));
+    else generalOrder = order;
     saveSections();
     renderLanding();
   }
@@ -502,6 +528,8 @@ import { TableTools, setupTableToolbar, handleTableTab } from "./tableTools.js";
       if (!dragReportId) return;
       e.preventDefault();
       wrap.classList.remove("drop-target");
+      // Let go between its own neighbours, a card stays where it is.
+      if (wrap.querySelector(`[data-report-id="${CSS.escape(dragReportId)}"]`)) return;
       moveReportToSection(dragReportId, sectionId || null);
     });
 
@@ -580,7 +608,8 @@ import { TableTools, setupTableToolbar, handleTableTab } from "./tableTools.js";
     const placed = new Set();
     const cardsFor = (ids) => ids.map((id) => byId.get(id)).filter((r) => r && !placed.has(r.id) && placed.add(r.id));
     const sectionCards = sections.map((sec) => cardsFor(sec.reports));
-    const general = landingReports.filter((r) => !placed.has(r.id));
+    const general = cardsFor(generalOrder);
+    general.push(...landingReports.filter((r) => !placed.has(r.id)));
     const showSections = sections.length > 0;
     const fill = (grid, list) => {
       for (const r of list) {
@@ -590,6 +619,9 @@ import { TableTools, setupTableToolbar, handleTableTab } from "./tableTools.js";
         }, true);
         const card = grid.lastElementChild;
         card.draggable = canArrange;
+        card.dataset.reportId = r.id;
+        window.cardDropTarget(card, () => dragReportId && dragReportId !== r.id && canArrange,
+          (after) => { placeReport(dragReportId, card, after); dragReportId = null; });
         card.addEventListener("dragstart", (e) => {
           dragReportId = r.id;
           card.classList.add("dragging");
@@ -621,7 +653,9 @@ import { TableTools, setupTableToolbar, handleTableTab } from "./tableTools.js";
   async function loadLanding() {
     if (!reportListLanding) return;
     try {
-      [landingReports, sections] = await Promise.all([fetchReports(), loadSections()]);
+      const [reports, layout] = await Promise.all([fetchReports(), loadSections()]);
+      landingReports = reports;
+      takeLayout(layout);
       renderLanding();
     } catch (e) {
       console.error(e);

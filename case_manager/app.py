@@ -3209,6 +3209,15 @@ def can_arrange_sections(owner_id):
     return owner_id in (None, g.user.id) or bool(creation_targets(owner_id))
 
 
+def with_hidden(order, before, visible):
+    """A collaborator's order of the items they can see, with the others put back at the places they had."""
+    merged = list(order)
+    for place, item in enumerate(before):
+        if item not in visible:
+            merged.insert(place, item)
+    return merged
+
+
 def _workspace_sections(kind, items_key, load, save):
     """GET and PUT of a section layout, which belongs to a workspace: ?owner= names a collaborator's, else it is the
     user's own. The URL names it, not the account cookie, so that a page left open keeps saving to the workspace it
@@ -3243,8 +3252,8 @@ def _workspace_sections(kind, items_key, load, save):
         save(owner, clean)
         return jsonify(clean)
     clean = [{**sec, items_key: [i for i in sec[items_key] if i in visible]} for sec in clean]
-    hidden = {sec["id"]: [i for i in sec[items_key] if i not in visible] for sec in load(owner)}
-    save(owner, [{**sec, items_key: sec[items_key] + hidden.get(sec["id"], [])} for sec in clean])
+    before = {sec["id"]: sec[items_key] for sec in load(owner)}
+    save(owner, [{**sec, items_key: with_hidden(sec[items_key], before.get(sec["id"], []), visible)} for sec in clean])
     return jsonify(clean)
 
 
@@ -7008,6 +7017,19 @@ def api_admin_article_move(article_id):
     if to_id is not None and storage.is_legal_tools_section(to_id):
         raise DocumentError("Articles can't be placed in the sign-in panel", 400)
     storage.move_article(article_id, to_id, from_id)
+    return jsonify({"ok": True})
+
+
+@app.route("/api/admin/section/<section_id>/order", methods=["PUT"])
+def api_admin_article_order(section_id):
+    """The order of the cards in a bucket of the public page."""
+    require_admin()
+    if not storage.section_exists(section_id):
+        raise DocumentError(f"No bucket with id {section_id!r}", 404)
+    ids = (request.get_json(silent=True) or {}).get("ids")
+    if not isinstance(ids, list) or len(ids) > 2000 or not all(isinstance(i, str) for i in ids):
+        raise DocumentError("ids must be a list of article ids", 400)
+    storage.reorder_articles(section_id, ids)
     return jsonify({"ok": True})
 
 

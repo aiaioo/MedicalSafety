@@ -148,16 +148,21 @@
       e.stopPropagation();
     });
     card.addEventListener("dragend", () => { drag = null; card.classList.remove("dragging"); });
+    card.dataset.articleId = a.id;
+    if (fromSectionId) {
+      window.cardDropTarget(card, () => drag && drag.kind === "article" && drag.id !== a.id,
+        (after, e) => placeArticle(fromSectionId, a.id, after, e.altKey));
+    }
     return card;
   }
 
   async function dropArticle(toSectionId, copy) {
     const { id, from } = drag;
-    if (from === toSectionId) return;
+    if (from === toSectionId) return false;
     const keepFrom = copy && toSectionId;
     try {
       await api(fill(urls.move, { __A__: id }), "POST", { to: toSectionId, from: keepFrom ? null : from });
-    } catch (e) { return fail("move the article")(e); }
+    } catch (e) { fail("move the article")(e); return false; }
     let article;
     for (const s of sections) {
       const i = s.articles.findIndex((x) => x.id === id);
@@ -172,9 +177,29 @@
       if (!target.articles.some((x) => x.id === id)) target.articles.push(article);
     } else if (!sections.some((s) => s.articles.some((x) => x.id === id))) {
       article.published = false; // the server unpublishes an article left in no section
-      unplaced.unshift(article);
+      if (!unplaced.some((x) => x.id === id)) unplaced.unshift(article);
     }
     render();
+    return true;
+  }
+
+  // Puts a card just before or after another one, bringing it into that bucket first if need be.
+  async function placeArticle(sectionId, targetId, after, copy) {
+    const { id, from } = drag;
+    drag = null;
+    const sec = sections.find((s) => s.id === sectionId);
+    if (from !== sectionId) {
+      drag = { kind: "article", id, from };
+      const moving = dropArticle(sectionId, copy);
+      drag = null;
+      if (!(await moving)) return;
+    }
+    const order = window.placeBeside(sec.articles.map((x) => x.id), id, targetId, after);
+    sec.articles.sort((x, y) => order.indexOf(x.id) - order.indexOf(y.id));
+    render();
+    orderSaved = orderSaved
+      .then(() => api(fill(urls.articleOrder, { __S__: sectionId }), "PUT", { ids: order }))
+      .catch(fail("save the order of the articles"));
   }
 
   function dropZone(node, toSectionId) {

@@ -166,10 +166,12 @@
     sections: {{ url_for('api_admin_sections', website_id='__W__') | tojson }},
     order: {{ url_for('api_admin_sections_order', website_id='__W__') | tojson }},
     section: {{ url_for('api_admin_section', section_id='__S__') | tojson }},
+    articleOrder: {{ url_for('api_admin_article_order', section_id='__S__') | tojson }},
     move: {{ url_for('api_admin_article_move', article_id='__A__') | tojson }},
     self: {{ url_for('public_view') | tojson }}
   };
 </script>
+<script src="{{ url_for('static', filename='card-order.js') }}"></script>
 <script src="{{ url_for('static', filename='public-admin.js') }}"></script>
 {% else %}
 <main class="public-page">

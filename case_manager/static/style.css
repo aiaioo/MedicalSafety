@@ -569,6 +569,9 @@ a.tag:hover { background: #d7deec; }
 .section-move:hover { background: #e7ebf3; }
 .section-move:disabled { color: #cfd4e0; background: none; cursor: default; }
 .report-section-grid { min-height: 40px; }
+/* Where a dragged card would go. A shadow, so that nothing shifts under the pointer. */
+.drop-before { box-shadow: -5px 0 0 #2266dd !important; }
+.drop-after { box-shadow: 5px 0 0 #2266dd !important; }
 .bucket-index { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; padding: 0 8px; }
 .bucket-index:empty { display: none; }
 .bucket-index button, .bucket-index a { text-decoration: none; font-size: 13px; color: #2266dd; background: #fff; border: 1px solid #d5d9e3; border-radius: 999px; padding: 4px 12px; cursor: pointer; }

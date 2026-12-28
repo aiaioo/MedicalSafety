@@ -90,6 +90,16 @@
     const sectionsUrl = sectionsEl.dataset.sectionsUrl;
     const cards = new Map(Array.from(pool.querySelectorAll(".report-card")).map((c) => [c.dataset.docId, c]));
     let sections = [];
+    // General isn't a bucket, but the order its cards are dragged into is saved beside them, under this id.
+    const GENERAL = "_general";
+    let generalOrder = [];
+    const layout = () => (generalOrder.length
+      ? sections.concat({ id: GENERAL, name: "General", documents: generalOrder }) : sections);
+    function takeLayout(server) {
+      const general = server.find((s) => s.id === GENERAL);
+      generalOrder = general ? general.documents : [];
+      sections = server.filter((s) => s.id !== GENERAL);
+    }
     let dragDocId = null;
     let dragSectionId = null;
     let orderBeforeDrag = "";
@@ -101,7 +111,7 @@
       const res = await fetch(sectionsUrl, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(sections),
+        body: JSON.stringify(layout()),
       });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
     }
@@ -128,13 +138,30 @@
       const section = latest.find((s) => s.id === sectionId);
       if (!section) throw new Error("the bucket no longer exists");
       section.documents.push(docId);
-      sections = latest;
+      takeLayout(latest);
       await putSections();
     };
 
     function moveDocToSection(docId, sectionId) {
       for (const sec of sections) sec.documents = sec.documents.filter((id) => id !== docId);
+      generalOrder = generalOrder.filter((id) => id !== docId);
       if (sectionId) sections.find((s) => s.id === sectionId).documents.push(docId);
+      saveSections();
+      render();
+    }
+
+    // Puts a card just before or after another one, in whichever bucket that one is.
+    function placeDoc(docId, targetId, after) {
+      const wrap = cards.get(targetId).closest(".report-section");
+      const sectionId = wrap.dataset.sectionId || null;
+      const shown = Array.from(wrap.querySelectorAll(".report-card"), (c) => c.dataset.docId);
+      const order = window.placeBeside(shown, docId, targetId, after);
+      for (const sec of sections) sec.documents = sec.documents.filter((id) => id !== docId);
+      generalOrder = generalOrder.filter((id) => id !== docId);
+      // Anything listed there that this page isn't showing stays listed, after the rest.
+      const sec = sections.find((s) => s.id === sectionId);
+      if (sec) sec.documents = order.concat(sec.documents.filter((id) => !order.includes(id)));
+      else generalOrder = order;
       saveSections();
       render();
     }
@@ -197,6 +224,7 @@
         if (!dragDocId) return;
         e.preventDefault();
         wrap.classList.remove("drop-target");
+        if (cards.get(dragDocId).closest(".report-section") === wrap) return; // let go between its own neighbours
         moveDocToSection(dragDocId, sectionId || null);
       });
 
@@ -263,7 +291,8 @@
       const placed = new Set();
       const cardsFor = (ids) => ids.filter((id) => cards.has(id) && !placed.has(id) && placed.add(id));
       const sectionIds = sections.map((sec) => cardsFor(sec.documents));
-      const general = Array.from(cards.keys()).filter((id) => !placed.has(id));
+      const general = cardsFor(generalOrder);
+      general.push(...Array.from(cards.keys()).filter((id) => !placed.has(id)));
       const fill = (grid, ids) => {
         for (const id of ids) {
           const card = cards.get(id);
@@ -287,6 +316,8 @@
         e.stopPropagation();
       });
       card.addEventListener("dragend", () => { dragDocId = null; card.classList.remove("dragging"); });
+      window.cardDropTarget(card, () => dragDocId && dragDocId !== id && canArrange,
+        (after) => { placeDoc(dragDocId, id, after); dragDocId = null; });
     });
 
     // A section may be let go anywhere among the sections (without this the browser animates it "snapping back").
@@ -308,7 +339,7 @@
     fetch(sectionsUrl)
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error(res.statusText))))
       .then((server) => {
-        sections = server;
+        takeLayout(server);
         canArrange = Boolean(sectionsEl.dataset.canArrange);
         if (addSectionBtn) addSectionBtn.disabled = false;
         render();
