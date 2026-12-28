@@ -47,7 +47,10 @@
   .ai-usage .ai-progress div.high { background: #c98a00; }
   .ai-running, .ai-limit { background: #fdf6e3; border: 1px solid #ecd9a0; border-radius: 6px; padding: 8px 12px; }
   .ai-running { margin: 12px 0 0; font-size: 0.82rem; }
-  #full:disabled { opacity: 0.45; cursor: default; }
+  #full { background: white; color: #2266dd; border: 2px solid #2266dd; border-radius: 8px; padding: 8px 20px;
+    font: inherit; font-weight: 600; cursor: pointer; }
+  #full:hover { background: #eef3fd; }
+  #full:disabled { opacity: 0.45; background: white; cursor: default; }
   .ai-privacy { display: flex; gap: 8px; align-items: flex-start; margin: 12px 0 0; }
   .ai-privacy svg { flex-shrink: 0; margin-top: 1px; }
   .ai-error { background: #fdecee; color: #8c0019; border-radius: 8px; padding: 10px 14px; }
@@ -140,7 +143,7 @@
         <select id="model"><option value="sonnet">Sonnet</option><option value="opus">Opus (uses more of the limit)</option></select>
       </label>
       <div class="ai-actions">
-        <button type="button" class="btn" id="full" hidden title="Claude works through every selected page over several sessions, testing the findings and writing reports">Full analysis</button>
+        <button type="button" class="btn" id="full" hidden title="Claude works through every selected page over several sessions, testing the findings and writing reports">Full agentic analysis</button>
         <button type="button" class="ai-primary" id="ask">Ask Claude</button>
       </div>
     </div>
@@ -173,7 +176,8 @@
   </dialog>
 
   <dialog class="ai-dialog" id="fullDialog" aria-labelledby="fullTitle">
-    <h2 id="fullTitle">Full analysis</h2>
+    <h2 id="fullTitle">Full agentic analysis</h2>
+    <p class="ai-limit" role="alert">This might take hours or days to complete. This will also block agentic analysis for all other projects (since only one can run at a time) so please use with care.</p>
     <p id="fullSize"></p>
     <p>A Worker reads every selected page and keeps a list of findings. A Questioner and a Checker then test them in rounds, and a Reporter writes the reports. It uses much more of the limit than a question, partly on Opus.</p>
     <p id="fullUsage"></p>

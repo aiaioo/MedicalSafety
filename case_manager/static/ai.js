@@ -412,8 +412,8 @@
     var a = analysing;
     $('running').hidden = !a || $('full').hidden;
     if (!a) return;
-    $('running').textContent = (a.mine ? 'Your full analysis of ' + (a.cause || 'a cause') + ' is running.'
-      : 'Another user’s full analysis is running.') + ' Only one can run at a time. ' +
+    $('running').textContent = (a.mine ? 'Your full agentic analysis of ' + (a.cause || 'a cause') + ' is running.'
+      : 'Another user’s full agentic analysis is running.') + ' Only one can run at a time. ' +
       (a.resume_at && a.limit ? limitReached(a.limit) + ' It refreshes at about ' + when(a.resume_at) +
         ', when the analysis resumes. ' : '') +
       'It should end by about ' + when(a.ends) + ': a rough estimate, sooner if the findings are settled early, later if ' +
@@ -427,7 +427,7 @@
     var active = ['queued', 'running', 'waiting', 'paused'].indexOf(job.state) >= 0;
     var about = [job.cause, job.full ? 'Sonnet and Opus' : job.model === 'opus' ? 'Opus' : 'Sonnet', new Date(job.created_at).toLocaleString(),
                  job.pages_read + ' of ' + job.pages_total + ' selected pages read',
-                 job.full ? 'Full analysis, session ' + job.full.sessions + ' of up to ' + job.full.limit : null,
+                 job.full ? 'Full agentic analysis, session ' + job.full.sessions + ' of up to ' + job.full.limit : null,
                  job.full && active ? (job.full.round ? 'round ' + job.full.round + ' of up to ' + job.full.rounds + ': ' : '') +
                    DOING[job.full.phase] : null]
       .filter(Boolean).join(' · ');

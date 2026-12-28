@@ -183,7 +183,7 @@ def _question(data: dict) -> str:
 
 def _agent_only() -> None:
     if not g.user.agent_user:
-        raise Refused("Your account isn't enabled for the full analysis. Ask an administrator to tick \"Agent user\".",
+        raise Refused("Your account isn't enabled for the full agentic analysis. Ask an administrator to tick \"Agent user\".",
                       403)
 
 
@@ -204,7 +204,7 @@ def api_full_check():
 
 def _one_at_a_time() -> None:
     if ai_jobs.running_analysis():
-        raise Refused("Another full analysis is running, and only one can run at a time. Try again when it ends.", 409)
+        raise Refused("Another full agentic analysis is running, and only one can run at a time. Try again when it ends.", 409)
 
 
 def _running_analysis() -> dict | None:
