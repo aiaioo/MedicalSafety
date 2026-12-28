@@ -335,13 +335,10 @@
   var DOING = { read: 'the Worker is reading', question: 'the Questioner is asking', answer: 'the Worker is answering',
                 check: 'the Checker is testing the findings', report: 'the Reporter is writing' };
 
-  // The reports of a finished (or writing) analysis: the index, then by class.
+  // The reports of a finished (or writing) analysis, in the order made; each name says its class.
   function reportList(reports) {
-    var names = { index: 'Index', main: 'Main', supporting: 'Supporting', minor: 'Minor' }, last = null;
     var box = el('div', { 'class': 'ai-reports' });
     reports.forEach(function (r) {
-      if (r['class'] !== last) box.appendChild(el('div', { 'class': 'ai-muted', text: names[r['class']] }));
-      last = r['class'];
       var pdf = '/api/report/' + r.id + '/export';
       box.appendChild(el('div', { 'class': 'ai-report' }, [
         el('a', { href: '/reports?report=' + r.id, target: '_blank', text: r.name }),

@@ -317,7 +317,6 @@ def _public(citations: list) -> list:
 
 def _full_summary(content: dict) -> dict:
     full = content["full"]
-    order = ("index", *ai_full.CLASSES)
     return {"sessions": content["attempts"], "limit": full["limit"], "phase": full["phase"],
             "agent": ai_full.AGENTS[full["phase"]], "round": full["round"], "rounds": full["rounds"],
             "coverage": [{k: c[k] for k in ("title", "total", "done", "not_relevant")}
@@ -325,8 +324,7 @@ def _full_summary(content: dict) -> dict:
             "findings": [{**{k: f[k] for k in ("id", "claim", "status", "detail", "check", "checks", "reply")},
                           "citations": _public(f["citations"])} for f in content["findings"]],
             "questions": content["questions"],
-            "reports": sorted(({k: r[k] for k in ("id", "name", "class")} for r in content["reports_made"]),
-                              key=lambda r: order.index(r["class"])),
+            "reports": [{k: r[k] for k in ("id", "name")} for r in content["reports_made"]],
             "team": content["team"], "tokens": content.get("tokens"), "notebook": content.get("notebook", [])}
 
 
