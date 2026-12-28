@@ -15,9 +15,11 @@
      The panel sits in the last column, spanning the rows down to the end
      of the first section's first card row. */
   .public-flow { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
-    gap: 24px; align-items: start; grid-auto-flow: row dense; }
+    gap: 24px; align-items: start; grid-auto-flow: row; }
   .public-hero-col { grid-column: 1 / -2; }
   .public-flow > .legal-tools { grid-column: -2 / -1; grid-row: 1 / span 3; }
+  .public-flow:has(> .bucket-index) > .legal-tools { grid-row: 1 / span 4; }
+  .public-flow > .bucket-index { grid-column: 1 / -2; margin: 0; padding: 0; }
   .public-flow .public-section, .public-flow .article-card-grid { display: contents; }
   .public-flow .public-section > h2, .public-flow .public-section > .public-section-description,
   .public-flow .public-empty { grid-column: 1 / -1; }
@@ -68,8 +70,9 @@
     .public-flow { grid-template-columns: 1fr; }
     .public-hero-col, .public-flow > .legal-tools,
     .public-flow .public-section.beside-panel > h2,
-    .public-flow .public-section.beside-panel > .public-section-description { grid-column: 1 / -1; }
-    .public-flow > .legal-tools { grid-row: auto; margin-top: 0; }
+    .public-flow .public-section.beside-panel > .public-section-description,
+    .public-flow > .bucket-index { grid-column: 1 / -1; }
+    .public-flow > .legal-tools, .public-flow:has(> .bucket-index) > .legal-tools { grid-row: auto; margin-top: 0; }
     /* Narrow screens: hero, then the sign-in box, then the analytics. */
     .public-flow > .public-hero-col:first-child { order: -2; }
     .public-flow > .legal-tools { order: -1; }
@@ -232,12 +235,20 @@
   <p class="public-empty">Nothing has been published here yet.</p>
   {% endif %}
 
-  {% set ns = namespace(first=true) %}
+  {# The index takes a row beside the panel, so the panel spans one more. #}
+  {% if any_articles | length > 1 %}
+  <nav class="bucket-index beside-panel" aria-label="Buckets">
+    {% for section in any_articles %}<a href="#bucket-{{ loop.index }}">{{ section.title }}</a>{% endfor %}
+  </nav>
+  {% endif %}
+
+  {% set ns = namespace(first=true, number=0) %}
   {% for section in sections %}
   {% if section.articles %}
   <section class="public-section{% if ns.first %} beside-panel{% endif %}">
     {% set ns.first = false %}
-    <h2>{{ section.title }}</h2>
+    {% set ns.number = ns.number + 1 %}
+    <h2 id="bucket-{{ ns.number }}">{{ section.title }}</h2>
     {% if section.description %}<p class="public-section-description">{{ section.description }}</p>{% endif %}
     <div class="article-card-grid">
       {% for a in section.articles %}
