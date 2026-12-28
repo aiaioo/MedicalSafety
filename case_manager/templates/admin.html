@@ -7,7 +7,7 @@
 <link rel="icon" href="{{ url_for('static', filename='favicon.png') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 <style>
-  .admin-page { max-width: 980px; margin: 24px auto; padding: 0 20px 40px; }
+  .admin-page { max-width: 1500px; margin: 24px auto; padding: 0 20px 40px; }
   .admin-tabs { display: flex; gap: 8px; margin-bottom: 20px; border-bottom: 1px solid #e0e2e8; }
   .admin-tab { padding: 8px 14px; border: none; background: none; cursor: pointer; font-size: 14px;
     color: #6b7280; border-bottom: 2px solid transparent; margin-bottom: -1px; }
@@ -17,7 +17,7 @@
   table.admin-users { width: 100%; border-collapse: collapse; font-size: 13px; }
   table.admin-users th, table.admin-users td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #edeff3; white-space: nowrap; }
   table.admin-users th { color: #6b7280; font-weight: 500; }
-  table.admin-users td.email-col { white-space: normal; word-break: break-word; }
+  .admin-users-scroll { overflow-x: auto; }  /* on a narrow window the table scrolls rather than wrapping emails */
   .role-save-status { font-size: 12px; color: #8a92a5; margin-left: 6px; }
   .website-card { background: #fcfcfd; border: 1px solid #d5dae3; border-radius: 12px; padding: 16px 19px; margin-bottom: 20px; }
   .website-card .domain { color: #8a92a5; font-size: 13px; margin: 0 0 12px; }
@@ -54,6 +54,7 @@
 
   <section class="admin-panel active" id="tab-users">
     <p class="modal-hint">Everyone who has signed up, what they own, and how much of their storage they're using. Tick Admin or Content creator to grant that role, AI user to allow the AI features (OCR), and Agent user (for an AI user) to allow the full analysis by several agents.</p>
+    <div class="admin-users-scroll">
     <table class="admin-users">
       <thead>
         <tr>
@@ -65,7 +66,7 @@
       <tbody id="usersTableBody">
         {% for u in users %}
         <tr data-user-id="{{ u.id }}">
-          <td class="email-col">{{ u.email }}</td>
+          <td>{{ u.email }}</td>
           <td>{{ u.created_at[:10] }}</td>
           <td data-last-active="{{ u.last_active_at or '' }}">&mdash;</td>
           <td>{{ u.causes }}</td>
@@ -82,6 +83,7 @@
         {% endfor %}
       </tbody>
     </table>
+    </div>
     <p id="rolesError" class="error-message" style="display:none"></p>
   </section>
 
