@@ -98,7 +98,7 @@
     const ids = sectionOrder();
     orderSaved = orderSaved
       .then(() => api(fill(urls.order, { __W__: websiteId }), "PUT", { ids }))
-      .catch(fail("save the section order"));
+      .catch(fail("save the bucket order"));
   }
   // The arrows: one place up or down.
   function moveSection(sectionId, step) {
@@ -195,11 +195,11 @@
   }
 
   function editSection(sec) {
-    openForm("Edit section", [
+    openForm("Edit bucket", [
       { name: "title", label: "Title", value: sec.title },
       { name: "description", label: "Description", value: sec.description, multiline: true },
     ], "Save", async (v) => {
-      if (!v.title) throw new Error("A section title is required");
+      if (!v.title) throw new Error("A bucket title is required");
       await api(fill(urls.section, { __S__: sec.id }), "POST", {
         title: v.title, description: v.description, position: sections.indexOf(sec),
       });
@@ -218,10 +218,10 @@
     const wrap = el("section", "pa-section public-section");
     const head = el("div", "pa-section-head");
     head.innerHTML = '<span class="pa-handle" title="Drag to reorder">&#8942;&#8942;</span><h2></h2>' +
-      '<button type="button" class="section-move" data-step="-1" title="Move section up" aria-label="Move section up">&#9650;</button>' +
-      '<button type="button" class="section-move" data-step="1" title="Move section down" aria-label="Move section down">&#9660;</button>' +
+      '<button type="button" class="section-move" data-step="-1" title="Move bucket up" aria-label="Move bucket up">&#9650;</button>' +
+      '<button type="button" class="section-move" data-step="1" title="Move bucket down" aria-label="Move bucket down">&#9660;</button>' +
       '<button type="button" class="pa-edit-link">Edit</button>' +
-      '<button type="button" class="card-delete-btn" title="Delete section (its articles become unplaced here)">&#10005;</button>';
+      '<button type="button" class="card-delete-btn" title="Delete bucket (its articles become unplaced here)">&#10005;</button>';
     head.querySelector("h2").textContent = sec.title;
     head.querySelector(".pa-edit-link").addEventListener("click", () => editSection(sec));
     head.querySelectorAll(".section-move").forEach((btn) => {
@@ -237,7 +237,7 @@
     dropZone(wrap, sec.id);
 
     wireConfirmDelete(head.querySelector(".card-delete-btn"), async () => {
-      try { await api(fill(urls.section, { __S__: sec.id }), "DELETE"); } catch (e) { return fail("delete the section")(e); }
+      try { await api(fill(urls.section, { __S__: sec.id }), "DELETE"); } catch (e) { return fail("delete the bucket")(e); }
       window.location.reload();
     });
     const handle = head.querySelector(".pa-handle");
@@ -310,11 +310,11 @@
   function render() {
     sectionsEl.innerHTML = "";
     for (const s of sections.filter((x) => x.kind !== "legal_tools")) sectionsEl.appendChild(buildSection(s));
-    if (!sectionsEl.children.length) sectionsEl.appendChild(el("p", "pa-empty", "No sections yet. Use + Add section."));
+    if (!sectionsEl.children.length) sectionsEl.appendChild(el("p", "pa-empty", "No buckets yet. Use + Add bucket."));
     renderLegal();
     trayGrid.innerHTML = "";
     for (const a of unplaced) trayGrid.appendChild(makeCard(a, null));
-    if (!unplaced.length) trayGrid.appendChild(el("div", "pa-empty", "No unplaced articles: every article is already in a section of this website."));
+    if (!unplaced.length) trayGrid.appendChild(el("div", "pa-empty", "No unplaced articles: every article is already in a bucket of this website."));
   }
   dropZone(trayEl, null);
 
@@ -324,14 +324,15 @@
   });
 
   document.getElementById("paAddSection").addEventListener("click", () => {
-    openForm("Add a section", [
+    openForm("Add a bucket", [
       { name: "title", label: "Title" },
       { name: "description", label: "Description", multiline: true },
     ], "Add", async (v) => {
-      if (!v.title) throw new Error("A section title is required");
+      if (!v.title) throw new Error("A bucket title is required");
       const s = await api(fill(urls.sections, { __W__: websiteId }), "POST", { title: v.title, description: v.description });
-      sections.push({ id: s.id, title: s.title, description: s.description, kind: "section", articles: [] });
+      sections.unshift({ id: s.id, title: s.title, description: s.description, kind: "section", articles: [] });
       render();
+      saveOrder(); // the server adds it last
     });
   });
 

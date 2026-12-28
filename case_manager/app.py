@@ -3226,15 +3226,15 @@ def _workspace_sections(kind, items_key, load, save):
         return jsonify(sections)
 
     if shared and not can_arrange_sections(owner):
-        raise DocumentError("You don't have permission to change the sections in this workspace", 403)
+        raise DocumentError("You don't have permission to change the buckets in this workspace", 403)
     data = request.get_json(silent=True)
     if not isinstance(data, list) or len(data) > 100:
-        return jsonify({"error": "sections must be a list"}), 400
+        return jsonify({"error": "buckets must be a list"}), 400
     clean = []
     for sec in data:
         if not (isinstance(sec, dict) and isinstance(sec.get("id"), str) and isinstance(sec.get("name"), str)
                 and isinstance(sec.get(items_key), list)):
-            return jsonify({"error": "invalid section"}), 400
+            return jsonify({"error": "invalid bucket"}), 400
         clean.append({
             "id": sec["id"][:40], "name": sec["name"].strip()[:80],
             items_key: [i[:100] for i in sec[items_key][:2000] if isinstance(i, str)],
@@ -6972,7 +6972,7 @@ def api_admin_sections(website_id):
     title = str(body.get("title") or "").strip()[:100]
     description = str(body.get("description") or "").strip()[:500]
     if not title:
-        raise DocumentError("A section title is required", 400)
+        raise DocumentError("A bucket title is required", 400)
     section_id = f"{slugify_report_name(title)}-{uuid.uuid4().hex[:6]}"
     website = next((w for w in storage.list_websites() if w["id"] == website_id), None)
     position = len(website["sections"]) if website else 0
@@ -6987,7 +6987,7 @@ def api_admin_sections_order(website_id):
         raise DocumentError(f"No website with id {website_id!r}", 404)
     ids = (request.get_json(silent=True) or {}).get("ids")
     if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
-        raise DocumentError("ids must be a list of section ids", 400)
+        raise DocumentError("ids must be a list of bucket ids", 400)
     storage.reorder_sections(website_id, ids)
     return jsonify({"ok": True})
 
@@ -7004,7 +7004,7 @@ def api_admin_article_move(article_id):
     from_id = body.get("from") or None
     for sid in (to_id, from_id):
         if sid is not None and not (isinstance(sid, str) and storage.section_exists(sid)):
-            raise DocumentError(f"No section with id {sid!r}", 400)
+            raise DocumentError(f"No bucket with id {sid!r}", 400)
     if to_id is not None and storage.is_legal_tools_section(to_id):
         raise DocumentError("Articles can't be placed in the sign-in panel", 400)
     storage.move_article(article_id, to_id, from_id)
@@ -7015,7 +7015,7 @@ def api_admin_article_move(article_id):
 def api_admin_section(section_id):
     require_admin()
     if not storage.section_exists(section_id):
-        raise DocumentError(f"No section with id {section_id!r}", 404)
+        raise DocumentError(f"No bucket with id {section_id!r}", 404)
     if request.method == "DELETE":
         storage.delete_section(section_id)
         return jsonify({"ok": True})
@@ -7023,7 +7023,7 @@ def api_admin_section(section_id):
     title = str(body.get("title") or "").strip()[:100]
     description = str(body.get("description") or "").strip()[:500]
     if not title:
-        raise DocumentError("A section title is required", 400)
+        raise DocumentError("A bucket title is required", 400)
     position = body.get("position")
     storage.update_section(section_id, title, description, position if isinstance(position, int) else 0)
     return jsonify({"ok": True})
@@ -7065,7 +7065,7 @@ def valid_section_ids(raw):
         if not section_id or section_id in section_ids:
             continue
         if not storage.section_exists(section_id):
-            raise DocumentError(f"No section with id {section_id!r}", 400)
+            raise DocumentError(f"No bucket with id {section_id!r}", 400)
         section_ids.append(section_id)
     return section_ids
 

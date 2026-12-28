@@ -406,7 +406,7 @@ import { TableTools, setupTableToolbar, handleTableTab } from "./tableTools.js";
         .then(async (res) => {
           if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
         })
-        .catch((e) => window.alert("Could not save sections: " + e.message));
+        .catch((e) => window.alert("Could not save buckets: " + e.message));
     }, 200);
   }
   let canArrange = false; // set once the layout has loaded, so that a change can't overwrite it unseen
@@ -466,7 +466,7 @@ import { TableTools, setupTableToolbar, handleTableTab } from "./tableTools.js";
     const head = document.createElement("div");
     head.className = "report-section-head";
     head.innerHTML = sectionId && canArrange
-      ? '<span class="section-handle" title="Drag to reorder">&#8942;&#8942;</span><h3 class="section-title"></h3><button type="button" class="section-move" data-step="-1" title="Move section up" aria-label="Move section up">&#9650;</button><button type="button" class="section-move" data-step="1" title="Move section down" aria-label="Move section down">&#9660;</button><button type="button" class="section-rename" title="Rename section">Rename</button><button type="button" class="section-delete card-delete-btn" title="Delete section (reports move to General)">✕</button>'
+      ? '<span class="section-handle" title="Drag to reorder">&#8942;&#8942;</span><h3 class="section-title"></h3><button type="button" class="section-move" data-step="-1" title="Move bucket up" aria-label="Move bucket up">&#9650;</button><button type="button" class="section-move" data-step="1" title="Move bucket down" aria-label="Move bucket down">&#9660;</button><button type="button" class="section-rename" title="Rename bucket">Rename</button><button type="button" class="section-delete card-delete-btn" title="Delete bucket (reports move to General)">✕</button>'
       : '<h3 class="section-title"></h3>';
     head.querySelector(".section-title").textContent = title;
     const grid = document.createElement("div");
@@ -533,7 +533,7 @@ import { TableTools, setupTableToolbar, handleTableTab } from "./tableTools.js";
         btn.addEventListener("click", () => moveSection(sectionId, step));
       });
       head.querySelector(".section-rename").addEventListener("click", () => {
-        const name = window.prompt("Section name", sec.name);
+        const name = window.prompt("Bucket name", sec.name);
         if (name && name.trim()) { sec.name = name.trim().slice(0, 80); saveSections(); renderLanding(); }
       });
       wireConfirmDelete(head.querySelector(".section-delete"), () => {
@@ -584,18 +584,19 @@ import { TableTools, setupTableToolbar, handleTableTab } from "./tableTools.js";
         card.addEventListener("dragend", () => { dragReportId = null; card.classList.remove("dragging"); });
       }
     };
-    // General is shown only when sections exist (a lone General needs no
+    sections.forEach((sec, i) => fill(buildSection(sec.name, sec.id), sectionCards[i]));
+    // General comes after the buckets, so that a new one is at the top of the
+    // page. It is titled only when there are buckets (a lone General needs no
     // heading) but is always a valid drop target for moving cards back.
     fill(buildSection("General", null), general);
     if (!showSections) reportListLanding.firstChild.querySelector(".report-section-head").style.display = "none";
-    sections.forEach((sec, i) => fill(buildSection(sec.name, sec.id), sectionCards[i]));
   }
 
   if (addSectionBtn) {
     addSectionBtn.addEventListener("click", () => {
-      const name = window.prompt("New section name");
+      const name = window.prompt("New bucket name");
       if (!name || !name.trim()) return;
-      sections.push({ id: "s" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: name.trim().slice(0, 80), reports: [] });
+      sections.unshift({ id: "s" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: name.trim().slice(0, 80), reports: [] });
       saveSections();
       renderLanding();
     });

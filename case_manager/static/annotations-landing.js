@@ -110,7 +110,7 @@
       clearTimeout(saveTimer);
       saveTimer = setTimeout(() => {
         saveTimer = null;
-        putSections().catch((e) => window.alert("Could not save sections: " + e.message));
+        putSections().catch((e) => window.alert("Could not save buckets: " + e.message));
       }, 200);
     }
 
@@ -126,7 +126,7 @@
       if (!res.ok) throw new Error(res.statusText);
       const latest = await res.json();
       const section = latest.find((s) => s.id === sectionId);
-      if (!section) throw new Error("the section no longer exists");
+      if (!section) throw new Error("the bucket no longer exists");
       section.documents.push(docId);
       sections = latest;
       await putSections();
@@ -161,7 +161,7 @@
       const head = document.createElement("div");
       head.className = "report-section-head";
       head.innerHTML = sectionId && canArrange
-        ? '<span class="section-handle" title="Drag to reorder">&#8942;&#8942;</span><h3 class="section-title"></h3><button type="button" class="section-move" data-step="-1" title="Move section up" aria-label="Move section up">&#9650;</button><button type="button" class="section-move" data-step="1" title="Move section down" aria-label="Move section down">&#9660;</button><button type="button" class="section-rename" title="Rename section">Rename</button><button type="button" class="section-delete card-delete-btn" title="Delete section (documents move to General)">✕</button>'
+        ? '<span class="section-handle" title="Drag to reorder">&#8942;&#8942;</span><h3 class="section-title"></h3><button type="button" class="section-move" data-step="-1" title="Move bucket up" aria-label="Move bucket up">&#9650;</button><button type="button" class="section-move" data-step="1" title="Move bucket down" aria-label="Move bucket down">&#9660;</button><button type="button" class="section-rename" title="Rename bucket">Rename</button><button type="button" class="section-delete card-delete-btn" title="Delete bucket (documents move to General)">✕</button>'
         : '<h3 class="section-title"></h3>';
       head.querySelector(".section-title").textContent = title;
       const grid = document.createElement("div");
@@ -227,7 +227,7 @@
           btn.addEventListener("click", () => moveSection(sectionId, step));
         });
         head.querySelector(".section-rename").addEventListener("click", () => {
-          const name = window.prompt("Section name", sec.name);
+          const name = window.prompt("Bucket name", sec.name);
           if (name && name.trim()) { sec.name = name.trim().slice(0, 80); saveSections(); render(); }
         });
         wireConfirmDelete(head.querySelector(".section-delete"), () => {
@@ -255,10 +255,11 @@
           card.draggable = canArrange;
         }
       };
-      // General is only titled when sections exist, but is always a valid drop target for moving cards back.
+      sections.forEach((sec, i) => fill(buildSection(sec.name, sec.id), sectionIds[i]));
+      // General comes after the buckets, so that a new one is at the top of the page. It is only titled when there
+      // are buckets, but is always a valid drop target for moving cards back.
       fill(buildSection("General", null), general);
       if (!sections.length) sectionsEl.firstChild.querySelector(".report-section-head").style.display = "none";
-      sections.forEach((sec, i) => fill(buildSection(sec.name, sec.id), sectionIds[i]));
     }
 
     cards.forEach((card, id) => {
@@ -279,9 +280,9 @@
     if (addSectionBtn) {
       addSectionBtn.disabled = true;
       addSectionBtn.addEventListener("click", () => {
-        const name = window.prompt("New section name");
+        const name = window.prompt("New bucket name");
         if (!name || !name.trim()) return;
-        sections.push({ id: "s" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: name.trim().slice(0, 80), documents: [] });
+        sections.unshift({ id: "s" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: name.trim().slice(0, 80), documents: [] });
         saveSections();
         render();
       });
@@ -296,7 +297,7 @@
         if (addSectionBtn) addSectionBtn.disabled = false;
         render();
       })
-      .catch((e) => console.error("Could not load sections", e));
+      .catch((e) => console.error("Could not load buckets", e));
   }
 
   // ---- Files dragged in from the computer ----

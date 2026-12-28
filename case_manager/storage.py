@@ -3220,7 +3220,7 @@ def delete_website(website_id: str) -> None:
         if not _lock(cur, "websites", website_id):
             return
         _refuse_if_any(cur, "SELECT 1 FROM website_sections WHERE website_id = %s LIMIT 1", (website_id,),
-                       "Cannot delete a website that still has sections")
+                       "Cannot delete a website that still has buckets")
         cur.execute("DELETE FROM websites WHERE id = %s", (website_id,))
 
 

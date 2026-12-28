@@ -157,7 +157,7 @@ import { ResizableImage, setSelectedImageAlign, isImageSelected } from "./resiza
     const places = (a.sections || []).map((s) => `${s.website_name} › ${s.section_title}`).join(", ");
     if (a.published && places) return `Published • ${places}`;
     if (places) return `Draft • ${places}`;
-    return "Draft • no section yet";
+    return "Draft • no bucket yet";
   }
 
   function wireCardDelete(card, deleteBtn, a, onDeleted) {
