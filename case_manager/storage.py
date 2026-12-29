@@ -3770,6 +3770,29 @@ def ai_job_create(job_id: str, user_id: int, storage_owner: str, content: dict) 
                     (job_id, user_id, storage_owner))
 
 
+def ai_run_save(job_id: str, user_id: int, state: str, started_at: datetime, stats: dict) -> None:
+    """The lasting record of a full analysis (see the admin page): numbers only."""
+    ended = state in ("done", "failed", "stopped")
+    with _cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO ai_runs (job_id, user_id, state, started_at, ended_at, stats)
+            VALUES (%s, %s, %s, %s, CASE WHEN %s THEN now() END, %s)
+            ON CONFLICT (job_id) DO UPDATE SET state = EXCLUDED.state, stats = EXCLUDED.stats, updated_at = now(),
+                ended_at = CASE WHEN %s THEN COALESCE(ai_runs.ended_at, now()) END
+            """,
+            (job_id, user_id, state, started_at, ended, psycopg2.extras.Json(stats), ended))
+
+
+def ai_runs(limit: int = 100) -> list[dict]:
+    """Everyone's full analyses, newest first, each with who ran it."""
+    with _cursor() as cur:
+        cur.execute("SELECT * FROM ai_runs ORDER BY started_at DESC LIMIT %s", (limit,))
+        rows = [dict(r) for r in cur.fetchall()]
+    names = user_names([r["user_id"] for r in rows])
+    return [{**r, "user": names.get(r["user_id"], str(r["user_id"]))} for r in rows]
+
+
 def ai_job_row(job_id: str) -> dict | None:
     with _cursor() as cur:
         cur.execute("SELECT * FROM ai_jobs WHERE id = %s", (job_id,))

@@ -316,6 +316,69 @@ def after(content: dict) -> tuple[str, int]:
     return "done", number
 
 
+LOG_SESSIONS = 300  # the latest kept, for the record of a run
+
+
+def agent_totals(full: dict, who: str) -> dict:
+    return full.setdefault("by_agent", {}).setdefault(who, {"sessions": 0, "seconds": 0, "tokens": 0})
+
+
+def log_session(content: dict, seconds: float, limit_pause: bool, error: bool, asked: bool) -> None:
+    """Notes a session that has ended: who, how long, and how far the analysis then stood."""
+    full = content["full"]
+    who = full.get("who") or agent(full)
+    share = agent_totals(full, who)
+    share["sessions"] += 1
+    share["seconds"] += round(seconds)
+    for key, happened in (("limit_pauses", limit_pause), ("errors", error), ("asked_user", asked)):
+        full[key] = full.get(key, 0) + happened
+    entry = {"agent": who, "round": full.get("who_round", full["round"]), "seconds": round(seconds),
+             "pages": sum(c["done"] for c in coverage(content)), "findings": len(content["findings"])}
+    full["log"] = (full.get("log", []) + [entry])[-LOG_SESSIONS:]
+
+
+def _rounds(content: dict) -> list:
+    """What each round of questions and checks did."""
+    out = []
+    for number in range(1, content["full"]["round"] + 1):
+        asked = [q for q in content["questions"] if q.get("round") == number]
+        verdicts = [c["verdict"] for f in content["findings"] for c in f.get("checks", []) if c.get("round") == number]
+        out.append({"round": number, "questions": len(asked), "answered": sum(q["answer"] is not None for q in asked),
+                    "upheld": verdicts.count("upheld"), "challenged": verdicts.count("challenged")})
+    return out
+
+
+def stats(content: dict) -> dict:
+    """How far an analysis has got and what it has taken, in numbers only: nothing from the case."""
+    full, pages = content["full"], coverage(content)
+    findings = content["findings"]
+    return {"phase": full["phase"], "agent": agent(full), "round": full["round"], "merged": bool(full.get("merged")),
+            "sessions": content.get("attempts", 0), "limit": full["limit"],
+            "worked": round(full.get("worked", 0)), "documents": len(pages),
+            "pages_done": sum(c["done"] for c in pages), "pages_total": sum(c["total"] for c in pages),
+            "not_relevant": sum(c["not_relevant"] for c in pages),
+            "sections_done": len(content["sections_done"]), "sections_total": len(full["sections"]),
+            "findings": len(findings), "upheld": sum(f["check"] == "upheld" for f in findings),
+            "disputed": len(challenged(content)), "unchecked": len(unchecked(content)),
+            "questions": len(content["questions"]),
+            "reports": sum(r["class"] != "index" and not r.get("superseded") for r in content["reports_made"]),
+            "tokens": content.get("tokens"),
+            "statuses": {s: sum(f["status"] == s for f in findings) for s in STATUSES},
+            "rounds": _rounds(content), "by_agent": full.get("by_agent", {}), "log": full.get("log", []),
+            **{key: full.get(key, 0) for key in ("limit_pauses", "errors", "asked_user", "rewrites")},
+            "out_of_date": len(stale(content)), "ended_early": bool(full.get("wrap_up")),
+            "papers": len(content.get("papers", [])), "literature_searches": content.get("searches", 0),
+            "web_searches": content.get("web_searches", 0), "web_pages": content.get("fetches", 0),
+            "cost": round(content.get("cost", 0), 2)}
+
+
+def duration(seconds: float) -> str:
+    minutes = max(round(seconds / 60), 1)
+    days, hours, minutes = minutes // 1440, minutes % 1440 // 60, minutes % 60
+    return " ".join(f"{n} {unit}{'' if n == 1 else 's'}" for n, unit in ((days, "day"), (hours, "hour"), (minutes, "minute"))
+                    if n)
+
+
 def next_step(content: dict) -> tuple[str, int, list | None]:
     """The phase and round to move to and, when that is the Reporter between rounds, what to carry on with after."""
     full = content["full"]
@@ -422,6 +485,9 @@ def index_markdown(content: dict, summary: str) -> str:
     lines += ["", "## What was read", ""]
     lines += [f"- {c['title']}: {c['done']} of {c['total']} pages recorded"
               + (f", {c['not_relevant']} of them not relevant" if c["not_relevant"] else "") for c in coverage(content)]
+    if content.get("elapsed"):
+        lines.append(f"- Time taken: {duration(content['elapsed'])}, waiting and pauses included. Sessions: "
+                     f"{content['attempts']}.")
     lines.append(f"- Rounds of questions and checks: {content['full']['round']}. "
                  f"Questions asked: {len(content['questions'])}.")
     return "\n".join(lines)

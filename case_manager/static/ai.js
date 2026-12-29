@@ -347,6 +347,20 @@
     return box;
   }
 
+  // What a finished (or stopped) analysis came to.
+  function runSummary(r) {
+    function count(n, one) { return n + ' ' + one + (n === 1 ? '' : 's'); }
+    return el('div', { 'class': 'ai-exchange' }, [
+      el('strong', { text: 'The run' }),
+      el('div', { text: 'Took ' + r.took + (r.working ? ', of which Claude was working ' + r.working : '') + '. ' +
+                        count(r.sessions, 'session') + ', ' + count(r.round, 'round') + ' of questions and checks.' }),
+      el('div', { text: 'Coverage: ' + r.pages_done + ' of ' + count(r.pages_total, 'page') + ' recorded' +
+                        (r.not_relevant ? ' (' + r.not_relevant + ' not relevant)' : '') + ', in ' + count(r.documents, 'document') +
+                        (r.sections_total ? '; ' + r.sections_done + ' of ' + count(r.sections_total, 'report section') + ' read' : '') + '.' }),
+      el('div', { text: count(r.findings, 'finding') + ' (' + r.upheld + ' upheld, ' + r.disputed + ' disputed, ' +
+                        r.unchecked + ' unchecked), ' + count(r.questions, 'question') + ', ' + count(r.reports, 'report') + '.' })]);
+  }
+
   // A full analysis: the ledger of findings, the rounds and what has been read.
   function analysis(job) {
     var f = job.full, checker = f.merged ? 'Reviewer' : 'Checker';
@@ -395,7 +409,8 @@
     var used = t ? el('div', { 'class': 'ai-part ai-muted', text: 'Tokens so far: ' + [['read for the first time', t['new'] + t.written],
       ['re-read from cache', t.cached], ['written by Claude', t.output]].map(function (p) {
         return Math.round(p[1] / 1000) + 'k ' + p[0]; }).join(', ') }) : null;
-    return [f.reports.length ? reportList(f.reports) : null, findings, talk, book, coverage, used].filter(Boolean);
+    return [f.run ? runSummary(f.run) : null, f.reports.length ? reportList(f.reports) : null, findings, talk, book,
+            coverage, used].filter(Boolean);
   }
 
   function when(iso) {

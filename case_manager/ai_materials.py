@@ -10,6 +10,7 @@ import json
 import re
 import threading
 import unicodedata
+from datetime import datetime, timezone
 
 from PIL import Image, ImageDraw
 
@@ -675,7 +676,10 @@ def _conclude(job_id: str, user_id: int, content: dict, summary: str) -> None:
     summary = summary or f"{len(content['findings'])} findings: {counts}."
     made = []
     if content.get("target") and content["reports_made"]:
-        report = writer(user_id, content, "Index of the analysis", ai_full.index_markdown(content, summary), [])
+        started = storage.ai_job_row(job_id)["created_at"]
+        taken = (datetime.now(timezone.utc) - started).total_seconds()
+        report = writer(user_id, content, "Index of the analysis",
+                        ai_full.index_markdown({**content, "elapsed": taken}, summary), [])
         made = [{**report, "class": "index", "findings": []}]
     ai_jobs.change(job_id, lambda c: c.update(answer={"text": summary, "citations": []},
                                               reports_made=made + c["reports_made"]))
@@ -751,6 +755,7 @@ def _write_classed(job_id, user_id, content, args, title, body):
 
     def keep(c):
         made = c["reports_made"]
+        c["full"]["rewrites"] = c["full"].get("rewrites", 0) + bool(old)
         at = next((i for i, r in enumerate(made) if old and r["id"] == old["id"]), None)
         if at is not None and (in_place or held is None):  # rewritten, or deleted by its user
             made[at] = entry
@@ -923,6 +928,8 @@ def call(job_id: str, name: str, args: dict) -> tuple[list, bool]:
                 ai_jobs.sync_reports(job_id)
             except Exception:  # the finding is recorded all the same
                 ai_jobs.log.exception("Could not mark an AI report out of date")
+        if content.get("full") and name in ("record_pages", "record_finding", "check_finding", "write_report"):
+            ai_jobs.record_run(job_id)
         return result, False
     except ToolError as exc:
         return _text(str(exc)), True

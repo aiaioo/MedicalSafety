@@ -235,6 +235,7 @@ def create(user_id: int, storage_owner: str, question: str, scope: dict, documen
         "attempts": 0, "cost": 0.0, "target": target, "may_write": not full and wants_report(question),
         "report": None, "may_allege": speaks_of_allegations(question),
         "may_redact": not full and wants_redaction(question), "thread": thread, **(full or {})})
+    record_run(job_id)
     _wake.set()
     return job_id
 
@@ -265,6 +266,7 @@ def answer_question(job_id: str, text: str) -> bool:
             c["may_redact"] = not c.get("full") and (bool(c.get("may_redact")) or wants_redaction(text))
         change(job_id, edit)
         storage.ai_job_set_state(job_id, "queued")
+    record_run(job_id)
     _wake.set()
     return True
 
@@ -286,6 +288,7 @@ def wrap_up(job_id: str) -> bool:
         if row["state"] == "waiting" or (row["state"] == "paused" and row["resume_at"] is None):
             storage.ai_job_set_state(job_id, "queued", only_from=("waiting", "paused"))
         note_event(job_id, "You asked for the reports now.")
+    record_run(job_id)
     _wake.set()
     return True
 
@@ -296,6 +299,21 @@ OUT_OF_DATE = "OUT OF DATE"
 def edited(report: dict, held: dict) -> bool:
     """Whether someone has changed the report since the analysis last wrote it."""
     return held["updated_at"] != report.get("saved_at", held["created_at"])
+
+
+def record_run(job_id: str) -> None:
+    """Brings the lasting record of a full analysis up to date. Never stops the analysis."""
+    try:
+        row = storage.ai_job_row(job_id)
+        content = storage.ai_job_content(row) if row else {}
+        if not content.get("full"):
+            return
+        numbers = ai_full.stats(content)
+        if row["state"] in ("queued", "running", "paused"):
+            numbers["ends"] = expected_end(row, content).isoformat(timespec="seconds")
+        storage.ai_run_save(job_id, row["user_id"], row["state"], row["created_at"], numbers)
+    except Exception:
+        log.exception("Could not record an AI analysis's progress")
 
 
 def sync_reports(job_id: str) -> None:
@@ -366,6 +384,7 @@ def stop(job_id: str) -> bool:
         _hang_up(conn)
     if moved:
         _tidy_reports(job_id)
+        record_run(job_id)
     return moved
 
 
@@ -377,6 +396,7 @@ def pause(job_id: str) -> bool:
         _hang_up(conn)
     if moved:
         note_event(job_id, "Paused by you.")
+        record_run(job_id)
     return moved
 
 
@@ -385,6 +405,7 @@ def resume(job_id: str) -> bool:
     if row is None or row["resume_at"] is not None:
         return False
     moved = storage.ai_job_set_state(job_id, "queued", only_from=("paused",))
+    record_run(job_id)
     _wake.set()
     return moved
 
@@ -447,6 +468,7 @@ class _Run:
                     self.text = block["text"].strip()
                     note_event(job_id, self.text[:600])
                 elif block.get("type") == "tool_use" and block.get("name") == "WebSearch":
+                    change(job_id, lambda c: c.update(web_searches=c.get("web_searches", 0) + 1))
                     note_event(job_id, f"Searched the web for: {str((block.get('input') or {}).get('query', ''))[:200]}")
         elif kind == "result":
             self.finished = True
@@ -460,6 +482,10 @@ class _Run:
                 for key, name in (("new", "input_tokens"), ("written", "cache_creation_input_tokens"),
                                   ("cached", "cache_read_input_tokens"), ("output", "output_tokens")):
                     tokens[key] = tokens.get(key, 0) + (used.get(name) or 0)
+                if c.get("full") and c["full"].get("who"):
+                    share = ai_full.agent_totals(c["full"], c["full"]["who"])
+                    share["tokens"] += sum(used.get(name) or 0 for name in (
+                        "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"))
             change(job_id, count)
             if event.get("is_error"):
                 self.error = str(event.get("result") or "Claude Code reported an error.")[:500]
@@ -503,6 +529,7 @@ def _begin(row: dict) -> dict | None:
         if c.get("full"):
             ai_full.start_session(c["full"])
             c["full"].update(opened=[], session_pages=0, ended=False, began=time.time())
+            c["full"].update(who=ai_full.agent(c["full"]), who_round=c["full"]["round"])
             c["model"] = ai_full.MODELS[c["full"]["phase"]]
     content = change(job_id, begin)
     full = content.get("full")
@@ -513,8 +540,10 @@ def _begin(row: dict) -> dict | None:
     else:
         note_event(job_id, f"{ai_full.agent(full)}, session {content['attempts']} of up to {full['limit']}."
                    if full else "Started." if content["attempts"] == 1 else "Carrying on.")
+        record_run(job_id)
         return content
     storage.ai_job_set_state(job_id, "failed", only_from=("running",))
+    record_run(job_id)
     return None
 
 
@@ -615,6 +644,9 @@ def _finish(job_id: str, run: _Run) -> None:
         full = c.get("full")
         if full and full.get("began"):  # how long sessions take, for saying when the analysis should end
             began = full.pop("began")
+            seconds = time.time() - began
+            full["worked"] = full.get("worked", 0) + seconds
+            ai_full.log_session(c, seconds, limit_pause=bool(run.resume_at), error=bool(run.error), asked=bool(c["asking"]))
             if not run.resume_at:  # one cut off by a usage limit says nothing about that
                 full.update(seconds=full.get("seconds", 0) + time.time() - began, timed=full.get("timed", 0) + 1)
                 if full["phase"] == "read":  # every session timed so far was reading
@@ -641,6 +673,7 @@ def _finish(job_id: str, run: _Run) -> None:
     storage.ai_job_set_state(job_id, state, resume_at, only_from=("running",))
     if state == "failed":
         _tidy_reports(job_id)
+    record_run(job_id)
 
 
 def _after_session(job_id: str, run: _Run) -> str:

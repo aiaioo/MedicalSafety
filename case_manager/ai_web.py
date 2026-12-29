@@ -345,6 +345,9 @@ def _summary(row: dict, content: dict) -> dict:
     if answer:
         answer = {"text": answer["text"], "citations": _public(answer["citations"])}
     full = _full_summary(content) if content.get("full") else None
+    if full and row["state"] in ("done", "failed", "stopped"):  # what the run came to
+        full["run"] = {**ai_full.stats(content), "took": ai_full.duration((row["updated_at"] - row["created_at"]).total_seconds()),
+                       "working": ai_full.duration(full_worked) if (full_worked := content["full"].get("worked")) else None}
     read = sum(len(v) for v in content["read"].values())
     if full:
         read, total = (sum(c[k] for c in full["coverage"]) for k in ("done", "total"))

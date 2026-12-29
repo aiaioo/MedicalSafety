@@ -50,6 +50,7 @@
   <div class="admin-tabs">
     <button type="button" class="admin-tab active" data-tab="users">Users</button>
     <button type="button" class="admin-tab" data-tab="titles">Cause titles</button>
+    <button type="button" class="admin-tab" data-tab="runs">Agentic runs</button>
   </div>
 
   <section class="admin-panel active" id="tab-users">
@@ -85,6 +86,22 @@
     </table>
     </div>
     <p id="rolesError" class="error-message" style="display:none"></p>
+  </section>
+
+  <section class="admin-panel" id="tab-runs">
+    <p class="modal-hint">Everyone's full agentic analyses, newest first: how far each has got and what it has taken. Nothing from any case is shown.</p>
+    <div class="admin-users-scroll">
+    <table class="admin-users">
+      <thead>
+        <tr>
+          <th>User</th><th>Started</th><th>State</th><th>Now</th><th>Sessions</th><th>Pages</th><th>Findings</th>
+          <th>Reports</th><th>Elapsed</th><th>Working</th><th>Tokens</th><th>Should end by</th>
+        </tr>
+      </thead>
+      <tbody id="runsTableBody"></tbody>
+    </table>
+    </div>
+    <p id="runsNote" class="modal-hint"></p>
   </section>
 
   <section class="admin-panel" id="tab-titles">

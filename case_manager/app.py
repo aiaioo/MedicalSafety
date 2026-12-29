@@ -6927,6 +6927,17 @@ def admin_view():
                            title_templates=storage.list_cause_title_templates())
 
 
+@app.route("/api/admin/ai-runs")
+def api_admin_ai_runs():
+    """The progress of everyone's full agentic analyses: numbers only, nothing from any case."""
+    require_admin()
+    def iso(value):
+        return value.isoformat() if value else None
+    return jsonify({"runs": [{"id": r["job_id"], "user": r["user"], "state": r["state"], "started_at": iso(r["started_at"]),
+                              "updated_at": iso(r["updated_at"]), "ended_at": iso(r["ended_at"]), "stats": r["stats"]}
+                             for r in storage.ai_runs()]})
+
+
 @app.route("/api/admin/user/<int:user_id>/roles", methods=["PUT"])
 def api_admin_user_roles(user_id):
     require_admin()
