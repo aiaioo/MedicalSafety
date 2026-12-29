@@ -806,11 +806,18 @@ def write_report(job_id, user_id, content, args):
         if not isinstance(c["n"], int):
             raise ToolError("Every citation needs its number n.")
     ai_jobs.note_event(job_id, "Writing the report and highlighting the quoted passages…")
-    report = writer(user_id, content, title[:180], body[:150_000], citations)
+    report = writer(user_id, content, _bare(title)[:180], body[:150_000], citations)
     ai_jobs.change(job_id, lambda c: c.update(answer={"text": summary[:20_000], "citations": citations},
                                               report=report))
     then = " Make any change to the allegations the user asked for, then end" if content.get("may_allege") else " End"
     return _text(f"The report is saved, with report_id {report['id']}.{then} your turn.")
+
+
+def _bare(title: str, *prefixes: str) -> str:
+    """The title without the prefixes a report's name is given anyway: Claude often puts them in itself, having seen
+    them in the names of earlier reports."""
+    either = "|".join(map(re.escape, ("AI", *prefixes)))
+    return re.sub(rf"^(?:\s*(?:{either})\s*:)+\s*", "", title, flags=re.IGNORECASE) or title
 
 
 def _write_classed(job_id, user_id, content, args, title, body):
@@ -842,6 +849,7 @@ def _write_classed(job_id, user_id, content, args, title, body):
     for c in citations:
         if not isinstance(c["n"], int):
             raise ToolError("Every citation needs its number n.")
+    title = _bare(title, cls)
     ai_jobs.note_event(job_id, f"Writing the {cls} report: {title}"[:300])
     # rewritten where it is, unless someone has edited it: then their text is kept, under a notice
     held = storage.get_report(old["id"]) if old else None
