@@ -2213,6 +2213,7 @@
     saveAllDirty,
     setLocked,
     hasUnsavedChanges: () => titleDirty || Array.from(pageState.values()).some((s) => s.dirty),
+    showQuote: (words, page) => showQuote(words, page), // the voice assistant's
   };
 
   document.getElementById("saveBtn").addEventListener("click", async () => {
@@ -2456,6 +2457,17 @@
     searchPrevBtn.disabled = searchNextBtn.disabled = false;
     const first = hits.findIndex((h) => h.page >= currentPage); // from where the reader is
     showHit(first < 0 ? 0 : first);
+  }
+
+  // Searches for `words` and shows where they are on page `page` (the first place at all if not there).
+  async function showQuote(words, page) {
+    if (document.getElementById("searchGroup").hidden) return false;
+    searchInput.value = words;
+    await search();
+    const at = hits.findIndex((h) => h.page === page);
+    if (at >= 0) showHit(at);
+    else goToPage(page);
+    return at >= 0;
   }
 
   searchInput.addEventListener("keydown", (e) => {

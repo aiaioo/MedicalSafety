@@ -1433,6 +1433,8 @@ import { TableTools, setupTableToolbar, handleTableTab } from "./tableTools.js";
   // ---------------------------------------------------------------------
   // Autosave / save / export
   // ---------------------------------------------------------------------
+  window.ReportHooks = { hasUnsavedChanges: () => dirty || saving }; // the voice assistant waits for a save
+
   function markDirty() {
     if (loadingReport || !canEdit) return;
     dirty = true;

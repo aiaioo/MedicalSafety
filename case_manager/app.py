@@ -45,6 +45,7 @@ import ai_allegations
 import ai_materials
 import ai_report
 import ai_web
+import voice
 import ocr
 import ocr_job
 import pikepdf
@@ -7717,8 +7718,20 @@ class AiHelpers:
         return ocr.get_engine().notice
 
 
+class VoiceHelpers:
+    """What voice.py needs from here."""
+    in_workspace = staticmethod(in_viewed_account)
+    workspace_causes = staticmethod(AiHelpers.workspace_causes)
+    normalize_type = staticmethod(normalize_type)
+    page_count = staticmethod(AiHelpers.page_count)
+    page_text = staticmethod(_pdfium_page_text)  # (doc_id, page, hidden)
+    blackouts = staticmethod(AiHelpers.blackouts)
+    snippet_src = SNIPPET_SRC_RE
+
+
 ai_allegations.lock = allegations_lock
 ai_web.init(app, AiHelpers)
+voice.init(app, VoiceHelpers)
 
 
 if __name__ == "__main__":
