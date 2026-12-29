@@ -7,6 +7,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import re
 import threading
 import unicodedata
 
@@ -718,9 +719,11 @@ def _write_classed(job_id, user_id, content, args, title, body):
     """One of the reports of a full analysis."""
     cls, ids = args.get("class"), args.get("findings")
     known = {f["id"] for f in content["findings"]}
-    if not (title and body) or cls not in ai_full.CLASSES or not isinstance(ids, list) or not set(ids) <= known:
-        raise ToolError("Give the title, the body, the class (main, supporting or minor) and the ids of the findings "
-                        "it covers.")
+    cls = cls.strip().lower() if isinstance(cls, str) else ""
+    if not (title and body) or not re.fullmatch(r"[a-z][a-z -]{0,39}", cls) or cls == "index" \
+            or not isinstance(ids, list) or not set(ids) <= known:
+        raise ToolError("Give the title, the body, the class (a word or short phrase: the task's, else main, supporting "
+                        "or minor) and the ids of the findings it covers.")
     if len(content["reports_made"]) >= ai_full.MAX_REPORTS:
         raise ToolError("No more reports. Call finish_phase.")
     citations = _checked(user_id, content, args)
@@ -728,7 +731,7 @@ def _write_classed(job_id, user_id, content, args, title, body):
         if not isinstance(c["n"], int):
             raise ToolError("Every citation needs its number n.")
     ai_jobs.note_event(job_id, f"Writing the {cls} report: {title}"[:300])
-    report = writer(user_id, content, f"{cls.title()}: {title}"[:180], body[:150_000], citations)
+    report = writer(user_id, content, f"{cls.capitalize()}: {title}"[:180], body[:150_000], citations)
     ai_jobs.change(job_id, lambda c: c["reports_made"].append({**report, "class": cls, "findings": sorted(set(ids))}))
     left = ai_full.unreported(storage.ai_job_content(storage.ai_job_row(job_id)))
     return _text(f"Saved, with report_id {report['id']}. " + (
@@ -839,7 +842,8 @@ TOOLS = [
 
 # For a full analysis the report tool differs: one of several, classed, listing the findings it covers.
 _CLASSED = _tool("write_report", "Write one report of the analysis. body: the whole report in Markdown citing [n].",
-                 {"title": _STR, "class": {"type": "string", "enum": list(ai_full.CLASSES)}, "body": _STR,
+                 {"title": _STR, "class": {"type": "string", "description": "As the task names them, else one of: "
+                  + ", ".join(ai_full.CLASSES)}, "body": _STR,
                   "findings": {"type": "array", "items": _STR}, "citations": _CITATIONS},
                  ["title", "class", "body", "findings", "citations"])
 _FULL_ONLY = {"notebook", "record_pages", "record_finding", "ask_question", "answer_question", "check_finding", "finish_phase"}

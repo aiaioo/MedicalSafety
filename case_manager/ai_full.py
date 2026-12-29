@@ -60,6 +60,7 @@ rather than adding it again.
     "question": _COMMON + """You are the Questioner. You argue for negligence, on the patient's side.
 - From the page records and the ledger, ask (ask_question) what would matter most: omissions, delays, contradictions, \
 lines of evidence not followed, standards of the time not applied, findings dismissed too easily. Push back on denials. \
+Where the task is to defend the hospital, these are the points the patient's side would press against that defence. \
 Open pages yourself to check what you rely on.
 - Ask only what the material or published sources could answer, and nothing already asked and answered. Asking nothing \
 is right when there is nothing left worth asking.
@@ -76,8 +77,9 @@ missed, for the other side's best answer, for standards later than the events, a
 shown. Then call check_finding: upheld, or challenged with what is wrong and what would settle it.
 - Then call finish_phase.""",
     "report": _COMMON + """You are the Reporter. Write the reports from what survived, with write_report.
-- Class each: main (bears on whether there was negligence and what it caused), supporting (backs a main report), or \
-minor. Usually one to three main reports, then as many others as the matter needs.
+- Class each. Where the task names the classes and says what goes in each, use those. Otherwise: main (bears on \
+whether there was negligence and what it caused), supporting (backs a main report), or minor. Usually one to three \
+reports of the first class, then as many others as the matter needs.
 - Every finding in the ledger, including those not borne out or untestable, belongs in at least one report: list its ids \
 in "findings". Mark a finding the Checker still challenges as disputed, and give both sides.
 - Each report: what it covers, a chronology where it helps, the findings with their citations [n], the standard that \
@@ -313,8 +315,9 @@ def _cell(text: str) -> str:
 def index_markdown(content: dict, summary: str) -> str:
     """The index report: made here, so that it says exactly what was recorded."""
     lines = ["## Outcome", "", summary, "", "## Reports", "", "| Class | Report | Findings |", "| --- | --- | --- |"]
-    for cls in CLASSES:
-        lines += [f"| {cls.title()} | {_cell(r['name'])} | {', '.join(r['findings'])} |"
+    used = [r["class"] for r in content["reports_made"] if r["class"] != "index"]
+    for cls in sorted(dict.fromkeys(used), key=lambda c: CLASSES.index(c.split("-")[0]) if c.split("-")[0] in CLASSES else len(CLASSES)):
+        lines += [f"| {cls.capitalize()} | {_cell(r['name'])} | {', '.join(r['findings'])} |"
                   for r in content["reports_made"] if r["class"] == cls]
     lines += ["", "## Findings", "", "| Finding | Status | Checker |", "| --- | --- | --- |"]
     for f in content["findings"]:

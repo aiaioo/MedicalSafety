@@ -428,15 +428,31 @@
       'hospital, registration, insurance and bill numbers, dates of birth, signatures, photographs and barcodes). Leave ' +
       'the clinical facts, the dates of events, and the names of doctors, staff and the hospital. Check every page, and ' +
       'list the pages I should check by eye.',
-    negligence: 'Analyse the documents to identify any instances of negligence or violation of medical protocols by the ' +
-      'hospital. Try and find any protocols, legislation, regulations or rules that were violated. You can use research ' +
-      'papers on safety and medical outcomes whose findings go against the hospital\u2019s acts of omission or commission. ' +
-      'Take care to check that the protocols, papers, etc., were in force at the time of the events (British and American ' +
-      'protocols are usually accepted in India). Attempt to prove that the damage, suffering, injury or death to the ' +
-      'patient was caused by the negligence (causation). Write reports about the issues of neglect and how strongly ' +
-      'causation can be proved by the available evidence. Classify the reports as main (where causality is most strongly ' +
-      'established), supporting (matters of negligence where the causality is not direct, but where the errors could have ' +
-      'contributed to the main issues) and minor (errors which may have had little impact on outcomes).'
+    negligence: 'You are advising the patient (the complainant). Analyse the documents to identify any instances of ' +
+      'negligence or violation of medical protocols by the hospital. Try and find any protocols, legislation, regulations ' +
+      'or rules (including NABH standards) that were violated. You can use research papers on safety and medical outcomes ' +
+      'whose findings go against the hospital\u2019s acts of omission or commission. Take care to check that the protocols, ' +
+      'papers, etc., were in force at the time of the events (British and American protocols are usually accepted in ' +
+      'India, but give Indian ones first where there are any). Attempt to prove that the damage, suffering, injury or ' +
+      'death to the patient was caused by the negligence (causation). Write reports about the issues of neglect and how ' +
+      'strongly causation can be proved by the available evidence, pointing to the relevant pages, and giving the ' +
+      'hospital\u2019s best answer to each issue. Classify the reports as main (where causality is most strongly ' +
+      'established), supporting (matters of negligence where the errors could have contributed to the main issues) and ' +
+      'minor (errors which may have had little impact on outcomes).',
+    defence: 'You are advising the hospital (the respondents). Analyse the documents (medical records, and the ' +
+      'complainant\u2019s plaint, evidence and allegations) to identify any places where negligence or violation of ' +
+      'medical protocols by the hospital is alleged or may be alleged. Try and find any protocols, legislation, ' +
+      'regulations, rules or research findings that permit the acts of omission or commission concerned. Take care to ' +
+      'check that the protocols, papers, etc., were in force at the time of the events (British and American protocols ' +
+      'are usually accepted in India, but give Indian ones first where there are any). Attempt to prove that the damage, ' +
+      'suffering, injury or death to the patient was not caused by any act or omission of the hospital (causation). ' +
+      'Write reports to show that what was done or not done was permissible, being one of several accepted choices, ' +
+      'pointing to the relevant pages. Where an act or omission cannot be shown to have been within protocols or accepted ' +
+      'procedure, say so plainly, and attempt to show that it was not likely to have caused the damage, perhaps because ' +
+      'the damage could have had other causes, such as the patient\u2019s own illness. In each report, give the ' +
+      'complainant\u2019s best answer to the defence. Classify the reports as main-defences (where the strongest ' +
+      'allegations of negligence are refuted), supporting-defences (where supporting allegations are refuted) and ' +
+      'minor-defences (where minor alleged errors are refuted). Do not add to or change the recorded allegations.'
   };
 
   function useTemplate(name) {
@@ -746,7 +762,7 @@
     data.causes.forEach(function (c) { $('cause').appendChild(el('option', { value: c.id, text: c.title })); });
     if (data.causes.some(function (c) { return c.id === data.default; })) $('cause').value = data.default;
     $('full').hidden = !data.agent;
-    document.querySelector('[data-template="negligence"]').hidden = !data.agent;
+    document.querySelectorAll('[data-template][data-agent]').forEach(function (b) { b.hidden = !data.agent; });
     showRunning();
     if (!data.runner) problem('The AI runner isn’t set up on this server, so questions can’t be asked yet.');
     if (!data.causes.length) {
