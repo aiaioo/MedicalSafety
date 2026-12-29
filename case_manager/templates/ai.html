@@ -168,7 +168,7 @@
     <div class="ai-usage" id="usage" hidden></div>
     <p class="ai-muted ai-privacy">
       <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>
-      <span>The pages Claude reads are sent to Anthropic, and its search words to PubMed and web search. Blacked-out information will not be visible to the AI vendor.</span>
+      <span>The pages Claude reads are sent to Anthropic, and its search words to PubMed and web search.{% if voice_enabled %} If you use the microphone, what you say, and what is read to you, is sent to Google Gemini.{% endif %} Blacked-out information will not be visible to the AI vendor.</span>
     </p>
   </section>
 
@@ -184,7 +184,7 @@
 
   <dialog class="ai-dialog" id="privacyDialog" aria-labelledby="privacyTitle">
     <h2 id="privacyTitle">The AI and AI firms will see personal information unless you first black out what you don’t want the AI or its suppliers to see.</h2>
-    <p>Suppliers include Anthropic (which makes Claude), the OCR service that reads scans, the search services that get Claude’s search words, and, if you use the microphone, Google, which hears what you say and gets what is read to you.</p>
+    <p>Suppliers include Anthropic (which makes Claude), the OCR service that reads scans, the search services that get Claude’s search words, and, if you use the microphone, Google (its Gemini voice model), which hears what you say and gets what is read to you, including reports, allegations, case records and Claude’s analyses.</p>
     <p>Blacking out is available for documents only. Reports, allegations, titles and what you type are sent as they are, so remove personal details from those yourself.</p>
     <div class="ai-dialog-actions">
       <a class="btn" href="{{ url_for('index') }}">Go back</a>

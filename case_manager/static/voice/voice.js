@@ -151,7 +151,36 @@
     button.setAttribute("aria-label", button.title);
   }
   show("off");
-  button.addEventListener("click", () => (state.on ? stop() : start()));
+  // Before the microphone is first turned on: who hears it and what they are sent. Raise the number if that changes.
+  const agreedKey = `cmVoiceNotice:1:${script.dataset.user}`;
+  function agreed() {
+    try { return localStorage.getItem(agreedKey) === "yes"; } catch (e) { return false; }
+  }
+
+  function askFirst() {
+    const card = box.querySelector("#cmVoiceCard");
+    if (!card.hidden) return void (card.hidden = true);
+    card.textContent = "";
+    const add = (tag, text) => card.appendChild(Object.assign(document.createElement(tag), { textContent: text }));
+    add("h3", "Before you use the voice assistant");
+    add("p", "The voice assistant is Google Gemini. It hears what you say, and is sent what it reads to answer you: document pages (without the blacked-out parts), titles, reports, allegations, case records and party names, and Claude's analyses, memory and notes, with your recent conversations.");
+    add("p", "Only documents can be blacked out. Everything else goes as it is written.");
+    add("p", "Your conversations are saved, and listed on the AI page, where you can delete them.");
+    const row = add("div", "");
+    row.className = "row";
+    const no = Object.assign(document.createElement("button"), { type: "button", textContent: "Cancel" });
+    const yes = Object.assign(document.createElement("button"), { type: "button", textContent: "I understand", className: "go" });
+    no.addEventListener("click", () => { card.hidden = true; });
+    yes.addEventListener("click", () => {
+      try { localStorage.setItem(agreedKey, "yes"); } catch (e) { /* asked again next time */ }
+      card.hidden = true;
+      start(); // from this click: the browser allows sound only from one
+    });
+    row.append(no, yes);
+    card.hidden = false;
+  }
+
+  button.addEventListener("click", () => (state.on ? stop() : agreed() ? start() : askFirst()));
 
   // ---- the page being looked at --------------------------------------------------------------------------------------
 
@@ -793,7 +822,7 @@ The user has causes (matters), each with documents (medical records, bills, orde
         state.ready = true;
         state.lastHeard = Date.now();
         show("on");
-        note(resume ? "Listening. The conversation carries on." : "Listening. What you say, and what is read to you, goes to Google.");
+        note(resume ? "Listening. The conversation carries on." : "Listening. What you say, and what is read to you, goes to Google Gemini.");
       }
       receive(message);
     };
