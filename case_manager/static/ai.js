@@ -374,7 +374,7 @@
     var findings = el('details', { 'class': 'ai-part', 'data-k': 'findings' }, [
       el('summary', { text: 'Findings (' + f.findings.length + ')' + (counts ? ': ' + counts : '') })
     ].concat(f.findings.map(function (x) {
-      return el('div', { 'class': 'ai-finding' }, [
+      return el('div', { 'class': 'ai-finding', 'data-finding': x.id }, [
         el('div', {}, [el('strong', { text: x.id + ' ' + x.claim })]),
         el('div', { 'class': 'ai-muted', text: STATUS[x.status] + ' · ' + (x.check === 'upheld' ? 'Upheld by the ' + checker
           : x.check === 'challenged' ? 'Disputed by the ' + checker : 'Not yet checked') }),
@@ -722,7 +722,7 @@
         call('/ai/api/job/' + job.id + (active ? '/stop' : ''), { method: active ? 'POST' : 'DELETE' })
           .then(function () { taken(job.id, 'stop'); refresh(); }).catch(function (e) { problem(e.message); });
       } })]));
-    return el('article', { 'class': 'ai-card' }, children);
+    return el('article', { 'class': 'ai-card', 'data-job': job.id }, children);
   }
 
   // A box is rebuilt only when its job has changed, so that a reply being typed and pictures already shown stay.
@@ -846,6 +846,10 @@
   call('/ai/api/causes').then(function (data) {
     data.causes.forEach(function (c) { $('cause').appendChild(el('option', { value: c.id, text: c.title })); });
     if (data.causes.some(function (c) { return c.id === data.default; })) $('cause').value = data.default;
+    // ?cause=&job= opens one question (the voice assistant's way here)
+    var wanted = new URLSearchParams(location.search);
+    if (data.causes.some(function (c) { return c.id === wanted.get('cause'); })) $('cause').value = wanted.get('cause');
+    goTo = wanted.get('job');
     $('full').hidden = !data.agent;
     document.querySelectorAll('[data-template][data-agent]').forEach(function (b) { b.hidden = !data.agent; });
     showRunning();

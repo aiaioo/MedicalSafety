@@ -7727,6 +7727,8 @@ class VoiceHelpers:
     page_text = staticmethod(_pdfium_page_text)  # (doc_id, page, hidden)
     blackouts = staticmethod(AiHelpers.blackouts)
     snippet_src = SNIPPET_SRC_RE
+    visible_allegations = staticmethod(visible_allegations)
+    tracker_extras = staticmethod(tracker_extras)
 
 
 ai_allegations.lock = allegations_lock

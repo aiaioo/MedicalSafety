@@ -153,17 +153,35 @@ def api_jobs():
     # Only the chosen cause's, which must be one of the workspace's: none while the page has no cause chosen.
     cause = request.args.get("cause")
     cause_id = _cause(cause)["id"] if cause else None
-    rows = [row for row in storage.ai_job_rows(g.user.id, None) if _about(row)[0] == cause_id] if cause_id else []
-    jobs = [(row, storage.ai_job_content(row)) for row in rows[:30]]
-    if cause_id and storage.get_role(g.user.id, "cause", cause_id):  # and others' analyses of it (see _may_see)
-        others = storage.ai_job_rows_of_others(storage.cause_owner_dir(cause_id, g.user.id), g.user.id)
-        theirs = [(row, storage.ai_job_content(row)) for row in others if _about(row) == (cause_id, True)]
-        jobs = sorted(jobs + [(row, content) for row, content in theirs if _may_see(row, content)][:30],
-                      key=lambda job: job[0]["created_at"], reverse=True)
+    jobs = visible_jobs(cause_id) if cause_id else []
     threads = _threads(jobs)
     return jsonify({"jobs": [{**_summary(row, content), "thread": threads[row["id"]]} for row, content in jobs],
                     "usage": storage.ai_usage(), "ceiling": ai_jobs.USAGE_CEILING,
                     "analysis": _running_analysis()})
+
+
+def visible_jobs(cause_id: str) -> list:
+    """(row, content) of the questions about the cause that the AI page lists for this user, newest first."""
+    rows = [row for row in storage.ai_job_rows(g.user.id, None) if _about(row)[0] == cause_id]
+    jobs = [(row, storage.ai_job_content(row)) for row in rows[:30]]
+    if storage.get_role(g.user.id, "cause", cause_id):  # and others' analyses of it (see _may_see)
+        others = storage.ai_job_rows_of_others(storage.cause_owner_dir(cause_id, g.user.id), g.user.id)
+        theirs = [(row, storage.ai_job_content(row)) for row in others if _about(row) == (cause_id, True)]
+        jobs = sorted(jobs + [(row, content) for row, content in theirs if _may_see(row, content)][:30],
+                      key=lambda job: job[0]["created_at"], reverse=True)
+    return jobs
+
+
+def withheld(content: dict) -> str:
+    """Why an answer's words may no longer be passed on, or "": the user must still be able to open what it used, with
+    nothing blacked out since."""
+    documents, reports = content["documents"], content["reports"]
+    if not all(storage.get_role(g.user.id, "source", d["id"]) for d in documents) \
+            or not all(storage.get_role(g.user.id, "report", r["id"]) for r in reports):
+        return "You can no longer open everything this question used."
+    if json.loads(json.dumps(_blackouts(documents))) != content.get("blackouts", {}):
+        return "What is blacked out in its documents has changed since it was answered."
+    return ""
 
 
 def _about(row: dict) -> tuple:

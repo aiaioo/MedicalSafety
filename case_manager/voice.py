@@ -18,6 +18,7 @@ import requests
 from flask import Blueprint, g, jsonify, request
 
 import ai_materials
+import ai_web
 import storage
 
 log = logging.getLogger(__name__)
@@ -214,6 +215,150 @@ def read_document(args: dict) -> dict:
     return {"title": doc["title"], "total_pages": count, "pages": pages}
 
 
+# -- allegations, cases and the AI page's answers ---------------------------------------------------------------------
+
+def _causes(args: dict) -> tuple[dict, list]:
+    """({id: title} of the workspace's causes, the ids to look in: the current one unless all are asked for)."""
+    causes, current = _app.workspace_causes()
+    titles = {c["id"]: c["title"] or "Untitled cause" for c in causes}
+    return titles, [current] if current in titles and not args.get("all_causes") else list(titles)
+
+
+def _allegations(chosen: list) -> list:
+    return [a for a in _app.in_workspace("allegation", _app.visible_allegations()) if a["cause_id"] in chosen]
+
+
+def _cases(chosen: list) -> list:
+    return [c for c in _app.in_workspace("case", storage.list_cases(g.user.id)) if c["cause_id"] in chosen]
+
+
+def _jobs(chosen: list) -> list:
+    """(cause id, row, content) of the AI page's questions, newest first."""
+    jobs = [(cause, row, content) for cause in chosen for row, content in ai_web.visible_jobs(cause)]
+    return sorted(jobs, key=lambda j: j[1]["created_at"], reverse=True)
+
+
+def list_allegations(args: dict) -> dict:
+    titles, chosen = _causes(args)
+    return {"allegations": [
+        {"allegation_id": a["id"], "title": a["title"] or "Untitled", "cause": titles.get(a["cause_id"]),
+         "for": len(a["inculpatory"]), "against": len(a["exculpatory"])} for a in _allegations(chosen)][:200]}
+
+
+def _allegation(allegation_id) -> dict:
+    found = storage.get_allegation(allegation_id) if isinstance(allegation_id, str) else None
+    if found is None or not (storage.get_role(g.user.id, "cause", found["cause_id"])
+                             or storage.get_role(g.user.id, "allegation", allegation_id)):
+        raise Refused("There is no such allegation.", 404)
+    return found
+
+
+def read_allegation(args: dict) -> dict:
+    a = _allegation(args.get("allegation_id"))
+    names = {r["id"]: r["name"] for r in storage.list_reports(g.user.id)}
+
+    def evidence(items):
+        return [{"item_id": e["id"], "text": e["text"][:2000],
+                 **({"report_id": e["report_id"], "report": names[e["report_id"]]} if e["report_id"] in names else {})}
+                for e in items][:60]
+
+    return {"title": a["title"], "description": a["description"][:4000],
+            "to_prove": [{"item_id": t["id"], "title": t["title"], "summary": t["summary"][:1500],
+                          "evidence_item_ids": t["evidence_ids"]} for t in a["to_prove"]][:60],
+            "evidence_for": evidence(a["inculpatory"]), "evidence_against": evidence(a["exculpatory"])}
+
+
+def list_cases(args: dict) -> dict:
+    titles, chosen = _causes(args)
+    return {"cases": [{"case_id": c["id"], "name": c["name"], "court": c["court"], "case_number": c["case_number"],
+                       "cause": titles.get(c["cause_id"]), "hearings": len(c["hearings"])} for c in _cases(chosen)][:200]}
+
+
+def _case(case_id) -> dict:
+    if not isinstance(case_id, str) or storage.get_role(g.user.id, "case", case_id) is None:
+        raise Refused("There is no such case.", 404)
+    found = storage.get_case(case_id)
+    if found is None:
+        raise Refused("There is no such case.", 404)
+    return found
+
+
+def read_case(args: dict) -> dict:
+    case = _case(args.get("case_id"))
+    tracker = _app.tracker_extras(case)
+    hearings = sorted(case["hearings"], key=lambda h: h["date"], reverse=True)
+    part = max(1, int(args.get("part") or 1))
+    out, size = [[]], 0
+    for h in hearings:  # in parts of about MAX_CHARS, latest first
+        entry = {"hearing_id": h["id"], "date": h["date"], "title": h["title"], "summary": h["summary"][:2000],
+                 "order_text": h["order_text"][:3000],
+                 **{f"{kind}_document_ids": [d["doc_id"] for d in h[f"{kind}_docs"]
+                                             if storage.get_role(g.user.id, "source", d["doc_id"])]
+                    for kind in ("submitted", "received")}}
+        length = len(str(entry))
+        if out[-1] and size + length > MAX_CHARS:
+            out.append([])
+            size = 0
+        out[-1].append(entry)
+        size += length
+    return {"name": case["name"], "court": case["court"], "case_number": case["case_number"],
+            "location": case["court_location"], "our_side": case["case_role"], "summary": case["summary"][:3000],
+            "parties": [{"side": p["side"], "name": p["name"]} for p in case["parties"]],
+            "next_hearing": tracker["next_hearing"], "next_hearing_for": tracker["next_stage"],
+            "part": part, "parts": len(out), "hearings_latest_first": out[part - 1] if part <= len(out) else []}
+
+
+def list_ai_answers(args: dict) -> dict:
+    titles, chosen = _causes(args)
+    return {"questions_newest_first": [
+        {"job_id": row["id"], "question": content["question"][:300], "state": row["state"],
+         "asked": row["created_at"].date().isoformat(), "cause": titles.get(cause),
+         "full_analysis": bool(content.get("full"))} for cause, row, content in _jobs(chosen)][:40]}
+
+
+def _job(job_id) -> tuple:
+    if isinstance(job_id, str):
+        for found in _jobs(list(_causes({})[0])):
+            if found[1]["id"] == job_id:
+                return found
+    raise Refused("There is no such question.", 404)
+
+
+def _cites(citations: list) -> list:
+    return [{"n": c.get("n"), "doc_id": c.get("doc_id"), "document": c.get("title"), "page": c.get("page"),
+             "quote": str(c.get("quote", ""))[:300]} for c in citations]
+
+
+def read_ai_answer(args: dict) -> dict:
+    cause, row, content = _job(args.get("job_id"))
+    out = {"question": content["question"][:2000], "state": row["state"], "cause_id": cause}
+    why = ai_web.withheld(content)
+    if why:
+        return {**out, "withheld": why}
+    answer = content.get("answer") or {}
+    text = answer.get("text", "")
+    findings = [{"finding_id": f["id"], "claim": f["claim"], "status": f["status"], "check": f["check"],
+                 "detail": f["detail"][:1500], "sources": _cites(f["citations"])[:6]}
+                for f in content.get("findings", [])] if content.get("full") else []
+    part = max(1, int(args.get("part") or 1))
+    pages, size = [[]], 0
+    for finding in findings:
+        length = len(str(finding))
+        if pages[-1] and size + length > MAX_CHARS:
+            pages.append([])
+            size = 0
+        pages[-1].append(finding)
+        size += length
+    parts = max(1, -(-len(text) // MAX_CHARS), len(pages))
+    made = [{"report_id": r["id"], "name": r["name"]} for r in content.get("reports_made", [])]
+    if content.get("report"):
+        made.append({"report_id": content["report"]["id"], "name": content["report"]["name"]})
+    return {**out, "part": part, "parts": parts,
+            "answer": text[(part - 1) * MAX_CHARS:part * MAX_CHARS],
+            "sources": _cites(answer.get("citations", [])) if part == 1 else [],
+            "findings": pages[part - 1] if part <= len(pages) else [], "reports_written": made}
+
+
 def search(args: dict) -> dict:
     words = [" ".join(str(w).split()).casefold() for w in (args.get("words") or []) if str(w).strip()][:10]
     if not words:
@@ -248,6 +393,27 @@ def search(args: dict) -> dict:
                     own = own.split("\n" + below[0]["title"])[0]
                 look(own, {"report_id": item["id"], "report": item["name"], "section": number,
                            "section_title": section["title"]})
+    chosen = _causes(args if not only else {"all_causes": True})[1]
+    for item in _allegations(chosen):
+        if only in (None, "", item["id"]):
+            look(f"{item['title']}\n{item['description']}", {"allegation_id": item["id"], "allegation": item["title"]})
+            for kind, entry in [("to_prove", t) for t in item["to_prove"]] + [("for", e) for e in item["inculpatory"]] \
+                    + [("against", e) for e in item["exculpatory"]]:
+                look("\n".join(filter(None, (entry.get("title"), entry.get("summary"), entry.get("text")))),
+                     {"allegation_id": item["id"], "allegation": item["title"], "kind": kind, "item_id": entry["id"]})
+    for item in _cases(chosen):
+        if only in (None, "", item["id"]):
+            look(f"{item['name']}\n{item['summary']}", {"case_id": item["id"], "case": item["name"]})
+            for h in item["hearings"]:
+                look("\n".join((h["title"], h["summary"], h["order_text"])),
+                     {"case_id": item["id"], "case": item["name"], "hearing_id": h["id"], "date": h["date"]})
+    for _, row, content in _jobs(chosen):
+        if only not in (None, "", row["id"]) or ai_web.withheld(content):
+            continue
+        where = {"job_id": row["id"], "ai_question": content["question"][:150]}
+        look((content.get("answer") or {}).get("text", ""), where)
+        for f in content.get("findings", []) if content.get("full") else []:
+            look(f"{f['claim']}\n{f['detail']}", {**where, "finding_id": f["id"], "status": f["status"]})
     for item in documents:
         if len(matches) >= MAX_MATCHES:
             break
@@ -265,7 +431,9 @@ def search(args: dict) -> dict:
 
 
 TOOLS = {"library": library, "report_outline": report_outline, "read_report": read_report,
-         "document_info": document_info, "read_document": read_document, "search": search}
+         "document_info": document_info, "read_document": read_document, "search": search,
+         "list_allegations": list_allegations, "read_allegation": read_allegation, "list_cases": list_cases,
+         "read_case": read_case, "list_ai_answers": list_ai_answers, "read_ai_answer": read_ai_answer}
 
 
 @bp.route("/tool/<name>", methods=["POST"])
