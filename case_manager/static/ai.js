@@ -61,10 +61,39 @@
     var sections = picked.reports.length;
     $('chosen').textContent = picked.documents.length + (picked.documents.length === 1 ? ' document, ' : ' documents, ') +
                               sections + (sections === 1 ? ' report' : ' reports') + ' selected';
-    var all = document.querySelectorAll('.pick-doc, .pick-report, .pick-section');
-    var ticked = document.querySelectorAll('.pick-doc:checked, .pick-report:checked, .pick-section:checked').length;
+    var all = shownBoxes();
+    var ticked = all.filter(function (b) { return b.checked; }).length;
     $('selectAll').checked = all.length > 0 && ticked === all.length;
     $('selectAll').indeterminate = ticked > 0 && ticked < all.length;
+  }
+
+  // The boxes of what the searches have not hidden: what "Select all" ticks.
+  function shownBoxes() {
+    return Array.prototype.filter.call(document.querySelectorAll('.pick-doc, .pick-report, .pick-section'), function (b) {
+      return !b.closest('.ai-items > [hidden]');
+    });
+  }
+
+  // Whether a word of the name (after a space, "_", "-", a bracket and so on) begins with what was typed.
+  function startsAWord(name, typed) {
+    for (var i = name.indexOf(typed); i >= 0; i = name.indexOf(typed, i + 1)) {
+      if (i === 0 || !/[\p{L}\p{M}\p{N}]/u.test(name[i - 1])) return true;
+    }
+    return false;
+  }
+
+  // Shows the documents or reports in whose name every word typed begins a word. What is hidden stays selected.
+  function search(kind) {
+    var words = $(kind + 'Search').value.toLowerCase().split(/\s+/).filter(Boolean);
+    var list = $(kind), found = 0, rows = list.querySelectorAll(':scope > div:not(.none-found)');
+    rows.forEach(function (row) {
+      var name = row.querySelector('label').textContent.trim().toLowerCase();
+      row.hidden = !words.every(function (w) { return startsAWord(name, w); });
+      if (!row.hidden) found++;
+    });
+    var none = list.querySelector('.none-found');
+    if (none) none.remove();
+    if (rows.length && !found) list.appendChild(el('div', { 'class': 'none-found' }, [el('p', { 'class': 'empty', text: 'No ' + kind + ' match.' })]));
   }
 
   function showMaterials() {
@@ -106,6 +135,8 @@
     });
     if (!materials.documents.length) docs.appendChild(el('p', { 'class': 'empty', text: 'No documents in this cause.' }));
     if (!materials.reports.length) reports.appendChild(el('p', { 'class': 'empty', text: 'No reports in this cause.' }));
+    search('documents');
+    search('reports');
     countChosen();
   }
 
@@ -823,14 +854,18 @@
 
   $('selectAll').addEventListener('change', function () {
     var on = this.checked;
-    document.querySelectorAll('.pick-doc, .pick-report, .pick-section').forEach(function (b) {
+    shownBoxes().forEach(function (b) {
       b.checked = on;
       b.indeterminate = false;
     });
     countChosen();
   });
   ['documents', 'reports'].forEach(function (id) { $(id).addEventListener('change', countChosen); });
+  ['documents', 'reports'].forEach(function (kind) {
+    $(kind + 'Search').addEventListener('input', function () { search(kind); countChosen(); });
+  });
   $('cause').addEventListener('change', function () {
+    $('documentsSearch').value = $('reportsSearch').value = '';
     problem('');
     goTo = null;
     showJobs([]);
