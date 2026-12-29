@@ -72,6 +72,8 @@ import { TableTools, setupTableToolbar, handleTableTab } from "./tableTools.js";
   const pageSetupBtn = document.getElementById("pageSetupBtn");
   const downloadPdfBtn = document.getElementById("downloadPdfBtn");
   const downloadDocxBtn = document.getElementById("downloadDocxBtn");
+  const downloadPdfPlainBtn = document.getElementById("downloadPdfPlainBtn");
+  const downloadDocxPlainBtn = document.getElementById("downloadDocxPlainBtn");
 
   const pageSetupModal = document.getElementById("pageSetupModal");
   const marginLeftInput = document.getElementById("marginLeftInput");
@@ -1010,7 +1012,7 @@ import { TableTools, setupTableToolbar, handleTableTab } from "./tableTools.js";
     });
     // Grey out everything in the File menu except the downloads.
     fileMenuDropdown.querySelectorAll("button").forEach((b) => {
-      b.disabled = b !== downloadPdfBtn && b !== downloadDocxBtn && b !== recentMenuBtn;
+      b.disabled = ![downloadPdfBtn, downloadDocxBtn, downloadPdfPlainBtn, downloadDocxPlainBtn, recentMenuBtn].includes(b);
     });
   }
 
@@ -1539,22 +1541,21 @@ import { TableTools, setupTableToolbar, handleTableTab } from "./tableTools.js";
     }
   });
 
-  // The PDF always includes the annexures.
-  downloadPdfBtn.addEventListener("click", async () => {
-    try {
-      await saveReport();
-      window.location.href = exportUrl + "?annexures=1";
-    } catch (e) {
-      setStatus("Save failed: " + e.message, true);
-    }
-  });
-  downloadDocxBtn.addEventListener("click", async () => {
-    try {
-      await saveReport();
-      window.location.href = exportDocxUrl;
-    } catch (e) {
-      setStatus("Save failed: " + e.message, true);
-    }
+  // Each format with the annexures or without: the PDF leaves them out unless asked, Word puts them in unless told not to.
+  [
+    [downloadPdfBtn, exportUrl + "?annexures=1"],
+    [downloadDocxBtn, exportDocxUrl],
+    [downloadPdfPlainBtn, exportUrl],
+    [downloadDocxPlainBtn, exportDocxUrl + "?annexures=0"],
+  ].forEach(([button, url]) => {
+    button.addEventListener("click", async () => {
+      try {
+        await saveReport();
+        window.location.href = url;
+      } catch (e) {
+        setStatus("Save failed: " + e.message, true);
+      }
+    });
   });
   saveBtn.addEventListener("click", async () => {
     try {

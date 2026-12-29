@@ -1958,6 +1958,30 @@ def annexure_ref_data(report_id):
     return refs, positions, shown, meta
 
 
+def document_ref_data(doc_json):
+    """(texts, meta) as from annexure_ref_data, for a report downloaded without its annexure: each reference names the
+    document and the page's number in it ("Discharge summary, page 3"), for every page the report shows that the user
+    may view."""
+    titles = {d["id"]: (d["title"] or d["description"]).strip() or d["id"] for d in list_source_docs()}
+    texts, meta = {}, {}
+
+    def walk(node):
+        if not isinstance(node, dict):
+            return
+        if node.get("type") in ("image", "snippetRef"):
+            source = snippet_source((node.get("attrs") or {}).get("src"))
+            if source and source[0] in titles:
+                doc_id, page = source
+                info = meta.setdefault(doc_id, {"label": titles[doc_id], "order": len(meta), "pages": {}})
+                info["pages"][page] = {"pos": page, "number": str(page)}  # following pages make a range
+                texts.setdefault(doc_id, {})[page] = f"{titles[doc_id]}, page {page}"
+        for child in node.get("content") or []:
+            walk(child)
+
+    walk(doc_json)
+    return texts, meta
+
+
 ANNEX_REF_MISSING = "[not in annexure]"
 SNIPPET_SRC_RE = re.compile(r"/media/snippets/([^/]+)/p(\d+)_[^/]*$")
 
@@ -6122,10 +6146,12 @@ def _report_pdf_body(report_id, data, doc_json, title, turn):
     """The body of the report's PDF export: streamed where it can be, with its pictures loaded as they are written.
     The turn is given back when the body has been sent, or here if it is all built already."""
     import pikepdf
-    texts, positions, total, meta = annexure_ref_data(report_id)
-    payload = None
+    payload, positions, total = None, {}, 0
     if request.args.get("annexures") == "1":
+        texts, positions, total, meta = annexure_ref_data(report_id)
         payload = _annexure_payload(report_id, storage.get_annexure(report_id))
+    else:
+        texts, meta = document_ref_data(doc_json)
     # Snippets link to their annexure page only when the annexure is part of the file.
     linked = bool(payload and payload["documents"])
     images = export_stream.PdfImages()
@@ -6197,8 +6223,14 @@ def api_report_export_docx(report_id):
     if not doc_json.get("content"):
         raise DocumentError("Report is empty — add some content before exporting", 400)
 
-    # The annexed pages follow the report as images, as in the PDF.
-    payload = _annexure_payload(report_id, storage.get_annexure(report_id))
+    # The annexed pages follow the report as images, as in the PDF, unless left out with ?annexures=0.
+    if request.args.get("annexures") == "0":
+        payload = {"documents": [], "listOfDocuments": {"enabled": False}}
+        texts, meta = document_ref_data(doc_json)
+        refs = texts, False, meta
+    else:
+        payload = _annexure_payload(report_id, storage.get_annexure(report_id))
+        refs = annexure_ref_texts_meta(report_id)
     # The List of Documents is added as editable text, so the PDF behind the annexure images leaves it out.
     list_of_documents = None
     if payload["documents"] and payload["listOfDocuments"]["enabled"]:
@@ -6216,7 +6248,7 @@ def api_report_export_docx(report_id):
                 app.logger.warning("qpdf could not open a source of report %s's annexure; building it in memory", report_id, exc_info=True)
                 pages, to_close = _annexure_page_images_whole(payload)
         skeleton = render_report_docx(
-            title, inline_doc_images(resolve_snippet_refs(doc_json, *annexure_ref_texts_meta(report_id)), images),
+            title, inline_doc_images(resolve_snippet_refs(doc_json, *refs), images),
             data.get("margins"), data.get("pageNumbers"), pages, list_of_documents, images)
     except BaseException:
         for obj in to_close:
@@ -6224,7 +6256,7 @@ def api_report_export_docx(report_id):
         turn.release()
         raise
 
-    log_activity("download", "report", report_id, "Word")
+    log_activity("download", "report", report_id, "Word" + (" without annexures" if request.args.get("annexures") == "0" else ""))
     resp = Response(
         _Stream(lambda: images.stream(skeleton), to_close, release=turn.release),
         mimetype="application/vnd.openxmlformats-officedocument.wordprocessingml.document",

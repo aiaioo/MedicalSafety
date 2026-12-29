@@ -76,7 +76,9 @@
         <button type="button" id="caseSetupBtn" style="display:none">Templates&hellip;</button>
         <hr>
         <button type="button" id="downloadPdfBtn" {{ 'disabled' if not report_id }}>Download as PDF</button>
+        <button type="button" id="downloadPdfPlainBtn" {{ 'disabled' if not report_id }}>PDF without annexure</button>
         <button type="button" id="downloadDocxBtn" {{ 'disabled' if not report_id }}>Download as Word</button>
+        <button type="button" id="downloadDocxPlainBtn" {{ 'disabled' if not report_id }}>Word without annexure</button>
       </div>
     </nav>
     {% if report_id %}<button type="button" class="btn" id="shareBtn" {{ 'title="Share this report with a secret key"' if can_edit and not g.user.is_guest else 'disabled title="Only the owner, or a collaborator with edit access, can share this"' }}>Share&hellip;</button>{% endif %}
