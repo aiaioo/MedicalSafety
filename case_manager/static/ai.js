@@ -173,7 +173,7 @@
     });
   }
 
-  // A full analysis is long and costly: say what it involves, and let the user choose how many sessions it may take.
+  // A full analysis is long and costly: say what it involves before it starts.
   function confirmFull(cause, documents) {
     return call('/ai/api/full-check', { method: 'POST', body: { cause: cause, documents: documents } }).then(function (need) {
       $('fullSize').textContent = need.pages + ' pages selected' + (need.scans ? ', ' + need.scans + ' of them images' : '') + '.';
@@ -183,14 +183,12 @@
       }).join(', ');
       $('fullUsage').textContent = (used ? 'At the last reading: ' + used + '. ' : '') + 'It pauses at ' +
         Math.round(100 * need.ceiling) + '% and carries on when the limit resets.';
-      $('fullSessions').value = need.sessions;
       var dialog = $('fullDialog');
       dialog.returnValue = '';
       dialog.showModal();
       return new Promise(function (resolve) {
         dialog.addEventListener('close', function () {
-          resolve(dialog.returnValue === 'start' ? { sessions: Number($('fullSessions').value) || need.sessions,
-                                                      merged: $('fullMerged').checked } : null);
+          resolve(dialog.returnValue === 'start' ? { merged: $('fullMerged').checked } : null);
         }, { once: true });
       });
     });
@@ -528,7 +526,7 @@
     var mine = !job.by;  // else someone else's analysis of this cause, to read (and, for its owner, stop)
     var about = [job.by ? 'Run by ' + job.by : null, job.cause, job.full ? 'Sonnet and Opus' : job.model === 'opus' ? 'Opus' : 'Sonnet', new Date(job.created_at).toLocaleString(),
                  job.pages_read + ' of ' + job.pages_total + ' selected pages read',
-                 job.full ? 'Full agentic analysis, session ' + job.full.sessions + ' of up to ' + job.full.limit : null,
+                 job.full ? 'Full agentic analysis, session ' + job.full.sessions : null,
                  job.full && active ? (job.full.round ? 'round ' + job.full.round + ': ' : '') +
                    (job.full.agent === 'Reviewer' ? 'the Reviewer is testing the findings and asking questions'
                                                       : DOING[job.full.phase]) : null]

@@ -14,12 +14,11 @@ from __future__ import annotations
 
 import math
 
-PAGES_PER_SESSION = 120  # roughly, for estimates only: a session is ended by the size of its context, not by pages
+PAGES_PER_SESSION = 120  # roughly, for estimating the pace of reading only: a session is ended by the size of its context, not by pages
 CONTEXT_WINDOW = 1_000_000  # tokens, as Claude Code reports for both models used; replaced by what it last reported
 # At this share of the window a session reads no more, and an agent being kept is replaced by a fresh one: well before
 # Claude Code would condense the context, losing detail not yet recorded.
 CONTEXT_SHARE = 0.7
-MAX_SESSIONS = 100
 USUAL_ROUNDS = 3  # only for estimating sessions and time: the rounds themselves are not limited
 MAX_FINDINGS = 150
 MAX_NOTEBOOK = 200
@@ -168,16 +167,12 @@ def resume_prompt(content: dict, notes_seen: int) -> str:
     return "\n\n".join(parts)
 
 
-def new(limit: int, sections: list, merged: bool = False) -> dict:
+def new(sections: list, merged: bool = False) -> dict:
     """`sections`: [report_id, section, level] of each selected report section."""
-    return {"full": {"limit": limit, "batch": limit, "merged": merged, "round": 0, "phase": "read", "ended": False,
+    return {"full": {"merged": merged, "round": 0, "phase": "read", "ended": False,
                      "sections": sections, "opened": [], "session_pages": 0, "stalls": 0, "mark": None},
             "pages_done": {}, "sections_done": [], "findings": [], "changes": 0, "questions": [], "reports_made": [],
             "team": [], "notebook": []}
-
-
-def suggested_sessions(pages: int) -> int:
-    return min(MAX_SESSIONS, math.ceil(pages / PAGES_PER_SESSION) * 2 + USUAL_ROUNDS * 4 + 2)
 
 
 def allowed(content: dict) -> set:
@@ -362,7 +357,7 @@ def stats(content: dict) -> dict:
     full, pages = content["full"], coverage(content)
     findings = content["findings"]
     return {"phase": full["phase"], "agent": agent(full), "round": full["round"], "merged": bool(full.get("merged")),
-            "sessions": content.get("attempts", 0), "limit": full["limit"],
+            "sessions": content.get("attempts", 0),
             "worked": round(full.get("worked", 0)), "documents": len(pages),
             "pages_done": sum(c["done"] for c in pages), "pages_total": sum(c["total"] for c in pages),
             "not_relevant": sum(c["not_relevant"] for c in pages),
@@ -504,7 +499,6 @@ def index_markdown(content: dict, summary: str) -> str:
     return "\n".join(lines)
 
 
-REPORT_SESSIONS = 5  # allowed to the Reporter when the user asks for the reports early, whatever the limit
 WRAP_UP = ("Write the reports now, without further rounds. Say in them which findings are still disputed, unchecked or "
            "waiting on an open question.")
 
@@ -520,7 +514,7 @@ def can_wrap_up(content: dict) -> bool:
 def wrap_up(content: dict) -> None:
     """Asks for the reports now. The Reporter takes over at the next session (see start_session)."""
     full = content["full"]
-    full.update(wrap_up=True, resume=None, stalls=0, limit=max(full["limit"], content["attempts"] + REPORT_SESSIONS))
+    full.update(wrap_up=True, resume=None, stalls=0)
     content["team"].append(WRAP_UP)
 
 

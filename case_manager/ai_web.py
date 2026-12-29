@@ -235,7 +235,7 @@ def api_full_check():
     chosen = [d for d in dict.fromkeys(data.get("documents") or []) if d in mine]
     pages = sum(_app.page_count(d) for d in chosen)
     return jsonify({"pages": pages, "scans": sum(len(_app.ocr_pages(d)) for d in chosen),
-                    "sessions": ai_full.suggested_sessions(pages), "usage": storage.ai_usage(),
+                    "usage": storage.ai_usage(),
                     "ceiling": ai_jobs.USAGE_CEILING})
 
 
@@ -265,9 +265,7 @@ def _full(data: dict, reports: list) -> dict:
         for i, section in enumerate(ai_materials.report_sections(report["doc"] if report else None)):
             if chosen["sections"] is None or i in chosen["sections"]:
                 sections.append([chosen["id"], i, section["level"]])
-    limit = data.get("sessions")
-    limit = min(max(limit, 1), ai_full.MAX_SESSIONS) if isinstance(limit, int) else 10
-    return ai_full.new(limit, sections, data.get("merged") is True)
+    return ai_full.new(sections, data.get("merged") is True)
 
 
 def _create():
@@ -353,7 +351,7 @@ def _public(citations: list) -> list:
 
 def _full_summary(content: dict) -> dict:
     full = content["full"]
-    return {"sessions": content["attempts"], "limit": full["limit"], "phase": full["phase"],
+    return {"sessions": content["attempts"], "phase": full["phase"],
             "agent": ai_full.agent(full), "merged": full.get("merged", False), "round": full["round"],
             "coverage": [{k: c[k] for k in ("title", "total", "done", "not_relevant")}
                          for c in ai_full.coverage(content)],

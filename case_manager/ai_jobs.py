@@ -257,8 +257,6 @@ def answer_question(job_id: str, text: str) -> bool:
             return False
 
         def edit(c):
-            if c["asking"].get("limit"):  # another batch of sessions
-                c["full"]["limit"] = c["attempts"] + c["full"]["batch"]
             c["clarifications"].append({"question": c["asking"]["question"], "answer": text})
             c["asking"] = None
             c["may_write"] = not c.get("full") and (bool(c.get("may_write")) or wants_report(text))
@@ -563,7 +561,7 @@ def _begin(row: dict) -> dict | None:
     elif not full and content["attempts"] > MAX_ATTEMPTS:
         note_event(job_id, "Given up: this job has been restarted too many times.")
     else:
-        note_event(job_id, f"{ai_full.agent(full)}, session {content['attempts']} of up to {full['limit']}."
+        note_event(job_id, f"{ai_full.agent(full)}, session {content['attempts']}."
                    if full else "Started." if content["attempts"] == 1 else "Carrying on.")
         record_run(job_id)
         return content
@@ -708,14 +706,6 @@ def _after_session(job_id: str, run: _Run) -> str:
     if full["stalls"] >= ai_full.MAX_STALLS:
         note_event(job_id, run.error or "Stopped: two sessions in a row got no further.")
         return "failed"
-    left = sum(len(c["left"]) for c in ai_full.coverage(content))
-    where = f"{left} pages still to read" if left else f"the {ai_full.agent(full)}'s part under way"
-    if content["attempts"] >= full["limit"]:
-        change(job_id, lambda c: c.update(asking={"limit": True, "question":
-               f"The limit of {full['limit']} sessions is reached, with {where}. Reply to allow {full['batch']} more "
-               "(anything you write is passed on), or press Stop."}))
-        note_event(job_id, "Waiting for your reply.")
-        return "waiting"
     note_event(job_id, f"Session ended; next, the {ai_full.agent(full)}.")
     return "queued"
 

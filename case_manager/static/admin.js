@@ -112,7 +112,7 @@
       const s = run.stats, over = ["done", "failed", "stopped"].includes(run.state), t = s.tokens;
       const cells = [run.user, when(run.started_at), run.state,
         over ? "\u2014" : s.agent + (s.round ? ", round " + s.round : ""),
-        s.sessions + " of " + s.limit, s.pages_done + " of " + s.pages_total,
+        s.sessions, s.pages_done + " of " + s.pages_total,
         s.findings + " (" + s.upheld + " upheld, " + s.disputed + " disputed)", s.reports,
         lasted((new Date(run.ended_at || Date.now()) - new Date(run.started_at)) / 1000), lasted(s.worked),
         t ? Math.round((t["new"] + t.written + t.cached + t.output) / 1000) + "k" : "\u2014",
