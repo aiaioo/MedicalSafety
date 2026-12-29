@@ -25,8 +25,13 @@
       options.headers = { 'Content-Type': 'application/json' };
     }
     return fetch(url, options).then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (data) {
-        if (!r.ok) throw new Error(data.error || 'The server said ' + r.status);
+      return r.json().catch(function () { return null; }).then(function (data) {
+        if (!r.ok) throw new Error(data && data.error || 'The server said ' + r.status);
+        if (data === null) {  // a page instead of an answer: the request was sent on to the lock or sign-in page
+          throw new Error(r.url.indexOf('/encryption-key') >= 0
+            ? 'The site has restarted and is locked until an administrator enters the encryption key at /encryption-key. Then reload this page.'
+            : 'The server sent a page instead of an answer. Reload this page: you may need to sign in again.');
+        }
         return data;
       });
     });
