@@ -99,11 +99,12 @@ def report_sections(doc) -> list[dict]:
 
 # -- tools ------------------------------------------------------------------------------------------------------------
 
-def _document(user_id: int, content: dict, doc_id) -> dict:
+def _document(user_id: int, content: dict, doc_id, openable: set | None = None) -> dict:
+    """`openable`: the ids the user can open, when the caller looks at many documents."""
     found = next((d for d in content["documents"] if d["id"] == doc_id), None)
     if found is None:
         raise ToolError(f"Document {doc_id!r} is not among the selected ones.")
-    if storage.get_role(user_id, "source", doc_id) is None:
+    if (doc_id not in openable if openable is not None else storage.get_role(user_id, "source", doc_id) is None):
         raise ToolError("The user no longer has access to that document.")
     return found
 
@@ -154,9 +155,10 @@ def list_materials(job_id, user_id, content, args):
     documents = [{"doc_id": d["id"], "title": d["title"], "pages": d["pages"],
                   "pages_read_before": content["read"].get(d["id"], [])} for d in content["documents"]]
     reports = []
+    openable = storage.accessible_ids(user_id, "report")
     for chosen in content["reports"]:
         report = storage.get_report(chosen["id"])
-        if report and storage.get_role(user_id, "report", chosen["id"]):
+        if report and chosen["id"] in openable:
             sections = report_sections(report["doc"])
             reports.append({"report_id": chosen["id"], "name": report["name"], "sections": [
                 {"section": i, "title": s["title"], "chars": len(s["text"])} for i, s in enumerate(sections)
@@ -234,10 +236,11 @@ def search_pages(job_id, user_id, content, args):
     if not terms:
         raise ToolError("Give the words to look for, as a list; a line with any of them is returned.")
     found, unsearchable, total = [], [], 0
+    openable = storage.accessible_ids(user_id, "source")
     for chosen in content["documents"]:
         if args.get("doc_id") not in (None, "", chosen["id"]):
             continue
-        doc = _document(user_id, content, chosen["id"])
+        doc = _document(user_id, content, chosen["id"], openable)
         for number in range(1, doc["pages"] + 1):
             lines = page_text(doc["id"], number).split("\n")
             if lines == [""]:
@@ -687,6 +690,8 @@ def _conclude(job_id: str, user_id: int, content: dict, summary: str) -> None:
 
 
 def submit_answer(job_id, user_id, content, args):
+    if content.get("report"):  # its summary is the answer: don't write over it
+        return _text("A report is already saved, and its summary is the answer. End your turn.")
     answer = str(args.get("answer", "")).strip()
     if not answer:
         raise ToolError("Give the answer.")
@@ -699,6 +704,9 @@ def write_report(job_id, user_id, content, args):
     title, summary, body = (str(args.get(k, "")).strip() for k in ("title", "summary", "body"))
     if content.get("full"):
         return _write_classed(job_id, user_id, content, args, title, body)
+    if content.get("report"):  # asked again, having not heard that the first call saved it
+        return _text(f"The report is already saved, with report_id {content['report']['id']}; nothing more was saved. "
+                     "End your turn.")
     if not (title and summary and body):
         raise ToolError("Give the title, the summary and the body.")
     full = content.get("full")
@@ -730,6 +738,11 @@ def _write_classed(job_id, user_id, content, args, title, body):
         raise ToolError("Give the title, the body, the class (a word or short phrase: the task's, else main, supporting "
                         "or minor) and the ids of the findings it covers.")
     replaces = str(args.get("replaces") or "")
+    same = next((r for r in content["reports_made"] if not r.get("superseded") and r["class"] == cls
+                 and r["findings"] == sorted(set(ids))), None)
+    if not replaces and same:  # asked again, having not heard that the first call saved it
+        return _text(f"A {cls} report of these findings is already saved, with report_id {same['id']}; nothing more was "
+                     "saved. To rewrite it, give that id as replaces.")
     old = next((r for r in content["reports_made"] if r["id"] == replaces and not r.get("superseded")
                 and r["class"] != "index"), None)
     if replaces and old is None:
@@ -911,8 +924,21 @@ _HANDLERS = {f.__name__: f for f in (list_materials, read_pages, view_page, read
                                      page_overview, search_pages, run_python, fetch_page, remember, forget, notebook, black_out)}
 
 
+# Tools that save an answer or a report take turns within a job: a call made again while the first is still saving waits
+# for it, then finds it done.
+_SAVING = {"write_report", "submit_answer"}
+_saving: dict = {}
+
+
 def call(job_id: str, name: str, args: dict) -> tuple[list, bool]:
     """Runs a tool for a job: (content blocks, whether it is an error)."""
+    if name in _SAVING:
+        with _saving.setdefault(job_id, threading.Lock()):
+            return _call(job_id, name, args)
+    return _call(job_id, name, args)
+
+
+def _call(job_id: str, name: str, args: dict) -> tuple[list, bool]:
     row = storage.ai_job_row(job_id)
     if row is None or row["state"] != "running" or name not in _HANDLERS:
         return _text("Not available."), True

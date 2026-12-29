@@ -2557,6 +2557,13 @@ def get_role(user_id: int, kind: str, object_id: str) -> str | None:
     return row["role"] if row else None
 
 
+def can_open_all(user_id: int, kind: str, object_ids) -> bool:
+    """Whether the user has a role on every one of them: one query, where get_role for each takes seconds on a case's
+    worth of documents."""
+    wanted = set(object_ids)
+    return not wanted or wanted <= accessible_ids(user_id, kind)
+
+
 def accessible_ids(user_id: int, kind: str) -> set[str]:
     """Ids of every object of this kind the user has any role on (direct or inherited)."""
     table, column = _ACCESS_TABLES[kind]

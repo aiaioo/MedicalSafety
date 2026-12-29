@@ -176,8 +176,8 @@ def withheld(content: dict) -> str:
     """Why an answer's words may no longer be passed on, or "": the user must still be able to open what it used, with
     nothing blacked out since."""
     documents, reports = content["documents"], content["reports"]
-    if not all(storage.get_role(g.user.id, "source", d["id"]) for d in documents) \
-            or not all(storage.get_role(g.user.id, "report", r["id"]) for r in reports):
+    if not storage.can_open_all(g.user.id, "source", [d["id"] for d in documents]) \
+            or not storage.can_open_all(g.user.id, "report", [r["id"] for r in reports]):
         return "You can no longer open everything this question used."
     if json.loads(json.dumps(_blackouts(documents))) != content.get("blackouts", {}):
         return "What is blacked out in its documents has changed since it was answered."
@@ -202,8 +202,8 @@ def _may_see(row: dict, content: dict) -> bool:
     cause_id = content["scope"]["id"]
     role = storage.get_role(g.user.id, "cause", cause_id)
     return bool(content.get("full") and role) and (role == "owner" or row["user_id"] == _cause_owner(cause_id)) \
-        and all(storage.get_role(g.user.id, "source", d["id"]) for d in content["documents"]) \
-        and all(storage.get_role(g.user.id, "report", r["id"]) for r in content["reports"])
+        and storage.can_open_all(g.user.id, "source", [d["id"] for d in content["documents"]]) \
+        and storage.can_open_all(g.user.id, "report", [r["id"] for r in content["reports"]])
 
 
 def _may_stop(row: dict, content: dict) -> bool:
@@ -319,13 +319,48 @@ def _create():
     model = "opus" if data.get("model") == "opus" else "sonnet"
     agreed = set(data.get("ocr") or [])  # the documents the user said may be sent to the OCR service
     ocr = [d["id"] for d in documents if d["id"] in agreed and _may_ocr(d["id"])]
+    hidden = _blackouts(documents)
+    # a full analysis reads everything and tests its own findings
+    earlier = [] if full else _earlier_findings(cause["id"], documents, reports, hidden)
     with ai_jobs.slot:
         if full:
             _one_at_a_time()
         return jsonify({"id": ai_jobs.create(g.user.id, owner, question, cause, documents, reports,
-                                             "sonnet" if full else model, ocr, _blackouts(documents),
+                                             "sonnet" if full else model, ocr, hidden,
                                              target=_app.report_target(cause["id"]), auto=auto,
-                                             full=_full(data, reports) if full else None)}), 201
+                                             full=_full(data, reports) if full else None, earlier=earlier,
+                                             report_names=[] if full else _report_names(reports))}), 201
+
+
+def _earlier_findings(cause_id: str, documents: list, reports: list, hidden: dict, skip: list = ()) -> list:
+    """The findings of the cause's earlier analyses that a question on this material may be given: of those the page
+    lists for this user, the ones that used nothing outside the material, all of it still open to them and blacked out as
+    it then was. `hidden`: what is blacked out now on `documents`. `skip`: questions whose findings are given already."""
+    chosen, chosen_reports = {d["id"] for d in documents}, {r["id"] for r in reports}
+    now = {doc_id: hidden.get(doc_id, {}) for doc_id in chosen}
+    found = []
+    for row, content in visible_jobs(cause_id):
+        if row["state"] != "done" or not content.get("findings") or content["question"] in skip:
+            continue
+        # papers Claude saved itself are not case material anyone ticks, but must still be open to the user
+        used = {d["id"] for d in content["documents"]}
+        if not used - set(content.get("papers", [])) <= chosen \
+                or not {r["id"] for r in content["reports"]} <= chosen_reports:
+            continue
+        if not storage.can_open_all(g.user.id, "source", used):
+            continue
+        for doc_id in used - set(now):
+            now[doc_id] = _app.blackouts(doc_id)
+        # compared as they come back from the job's file
+        if any(json.loads(json.dumps(now[i])) != content.get("blackouts", {}).get(i, {}) for i in used):
+            continue
+        found += content["findings"]
+    return found
+
+
+def _report_names(reports: list) -> list:
+    names = {r["id"]: r["name"] for r in storage.list_reports(g.user.id)}
+    return [{"id": r["id"], "name": names[r["id"]]} for r in reports if r["id"] in names]
 
 
 def _blackouts(documents: list) -> dict:
@@ -352,16 +387,19 @@ def _follow(job_id: str, question: str):
         raise Refused("Only an answered question can be followed up.", 409)
     _cause(content["scope"]["id"])  # a page left open may be of a workspace the user has since left
     documents, reports = content["documents"], content["reports"]
-    if not all(storage.get_role(g.user.id, "source", d["id"]) for d in documents) \
-            or not all(storage.get_role(g.user.id, "report", r["id"]) for r in reports):
+    if not storage.can_open_all(g.user.id, "source", [d["id"] for d in documents]) \
+            or not storage.can_open_all(g.user.id, "report", [r["id"] for r in reports]):
         raise Refused("You can no longer open everything this question used. Ask it as a new question.", 409)
     blackouts = _blackouts(documents)
     # compared as they come back from the job's file
     if json.loads(json.dumps(blackouts)) != content.get("blackouts", {}):
         raise Refused("What is blacked out in these documents has changed. Ask it as a new question.", 409)
+    history = content.get("history", []) + [ai_jobs.exchange(content)]
+    earlier = _earlier_findings(content["scope"]["id"], documents, reports, blackouts,
+                                skip=[h["question"] for h in history if h.get("findings")])
     new_id = ai_jobs.create(g.user.id, row["storage_owner"], question, content["scope"], documents, reports,
                             content["model"], [], blackouts,
-                            content.get("history", []) + [ai_jobs.exchange(content)], content["notes"],
+                            history, content["notes"], earlier=earlier, report_names=_report_names(reports),
                             target=_app.report_target(content["scope"]["id"]),
                             thread=content.get("thread") or (None if content.get("history") else row["id"]),
                             auto=content.get("auto", False))

@@ -48,21 +48,32 @@ def _plain(value):  # as it comes back from the file
     return json.loads(json.dumps(value))
 
 
-def _may_see(user_id: int, entry: dict, now: dict) -> bool:
-    for doc_id, hidden in entry["documents"].items():
-        if doc_id not in now:
-            now[doc_id] = _plain(blackouts(doc_id)) if storage.get_role(user_id, "source", doc_id) else None
-        if now[doc_id] is None or now[doc_id] != hidden:
-            return False
-    return all(storage.get_role(user_id, "report", r) for r in entry["reports"])
+def _checker(user_id: int):
+    """Tells whether this user may see an entry. What they can open is asked for once, not for each entry's every
+    document and report: with a case's worth of each that took half a minute."""
+    documents = storage.accessible_ids(user_id, "source")
+    reports = storage.accessible_ids(user_id, "report")
+    now: dict = {}
+
+    def may_see(entry: dict) -> bool:
+        for doc_id, hidden in entry["documents"].items():
+            if doc_id not in now:
+                now[doc_id] = _plain(blackouts(doc_id)) if doc_id in documents else None
+            if now[doc_id] is None or now[doc_id] != hidden:
+                return False
+        return reports.issuperset(entry["reports"])
+    return may_see
 
 
 def visible(cause_id: str, user_id: int) -> list:
     """The entries this user may see, oldest first; none unless they can still open the cause."""
     if not storage.get_role(user_id, "cause", cause_id):
         return []
-    now: dict = {}
-    return [e for e in _load(_key(cause_id, user_id)) if _may_see(user_id, e, now)]
+    entries = _load(_key(cause_id, user_id))
+    if not entries:
+        return []
+    may_see = _checker(user_id)
+    return [e for e in entries if may_see(e)]
 
 
 def remember(content: dict, user_id: int, agent: str, text: str, entry_id: str = "") -> str:
@@ -78,7 +89,8 @@ def remember(content: dict, user_id: int, agent: str, text: str, entry_id: str =
         key = _key(cause_id, user_id)
         entries = _load(key)
         if entry_id:
-            entry = next((e for e in entries if e["id"] == entry_id and _may_see(user_id, e, {})), None)
+            may_see = _checker(user_id)
+            entry = next((e for e in entries if e["id"] == entry_id and may_see(e)), None)
             if entry is None:
                 raise Refused("There is no such entry.")
             # the new wording may draw on both what the old one did and what this question has
@@ -100,7 +112,8 @@ def forget(cause_id: str, user_id: int, entry_id: str) -> None:
     with _lock:
         key = _key(cause_id, user_id)
         entries = _load(key)
-        keep = [e for e in entries if not (e["id"] == entry_id and _may_see(user_id, e, {}))]
+        may_see = _checker(user_id)
+        keep = [e for e in entries if not (e["id"] == entry_id and may_see(e))]
         if len(keep) == len(entries):
             raise Refused("There is no such entry.")
         _save(key, keep)

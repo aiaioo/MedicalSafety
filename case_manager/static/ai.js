@@ -145,14 +145,19 @@
   }
 
   // What Claude remembers of the chosen cause, so that it can be read and put right.
+  // Fetched only when the panel is opened, never with the progress of a question: checking what may be shown is work.
+  var memoryOf = null, memoryAgain = false;  // the cause being fetched, and whether it was asked for again meanwhile
+
   function loadMemory() {
     var cause = $('cause').value;
     if (!cause) return;
+    if (memoryOf === cause) { memoryAgain = true; return; }  // one at a time: they would pile up
+    memoryOf = cause;
+    memoryAgain = false;
     call('/ai/api/memory?cause=' + encodeURIComponent(cause)).then(function (data) {
       if (cause !== $('cause').value) return;
-      $('memory').hidden = !data.entries.length;
       $('memoryTitle').textContent = 'Claude’s memory of this cause (' + data.entries.length + ')';
-      $('memoryList').textContent = '';
+      $('memoryList').textContent = data.entries.length ? '' : 'Nothing remembered yet.';
       data.entries.forEach(function (e) {
         $('memoryList').appendChild(el('div', { 'class': 'ai-memory' }, [
           el('div', {}, [el('div', { text: e.text }),
@@ -162,14 +167,21 @@
               .then(loadMemory).catch(function (error) { problem(error.message); });
           } })]));
       });
-    }).catch(function (e) { problem(e.message); });
+    }).catch(function (e) { problem(e.message); })
+      .then(function () {
+        if (memoryOf !== cause) return;
+        memoryOf = null;
+        if (memoryAgain) loadMemory();
+      });
   }
 
   function loadMaterials() {
     var cause = $('cause').value;
     if (!cause) return;
-    $('memory').hidden = true;
-    loadMemory();
+    $('memory').hidden = false;
+    $('memory').open = false;
+    $('memoryTitle').textContent = 'Claude’s memory of this cause';
+    $('memoryList').textContent = 'Loading…';
     materials = { documents: [], reports: [] };
     showMaterials();
     call('/ai/api/materials?cause=' + encodeURIComponent(cause)).then(function (data) {
@@ -846,13 +858,14 @@
       if (cause !== $('cause').value) return;
       showJobs(data.jobs);
       showUsage(data.usage, data.ceiling);
-      loadMemory();
       showRunning(data.analysis);
       var busy = data.jobs.some(function (j) { return ['queued', 'running', 'paused'].indexOf(j.state) >= 0; });
       // someone else's analysis is looked at now and then, so that the button comes back when it ends
       if (busy || data.analysis) timer = setTimeout(refresh, busy ? 3000 : 30000);
     }).catch(function (e) { problem(e.message); });
   }
+
+  $('memory').addEventListener('toggle', function () { if ($('memory').open) loadMemory(); });
 
   window.AiHooks = { refresh: refresh };  // the voice assistant's, when it has started something
 

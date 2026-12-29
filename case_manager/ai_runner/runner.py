@@ -34,6 +34,9 @@ CLAUDE = os.environ.get("CASE_AI_CLAUDE", "/opt/case-ai/claude")
 WORK = os.environ.get("CASE_AI_WORK", "/var/lib/case-ai/work")
 CLIENT_USER = os.environ.get("CASE_AI_CLIENT_USER", "case-manager")  # whose connections are answered
 MAX_SECONDS = 45 * 60
+# How long one call of a case tool may take. Without this Claude Code gives up after 60 seconds, though the app carries
+# on, and calls again: that saved the same report three times.
+TOOL_TIMEOUT_MS = 10 * 60 * 1000
 MCP_URL_RE = re.compile(r"^http://127\.0\.0\.1:\d+/[A-Za-z0-9/_-]+$")
 
 MAX_AGENTS = 3  # kept running at once; the one least lately used is ended to make room
@@ -64,7 +67,8 @@ def _prepare(job: dict) -> tuple[str, str]:
     fd, config = tempfile.mkstemp(prefix="mcp-", suffix=".json", dir=folder)  # a file, so `ps` doesn't show the token
     with os.fdopen(fd, "w") as f:
         json.dump({"mcpServers": {"case": {"type": "http", "url": job["mcp_url"],
-                                           "headers": {"Authorization": "Bearer " + job["mcp_token"]}}}}, f)
+                                           "headers": {"Authorization": "Bearer " + job["mcp_token"]},
+                                           "timeout": TOOL_TIMEOUT_MS}}}, f)
     return folder, config
 
 
