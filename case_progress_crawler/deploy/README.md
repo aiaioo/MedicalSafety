@@ -16,8 +16,8 @@ what the case manager's `deploy/README.md` ("Case tracker") already asks for.
   below, are on an attached volume: see "The extra volume" in the case manager's `deploy/README.md`.
 - **Order files:** each distinct order PDF or HTML page is kept once, in `case_details/store/`, and the `case_orders`
   table says which file each case's orders are. The files are named by their content, so without that table nothing says
-  which case a file belongs to. Each deploy backs up the database to `/var/backups/case-manager/case_progress/` (the
-  newest 5 are kept; restore one with `pg_restore`). A backup is as old as the last deploy:
+  which case a file belongs to. A full deploy backs up the database, if the tracker's code has changed since the last one, to `/var/backups/case-manager/case_progress/` (the
+  newest 5 are kept; restore one with `pg_restore`). A backup is as old as the last deploy that made one:
   orders the crawl saved since then are not in it. The deploy moves files saved the old way
   (`case_details/consumer/<case>/orders/`) into the store but keeps the old ones; once the deployed tracker shows
   its orders, delete them to free the space (not while a crawl is running):

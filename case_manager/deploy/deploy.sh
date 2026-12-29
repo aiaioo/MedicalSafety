@@ -18,8 +18,8 @@
 #      only: its data (pdfs/, case_details/, ...) is the droplet's own.
 #   3. Runs deploy/remote-deploy.sh on the droplet: installs Python deps,
 #      backs up the database and applies any new migrations, creates the case
-#      tracker's tables and backs up its database too, restarts the service and
-#      checks that it answers. The
+#      tracker's tables, backs up its database too if the tracker's code has
+#      changed, restarts the service and checks that it answers. The
 #      encryption key is never part of a deploy: it lives only in the running
 #      server's memory, so after every restart an administrator has to enter
 #      it at /encryption-key.
@@ -90,6 +90,14 @@ if [ "$CRAWLER_ONLY" = 0 ]; then
   git archive HEAD . | tar -x -C "$STAGE"
   cp -R static/dist "$STAGE/static/dist"
 
+  # The tracker's database takes minutes to back up: only when its code has changed since the last full deploy, or
+  # when that commit can't be told.
+  web=$(ssh "$HOST" "sudo cat $WEB_COMMIT_FILE 2>/dev/null || true")
+  BACKUP_TRACKER=1
+  if [ -n "$web" ] && git diff --quiet "$web" HEAD -- ../case_progress_crawler ':(exclude,top)*.md' 2>/dev/null; then
+    BACKUP_TRACKER=0
+  fi
+
   # until this deploy has restarted the web app, what it runs is unknown
   ssh "$HOST" "sudo rm -f $WEB_COMMIT_FILE"
 
@@ -111,4 +119,4 @@ rsync -rlptz --delete --no-o --no-g \
   --rsync-path="sudo rsync" -e ssh "$CRAWLER_STAGE"/ "$HOST:$CRAWLER_DIR/"
 
 echo "==> Running remote steps"
-ssh "$HOST" "sudo env APP_DIR=$APP_DIR CRAWLER_DIR=$CRAWLER_DIR CRAWLER_ONLY=$CRAWLER_ONLY WEB_COMMIT_FILE=$WEB_COMMIT_FILE COMMIT=$(git rev-parse HEAD) bash $APP_DIR/deploy/remote-deploy.sh"
+ssh "$HOST" "sudo env APP_DIR=$APP_DIR CRAWLER_DIR=$CRAWLER_DIR CRAWLER_ONLY=$CRAWLER_ONLY BACKUP_TRACKER=${BACKUP_TRACKER:-1} WEB_COMMIT_FILE=$WEB_COMMIT_FILE COMMIT=$(git rev-parse HEAD) bash $APP_DIR/deploy/remote-deploy.sh"
