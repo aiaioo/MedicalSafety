@@ -524,6 +524,16 @@
       'Do not count an allegation as disproven merely because it has not been proved: list those separately. Do not ' +
       'rely on a protocol you have not been able to check; say that it needs checking. Cite the page for what you rely on.\n\n' +
       'Update the allegations with the evidence for and against, linking the reports.',
+    advisor: 'Can you write a report listing the key findings of negligence to run by an expert doctor (this can include ' +
+      'questions about any failures, errors, omissions and abuse).  Just be very concise.  List the key findings to discuss, ' +
+      'the evidence that supports the finding, any protocols or papers that have positions that were deviated from.  Just a ' +
+      'list of all of these in order from the most convincing findings to the least to run by a doctor for confirmation.',
+    affidavit: 'Can you write a report beginning with the introductory text of the affidavit, then the witness statements ' +
+      'themselves listing the key findings of negligence as affidavit statements (this can include statements about any ' +
+      'failures, errors, omissions and abuse, in descending order of causal importance).  Just be very concise.  State the ' +
+      'key matters of negligence, the evidence that supports the finding, any protocols or papers that have positions that ' +
+      'were deviated from.  Just a list of all of these statements in order from the most convincing findings to the ' +
+      'least.  Don\u2019t forget to add a verifying affidavit template at the end.',
     blackout: 'Black out the personal information in the selected documents: whatever identifies the patient, any of their ' +
       'relatives, and anyone attending or signing for them (names, addresses, phone numbers, email addresses, identity, ' +
       'hospital, registration, insurance and bill numbers, dates of birth, signatures, photographs and barcodes). Leave ' +
