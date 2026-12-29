@@ -132,12 +132,13 @@ def _session_room(content: dict) -> int:
     """How many more pages this session may open (a full analysis only; others aren't limited)."""
     if not content.get("full"):
         return PAGES_PER_READ
-    room = ai_full.PAGES_PER_SESSION - content["full"]["session_pages"]
-    if room <= 0:
+    full = content["full"]
+    # a few pages are always allowed, so that a session which starts out large still gets somewhere
+    if full.get("context", 0) >= ai_full.context_limit(full) and full["session_pages"] >= PAGES_PER_READ:
         raise ToolError("This session has done its share of the reading, as planned: record what you have, " + (
             "then end your turn. You will be started again for the rest." if ai_full.outstanding(content)
             else "then call finish_phase now."))
-    return room
+    return PAGES_PER_READ
 
 
 def _opened(job_id: str, doc_id: str, numbers: list) -> None:

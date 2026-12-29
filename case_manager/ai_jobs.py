@@ -450,11 +450,17 @@ class _Run:
         self.finished = False
         self.fatal = False  # not to be tried again
         self.cost = 0.0  # of the running Claude Code so far: it reports a total, not each turn's
+        self.context = 0  # tokens in the agent's context at its latest step
+        self.model = ""
 
     def take(self, job_id: str, event: dict) -> bool:
         """Records `event`. False if the run should be cut off."""
         kind = event.get("type")
-        if kind == "system" and event.get("subtype") == "init":
+        if kind == "system" and event.get("subtype") == "compact_boundary":
+            change(job_id, lambda c: c.get("full") and c["full"].update(condensed=c["full"].get("condensed", 0) + 1))
+            note_event(job_id, "Claude Code condensed its context.")
+        elif kind == "system" and event.get("subtype") == "init":
+            self.model = event.get("model", "")
             strangers = [t for t in event.get("tools", []) if not t.startswith("mcp__case__") and t != "WebSearch"]
             if strangers:  # fail closed: nothing but the case tools may be there
                 self.error = "Claude Code offered tools it shouldn't have (" + ", ".join(strangers[:5]) + ")."
@@ -463,6 +469,7 @@ class _Run:
         elif kind == "rate_limit_event":
             return self._limits(event.get("rate_limit_info") or {})
         elif kind == "assistant":
+            self._size(job_id, event)
             for block in (event.get("message") or {}).get("content") or []:
                 if block.get("type") == "text" and block.get("text", "").strip():
                     self.text = block["text"].strip()
@@ -475,8 +482,11 @@ class _Run:
             total = event.get("total_cost_usd") or 0
             cost, self.cost = max(total - self.cost, 0), total
             used = event.get("usage") or {}
+            window = ((event.get("modelUsage") or {}).get(self.model) or {}).get("contextWindow")
 
             def count(c):
+                if window and c.get("full"):
+                    c["full"]["window"] = window
                 c["cost"] = round(c["cost"] + cost, 4)
                 tokens = c.setdefault("tokens", {})
                 for key, name in (("new", "input_tokens"), ("written", "cache_creation_input_tokens"),
@@ -497,6 +507,21 @@ class _Run:
         elif kind == "runner_busy":
             self.resume_at = datetime.now(timezone.utc) + timedelta(minutes=1)
         return True
+
+    def _size(self, job_id: str, event: dict) -> None:
+        """Notes how large the context was at this step: what was sent, and what came back."""
+        used = (event.get("message") or {}).get("usage") or {}
+        size = sum(used.get(name) or 0 for name in (
+            "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"))
+        if not size or size == self.context or event.get("parent_tool_use_id"):  # not a side call's
+            return
+        self.context = size
+
+        def note(c):
+            if full := c.get("full"):
+                full.update(context=size, session_context=max(full.get("session_context", 0), size),
+                            context_peak=max(full.get("context_peak", 0), size))
+        change(job_id, note)
 
     def _limits(self, info: dict) -> bool:
         windows = dict(info.get("unifiedWindows") or {})
@@ -528,7 +553,7 @@ def _begin(row: dict) -> dict | None:
         c["attempts"] += 1
         if c.get("full"):
             ai_full.start_session(c["full"])
-            c["full"].update(opened=[], session_pages=0, ended=False, began=time.time())
+            c["full"].update(opened=[], session_pages=0, ended=False, began=time.time(), context=0, session_context=0)
             c["full"].update(who=ai_full.agent(c["full"]), who_round=c["full"]["round"])
             c["model"] = ai_full.MODELS[c["full"]["phase"]]
     content = change(job_id, begin)
@@ -548,7 +573,7 @@ def _begin(row: dict) -> dict | None:
 
 
 def _request(row: dict, content: dict, token: str, seen: dict) -> dict:
-    """What the runner is sent. `seen`: {agent: (page records it has had, pages it has opened)}, of those running."""
+    """What the runner is sent. `seen`: {agent: (page records it has had, the size of its context)}, of those running."""
     full = content.get("full")
     system = SYSTEM + (ai_full.system_for(full) if full else "") \
         + (SYSTEM_REPORT if content.get("may_write") else "") \
@@ -561,7 +586,7 @@ def _request(row: dict, content: dict, token: str, seen: dict) -> dict:
     if full and KEEP_AGENTS:
         agent = ai_full.agent(full)
         had = seen.get(agent)
-        request.update(keep=True, agent=agent, restart=bool(had) and had[1] >= ai_full.RECYCLE_PAGES,
+        request.update(keep=True, agent=agent, restart=bool(had) and had[1] >= ai_full.context_limit(full),
                        resume_prompt=ai_full.resume_prompt(content, had[0]) + memory if had else request["prompt"])
     return request
 
@@ -608,7 +633,7 @@ def _run(row: dict) -> None:
                     # this session is over; the next follows on the same connection unless something else is due
                     agent, now_ = request["agent"], storage.ai_job_content(storage.ai_job_row(job_id))
                     costs[agent] = run.cost
-                    seen[agent] = (len(now_["notes"]), seen.get(agent, (0, 0))[1] + now_["full"]["session_pages"])
+                    seen[agent] = (len(now_["notes"]), now_["full"].get("context", 0))
                     _finish(job_id, run)
                     finished = True
                     after = storage.ai_job_row(job_id)

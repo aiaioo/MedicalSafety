@@ -409,8 +409,10 @@
     var used = t ? el('div', { 'class': 'ai-part ai-muted', text: 'Tokens so far: ' + [['read for the first time', t['new'] + t.written],
       ['re-read from cache', t.cached], ['written by Claude', t.output]].map(function (p) {
         return Math.round(p[1] / 1000) + 'k ' + p[0]; }).join(', ') }) : null;
+    var size = f.context ? el('div', { 'class': 'ai-part ai-muted', text: 'Context: ' + Math.round(f.context.now / 1000) +
+      'k tokens, ' + Math.round(100 * f.context.now / f.context.window) + '% of the window' }) : null;
     return [f.run ? runSummary(f.run) : null, f.reports.length ? reportList(f.reports) : null, findings, talk, book,
-            coverage, used].filter(Boolean);
+            coverage, used, size].filter(Boolean);
   }
 
   function when(iso) {

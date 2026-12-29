@@ -14,7 +14,11 @@ from __future__ import annotations
 
 import math
 
-PAGES_PER_SESSION = 120  # after which another session carries on, so that no session's context grows too large
+PAGES_PER_SESSION = 120  # roughly, for estimates only: a session is ended by the size of its context, not by pages
+CONTEXT_WINDOW = 1_000_000  # tokens, as Claude Code reports for both models used; replaced by what it last reported
+# At this share of the window a session reads no more, and an agent being kept is replaced by a fresh one: well before
+# Claude Code would condense the context, losing detail not yet recorded.
+CONTEXT_SHARE = 0.7
 MAX_SESSIONS = 100
 USUAL_ROUNDS = 3  # only for estimating sessions and time: the rounds themselves are not limited
 MAX_FINDINGS = 150
@@ -112,7 +116,10 @@ is right when there is nothing left worth asking.
 SYSTEM["worker"] = SYSTEM["read"] + "\n\nLater turns may ask you to answer instead:\n" + SYSTEM["answer"][len(_COMMON):]
 AGENT_TOOLS = {"Worker": TOOLS["read"] | TOOLS["answer"], "Questioner": TOOLS["question"], "Checker": TOOLS["check"],
                "Reviewer": TOOLS["check"] | TOOLS["question"], "Reporter": TOOLS["report"]}
-RECYCLE_PAGES = 120  # a kept agent is replaced once it has opened this many pages, before its context gets too long
+
+
+def context_limit(full: dict) -> int:
+    return int(full.get("window", CONTEXT_WINDOW) * CONTEXT_SHARE)
 
 
 def agent(full: dict) -> str:
@@ -334,7 +341,8 @@ def log_session(content: dict, seconds: float, limit_pause: bool, error: bool, a
     for key, happened in (("limit_pauses", limit_pause), ("errors", error), ("asked_user", asked)):
         full[key] = full.get(key, 0) + happened
     entry = {"agent": who, "round": full.get("who_round", full["round"]), "seconds": round(seconds),
-             "pages": sum(c["done"] for c in coverage(content)), "findings": len(content["findings"])}
+             "pages": sum(c["done"] for c in coverage(content)), "findings": len(content["findings"]),
+             "context": full.get("session_context", 0)}
     full["log"] = (full.get("log", []) + [entry])[-LOG_SESSIONS:]
 
 
@@ -363,7 +371,9 @@ def stats(content: dict) -> dict:
             "disputed": len(challenged(content)), "unchecked": len(unchecked(content)),
             "questions": len(content["questions"]),
             "reports": sum(r["class"] != "index" and not r.get("superseded") for r in content["reports_made"]),
-            "tokens": content.get("tokens"),
+            "tokens": content.get("tokens"), "window": full.get("window", CONTEXT_WINDOW),
+            "context": full.get("context", 0), "context_peak": full.get("context_peak", 0),
+            "condensed": full.get("condensed", 0),
             "statuses": {s: sum(f["status"] == s for f in findings) for s in STATUSES},
             "rounds": _rounds(content), "by_agent": full.get("by_agent", {}), "log": full.get("log", []),
             **{key: full.get(key, 0) for key in ("limit_pauses", "errors", "asked_user", "rewrites")},

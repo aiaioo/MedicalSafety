@@ -363,7 +363,9 @@ def _full_summary(content: dict) -> dict:
             "reports": [{"id": r["id"], "name": r["name"] + (" (out of date)" if r.get("flagged") else "")}
                         for r in content["reports_made"]],
             "can_wrap_up": ai_full.can_wrap_up(content),
-            "team": content["team"], "tokens": content.get("tokens"), "notebook": content.get("notebook", [])}
+            "team": content["team"], "tokens": content.get("tokens"), "notebook": content.get("notebook", []),
+            "context": {"now": full["context"], "window": full.get("window", ai_full.CONTEXT_WINDOW)}
+            if full.get("context") else None}
 
 
 def _summary(row: dict, content: dict) -> dict:

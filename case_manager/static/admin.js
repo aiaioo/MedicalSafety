@@ -78,6 +78,8 @@
       "Reports: " + s.reports + " current, " + s.rewrites + " rewrites, " + s.out_of_date + " out of date",
       "Research: " + s.literature_searches + " literature searches, " + s.web_searches + " web searches, " + s.web_pages +
         " web pages read, " + s.papers + " papers saved",
+      s.window ? "Context: at most " + thousands(s.context_peak) + " tokens of " + thousands(s.window) + "; condensed " +
+                 s.condensed + " times" : null,
       "Interruptions: " + s.limit_pauses + " usage-limit pauses, " + s.errors + " session errors, " + s.asked_user +
         " times it asked the user",
       t ? "Tokens: " + thousands(t["new"] + t.written) + " read fresh, " + thousands(t.cached) + " re-read from cache, " +
@@ -90,7 +92,8 @@
                              r.upheld + " upheld, " + r.challenged + " challenged"),
       "", "Sessions (pages read and findings are the totals when each ended):",
       ...s.log.map((e, i) => "  " + (i + 1) + ". " + e.agent + (e.round ? ", round " + e.round : "") + ": " +
-                             lasted(e.seconds) + ", " + e.pages + " pages, " + e.findings + " findings")];
+                             lasted(e.seconds) + ", " + e.pages + " pages, " + e.findings + " findings" +
+                             (e.context ? ", context " + thousands(e.context) : ""))];
     return lines.filter((l) => l !== null).join("\n");
   }
   async function loadRuns() {
