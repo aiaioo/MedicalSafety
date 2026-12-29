@@ -7721,6 +7721,8 @@ class AiHelpers:
 class VoiceHelpers:
     """What voice.py needs from here."""
     in_workspace = staticmethod(in_viewed_account)
+    viewing_owner_id = staticmethod(viewing_owner_id)
+    workspace_name = staticmethod(lambda: next((a["label"] for a in collaborator_accounts() if a["id"] == viewing_owner_id()), ""))
     workspace_causes = staticmethod(AiHelpers.workspace_causes)
     normalize_type = staticmethod(normalize_type)
     page_count = staticmethod(AiHelpers.page_count)

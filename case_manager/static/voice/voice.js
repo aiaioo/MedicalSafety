@@ -143,7 +143,7 @@
 
   async function server(name, args) {
     const res = await fetch(`/api/voice/tool/${name}`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(args || {}),
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...(args || {}), _screen: screen() }),
     });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(body.error || `Request failed (${res.status}).`);
@@ -163,6 +163,20 @@
     if (url.pathname === "/allegations") found.allegation_id = selected("allegation");
     if (url.pathname === "/cases") found.case_id = selected("case");
     if (url.pathname === "/case-details") found.case_id = url.searchParams.get("case");
+    return found;
+  }
+
+  // What is on the screen, for the server to say where the user is.
+  function screen() {
+    const win = view();
+    const { page_title, ...found } = currentPage();
+    if (found.report_id) {
+      const headings = [...win.document.querySelectorAll(".ProseMirror > :is(h1,h2,h3,h4,h5,h6)")];
+      const above = headings.filter((h) => h.getBoundingClientRect().top < win.innerHeight / 3);
+      const heading = above[above.length - 1] || headings[0];
+      if (heading) found.heading = heading.textContent.slice(0, 200);
+    }
+    if (found.path === "/ai/") found.ai_cause = win.document.getElementById("cause")?.value || "";
     return found;
   }
 
@@ -414,6 +428,16 @@
     }).catch(() => {});
   }
 
+  // When the user has moved to another cause, what is said from then on is kept under that one.
+  function followCause(where) {
+    if (!where.cause_id || !state.talk || where.cause_id === state.talk.cause) return;
+    const id = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    state.talk = { conversation: id, cause: where.cause_id, begun: false };
+    state.documents.clear();
+    state.reports.clear();
+    sessionStorage.setItem(talkKey(), JSON.stringify(state.talk));
+  }
+
   // What was read in this conversation, so that it can be held back if it is blacked out later.
   function noteRead(args, response) {
     const text = JSON.stringify([args, response]);
@@ -475,7 +499,7 @@
     tool("read_ai_answer", "An AI answer or analysis: its text, findings, sources (document and page) and reports written.", {
       job_id: str("From list_ai_answers or search."), part: int("For a long one, which part, from 1."),
     }, ["job_id"]),
-    tool("current_page", "What the user is looking at now."),
+    tool("where_am_i", "Where the user is now: the workspace and cause they have selected, the page, what is open or selected on it, and the reports and documents of that cause. Call it before answering."),
     tool("open_allegation", "Shows an allegation on the screen, and one of its items if given. Call it whenever the user asks to be shown an allegation or its evidence.", {
       allegation_id: str("The allegation's id."), item_id: str("An item_id from read_allegation."),
     }, ["allegation_id"]),
@@ -513,7 +537,7 @@
   const SHOWN_BY = { list_annotations: "open_annotation",  read_allegation: "open_allegation", read_case: "open_case", read_ai_answer: "open_ai_answer", read_report: "open_report" };
 
   const LOCAL = {
-    current_page: currentPage, open_report: openReport, open_document: openDocument, scroll: scrollView,
+    open_report: openReport, open_document: openDocument, scroll: scrollView,
     open_allegation: openAllegation, open_case: openCase, open_ai_answer: openAiAnswer,
     open_annotation: openAnnotation, prepare_analysis: prepareAnalysis, start_analysis: startAnalysis,
   };
@@ -523,7 +547,10 @@
 The user has causes (matters), each with documents (medical records, bills, orders and the like), reports (analyses written by people or by AI), allegations (with what must be proven and the evidence for and against), court cases (with their hearings) and questions put to the AI page (with its answers and findings). You help them find, understand and see what is in them.
 
 - Answer only from what the tools return. Never make up a finding, a page number or a quotation. If you haven't read it, read it first; if you can't find it, say so.
-- Use library to learn what there is. Ids are for the tools: never read them aloud; use names.
+- Before you answer anything, call where_am_i, every time: the user moves between pages and changes the selected cause and workspace while talking, so what you knew before is stale.
+- "This", "these", "here", "the report" and the like mean what where_am_i shows now: the open report or document, else the selected allegation or case, else what the page lists for the selected cause. Never answer them about something else, or from earlier talk.
+- Keep to the selected cause and workspace. Look in other causes only if the user asks you to.
+- Ids are for the tools: never read them aloud; use names.
 - To find a medical matter, search with several words for it, then read around the matches before summing up. For an explanation of a report, look at its outline and read its sections.
 - When the user asks to see or show something, or where something comes from, you must call the open tool for it in the same turn, as well as answering: don't just describe it or offer to. Open it like this: a report at the section, a document at the page with a short exact quote to highlight, an allegation at the item, a case at the hearing, an AI answer at the finding. Reports mark their sources as [reference: document X page N].
 - The users are preparing legal matters and are not asking about their own health: add no medical-advice disclaimer.
@@ -606,7 +633,7 @@ The user has causes (matters), each with documents (medical records, bills, orde
     try { state.talk = JSON.parse(sessionStorage.getItem(talkKey())); } catch (e) { state.talk = null; }
     if (!resume || !state.talk) { // a conversation beginning afresh, told what went before
       try {
-        const made = await post("/api/voice/conversation", {});
+        const made = await post("/api/voice/conversation", { screen: screen() });
         state.talk = { conversation: made.conversation, cause: made.cause, begun: false };
         recap = made.recap;
         sessionStorage.setItem(talkKey(), JSON.stringify(state.talk));
@@ -709,7 +736,9 @@ The user has causes (matters), each with documents (medical records, bills, orde
       try {
         const run = LOCAL[call.name] || ((args) => server(call.name, args));
         response = await run(call.args || {});
-        noteRead(call.args, response);
+        const { where_the_user_is, ...read } = response;
+        noteRead(call.args, read);
+        followCause(where_the_user_is || response);
         if (/^open_/.test(call.name)) {
           const here = view().location;
           const name = (view().document.getElementById("titleInput")?.value || "").trim();

@@ -105,24 +105,114 @@ def _material() -> tuple[list, list]:
     return reports, documents
 
 
-def _of_cause(items: list, cause_id: str) -> list:
-    cases = set(storage.list_case_ids_by_cause(cause_id))
-    return [i for i in items if cause_id in i["cause_ids"] or cases & set(i["case_ids"])]
+def _screen() -> dict:
+    """What the page said is on the user's screen (see screen() in voice.js): only ids and small numbers are taken."""
+    found = g.get("voice_screen")
+    return found if isinstance(found, dict) else {}
+
+
+def _selected() -> tuple[dict, str | None]:
+    """({id: title} of the workspace's causes, the one selected): on the AI page, the one chosen there; elsewhere, the
+    title bar's."""
+    causes, current = _app.workspace_causes()
+    titles = {c["id"]: c["title"] or "Untitled cause" for c in causes}
+    chosen = _screen().get("ai_cause")
+    if chosen in titles:
+        current = chosen
+    return titles, current if current in titles else None
+
+
+def _in_scope(all_causes: bool = False) -> tuple[list, list]:
+    """The reports and documents looked in: the selected cause's, in the selected workspace."""
+    reports, documents = _material()
+    titles, current = _selected()
+    chosen = [current] if current and not all_causes else list(titles)
+    if not current and (all_causes or _app.viewing_owner_id() is not None):
+        return reports, documents  # nothing selected to narrow to
+    cases = {case for cause in chosen for case in storage.list_case_ids_by_cause(cause)}
+
+    def of_chosen(item):
+        return bool(set(item["cause_ids"]) & set(chosen) or set(item["case_ids"]) & cases)
+
+    return [r for r in reports if of_chosen(r)], [d for d in documents if of_chosen(d)]
 
 
 def library(args: dict) -> dict:
-    causes, current = _app.workspace_causes()
-    titles = {c["id"]: c["title"] or "Untitled cause" for c in causes}
-    reports, documents = _material()
+    titles, current = _selected()
+    everywhere = bool(args.get("all_causes"))
+    reports, documents = _in_scope(everywhere)
 
     def named(item, name):
-        return {"id": item["id"], "name": name or "Untitled",
-                "causes": [titles[c] for c in item["cause_ids"] if c in titles]}
+        found = {"id": item["id"], "name": name or "Untitled"}
+        if everywhere:
+            found["causes"] = [titles[c] for c in item["cause_ids"] if c in titles]
+        return found
 
-    return {"current_cause": titles.get(current), "causes": list(titles.values()),
+    return {"listing": "every cause in the selected workspace" if everywhere else "the selected cause only",
+            "selected_cause": titles.get(current), "other_causes": [t for c, t in titles.items() if c != current],
             "reports": [named(r, r["name"]) for r in reports][:200],
             "documents": [{**named(d, d["title"] or d["id"]), "description": d["description"][:200],
                            "kind": _app.normalize_type(d["type"])} for d in documents][:200]}
+
+
+# -- where the user is -------------------------------------------------------------------------------------------------
+
+PAGES = {"/": "the home page", "/reports": "the main reports page, which lists reports",
+         "/annotations": "the main documents page, which lists documents", "/allegations": "the allegations page",
+         "/cases": "the court cases page", "/case-details": "a court case's details page", "/ai/": "the AI page"}
+
+
+def _where(full: bool) -> dict:
+    """Where the user is: with `full`, everything; otherwise the few words that go along with every tool's answer."""
+    screen = _screen()
+    path = str(screen.get("path", ""))
+    titles, current = _selected()
+    owner = _app.viewing_owner_id()
+    found = {"workspace": "the user's own" if owner is None else f"{_app.workspace_name()}'s (a collaborator)",
+             "selected_cause": titles.get(current), "cause_id": current, "page": PAGES.get(path, path)}
+    reports, documents = _material()
+
+    def opened(kind, object_id, items, name):
+        item = next((i for i in items if i["id"] == object_id), None)
+        if item is None and storage.get_role(g.user.id, kind, object_id):  # open, though outside the workspace
+            item = next((i for i in (storage.list_reports if kind == "report" else storage.list_documents)(g.user.id)
+                         if i["id"] == object_id), None)
+        if item is None:
+            return None
+        every = {c["id"]: c["title"] or "Untitled cause"
+                 for c in storage.list_causes(g.user.id) + storage.list_cause_names_only(g.user.id)}
+        return {"id": object_id, "name": item.get(name) or "Untitled",
+                "causes": [every[c] for c in item["cause_ids"] if c in every]}
+
+    if screen.get("report_id"):
+        report = opened("report", screen["report_id"], reports, "name")
+        if report:
+            found.update(page="an open report", open_report={**report, "section_in_view": str(screen.get("heading", ""))[:200]})
+    if screen.get("doc_id"):
+        document = opened("source", screen["doc_id"], documents, "title")
+        if document:
+            found.update(page="an open document", open_document={**document, "page_in_view": screen.get("document_page")})
+    for kind, listed, name in (("allegation", _allegations, "title"), ("case", _cases, "name")):
+        item = next((i for i in listed(list(titles)) if i["id"] == screen.get(f"{kind}_id")), None)
+        if item:
+            found[f"selected_{kind}"] = {"id": item["id"], "name": item[name] or "Untitled",
+                                         "cause": titles.get(item["cause_id"])}
+    if not full:
+        return found
+    listed = library({})
+    found.update(other_causes_in_this_workspace=listed["other_causes"],
+                 reports_of_the_selected_cause=[{"id": r["id"], "name": r["name"]} for r in listed["reports"]],
+                 documents_of_the_selected_cause=[{"id": d["id"], "name": d["name"]} for d in listed["documents"]])
+    if current:
+        found["allegations_of_the_selected_cause"] = [a["title"] for a in list_allegations({})["allegations"]][:50]
+        found["cases_of_the_selected_cause"] = [c["name"] or "Untitled" for c in _cases([current])][:50]
+    if owner is not None and path in ("/reports", "/annotations") and not (screen.get("report_id") or screen.get("doc_id")):
+        found["note"] = "In a collaborator's workspace this page shows all their causes. Speak of the selected cause only."
+    return found
+
+
+def where_am_i(args: dict) -> dict:
+    return _where(True)
 
 
 def _report(report_id) -> dict:
@@ -221,9 +311,8 @@ def read_document(args: dict) -> dict:
 
 def _causes(args: dict) -> tuple[dict, list]:
     """({id: title} of the workspace's causes, the ids to look in: the current one unless all are asked for)."""
-    causes, current = _app.workspace_causes()
-    titles = {c["id"]: c["title"] or "Untitled cause" for c in causes}
-    return titles, [current] if current in titles and not args.get("all_causes") else list(titles)
+    titles, current = _selected()
+    return titles, [current] if current and not args.get("all_causes") else list(titles)
 
 
 def _allegations(chosen: list) -> list:
@@ -440,11 +529,10 @@ def prepare_analysis(args: dict) -> dict:
         out.update(kind="follow_up", job_id=row["id"], cause_id=cause,
                    documents=[{"id": d["id"], "name": d["title"]} for d in content["documents"]])
     else:
-        cause = _app.workspace_causes()[1]
+        cause = _selected()[1]
         if not cause:
             raise Refused("No cause is chosen. Ask the user to pick one in the title bar.")
-        reports, documents = _material()
-        reports, documents = _of_cause(reports, cause), _of_cause(documents, cause)
+        reports, documents = _in_scope()
         wanted_docs, wanted_reports = args.get("document_ids"), args.get("report_ids")
         if wanted_docs is not None or wanted_reports is not None:
             unknown = (set(wanted_docs or []) - {d["id"] for d in documents}) \
@@ -487,7 +575,8 @@ def _own_cause(value) -> str:
 @bp.route("/conversation", methods=["POST"])
 def new_conversation():
     """A call that begins afresh: its conversation's id, and what was said about the cause before."""
-    cause = _app.workspace_causes()[1]
+    g.voice_screen = (request.get_json(silent=True) or {}).get("screen")
+    cause = _selected()[1]
     if not cause:
         return jsonify({"conversation": None, "cause": None, "recap": ""})
     return jsonify({"conversation": voice_history.new_id(), "cause": cause,
@@ -529,15 +618,13 @@ def search(args: dict) -> dict:
     words = [" ".join(str(w).split()).casefold() for w in (args.get("words") or []) if str(w).strip()][:10]
     if not words:
         raise Refused("Give the words to look for.")
-    reports, documents = _material()
     only = args.get("id")
     if only:
+        reports, documents = _material()
         reports = [r for r in reports if r["id"] == only]
         documents = [d for d in documents if d["id"] == only]
-    elif not args.get("all_causes"):
-        current = _app.workspace_causes()[1]
-        if current:
-            reports, documents = _of_cause(reports, current), _of_cause(documents, current)
+    else:
+        reports, documents = _in_scope(bool(args.get("all_causes")))
     matches, unsearched, started, pages_done = [], [], time.monotonic(), 0
 
     def look(text: str, where: dict) -> None:
@@ -599,7 +686,7 @@ def search(args: dict) -> dict:
             "note": "Scanned pages that haven't been read (OCR) have no text to search."}
 
 
-TOOLS = {"library": library, "report_outline": report_outline, "read_report": read_report,
+TOOLS = {"where_am_i": where_am_i, "library": library, "report_outline": report_outline, "read_report": read_report,
          "document_info": document_info, "read_document": read_document, "search": search,
          "list_allegations": list_allegations, "read_allegation": read_allegation, "list_cases": list_cases,
          "read_case": read_case, "list_ai_answers": list_ai_answers, "read_ai_answer": read_ai_answer,
@@ -611,7 +698,15 @@ def tool(name):
     if name not in TOOLS:
         raise Refused("No such tool.", 404)
     args = request.get_json(silent=True)
+    args = args if isinstance(args, dict) else {}
+    g.voice_screen = args.pop("_screen", None)
+    if not all(isinstance(v, (str, int, float)) for v in _screen().values()):
+        g.voice_screen = None
     try:
-        return jsonify(TOOLS[name](args if isinstance(args, dict) else {}))
+        out = TOOLS[name](args)
+        # the model doesn't always ask where the user is: tell it with whatever it does ask
+        if name not in ("where_am_i", "job_state"):
+            out = {**out, "where_the_user_is": _where(False)}
+        return jsonify(out)
     except (TypeError, ValueError):
         raise Refused("Those arguments aren't understood.") from None
