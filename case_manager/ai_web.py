@@ -155,10 +155,10 @@ def api_jobs():
     cause_id = _cause(cause)["id"] if cause else None
     rows = [row for row in storage.ai_job_rows(g.user.id, None) if _about(row)[0] == cause_id] if cause_id else []
     jobs = [(row, storage.ai_job_content(row)) for row in rows[:30]]
-    if cause_id and storage.get_role(g.user.id, "cause", cause_id) == "owner":  # and collaborators' analyses of it
+    if cause_id and storage.get_role(g.user.id, "cause", cause_id):  # and others' analyses of it (see _may_see)
         others = storage.ai_job_rows_of_others(storage.cause_owner_dir(cause_id, g.user.id), g.user.id)
-        theirs = [(row, storage.ai_job_content(row)) for row in others if _about(row) == (cause_id, True)][:30]
-        jobs = sorted(jobs + [(row, content) for row, content in theirs if _owners_to_see(content)],
+        theirs = [(row, storage.ai_job_content(row)) for row in others if _about(row) == (cause_id, True)]
+        jobs = sorted(jobs + [(row, content) for row, content in theirs if _may_see(row, content)][:30],
                       key=lambda job: job[0]["created_at"], reverse=True)
     threads = _threads(jobs)
     return jsonify({"jobs": [{**_summary(row, content), "thread": threads[row["id"]]} for row, content in jobs],
@@ -174,12 +174,23 @@ def _about(row: dict) -> tuple:
     return _job_causes[row["id"]]
 
 
-def _owners_to_see(content: dict) -> bool:
-    """Whether this is a full analysis that the user may see and stop as the cause's owner, whoever started it: only
-    if they can open everything it was given."""
-    return bool(content.get("full")) and storage.get_role(g.user.id, "cause", content["scope"]["id"]) == "owner" \
+def _cause_owner(cause_id: str):
+    return storage.owner_names("cause", [cause_id]).get(cause_id, (None,))[0]
+
+
+def _may_see(row: dict, content: dict) -> bool:
+    """Whether the user may read this full analysis by someone else: the cause's owner reads anyone's, and others who
+    have been given the cause read the owner's. Either way only if they can open everything it was given."""
+    cause_id = content["scope"]["id"]
+    role = storage.get_role(g.user.id, "cause", cause_id)
+    return bool(content.get("full") and role) and (role == "owner" or row["user_id"] == _cause_owner(cause_id)) \
         and all(storage.get_role(g.user.id, "source", d["id"]) for d in content["documents"]) \
         and all(storage.get_role(g.user.id, "report", r["id"]) for r in content["reports"])
+
+
+def _may_stop(row: dict, content: dict) -> bool:
+    return row["user_id"] == g.user.id or storage.get_role(g.user.id, "cause", content["scope"]["id"]) == "owner" \
+        and _may_see(row, content)
 
 
 def _threads(jobs: list) -> dict:
@@ -371,6 +382,7 @@ def _summary(row: dict, content: dict) -> dict:
     if theirs and full:
         full["can_wrap_up"] = False
     return {"id": row["id"], "state": row["state"], "question": content["question"],
+            "can_stop": _may_stop(row, content),
             "by": storage.user_names([row["user_id"]]).get(row["user_id"], "a collaborator") if theirs else None,
             "cause": content["scope"].get("title"), "model": content["model"],
             "report": content.get("report"),
@@ -394,9 +406,9 @@ def _own_job(job_id: str) -> dict:
 
 
 def _seen_job(job_id: str) -> dict:
-    """One's own, or a collaborator's analysis of one's cause."""
+    """One's own, or an analysis by someone else that the user may read."""
     row = storage.ai_job_row(job_id)
-    if row is None or row["user_id"] != g.user.id and not _owners_to_see(storage.ai_job_content(row)):
+    if row is None or row["user_id"] != g.user.id and not _may_see(row, storage.ai_job_content(row)):
         raise Refused("No such question.", 404)
     return row
 
@@ -412,6 +424,8 @@ def api_job(job_id):
 @bp.route("/api/job/<job_id>/stop", methods=["POST"])
 def api_stop(job_id):
     row = _seen_job(job_id)
+    if not _may_stop(row, storage.ai_job_content(row)):
+        raise Refused("Only who started this analysis, or the cause's owner, can stop it.", 403)
     if ai_jobs.stop(job_id) and row["user_id"] != g.user.id:
         ai_jobs.note_event(job_id, "Stopped by the cause's owner.")
     return jsonify({"ok": True})

@@ -510,7 +510,7 @@
 
   function jobBox(job) {
     var active = ['queued', 'running', 'waiting', 'paused'].indexOf(job.state) >= 0;
-    var mine = !job.by;  // else a collaborator's analysis of the user's cause, to read and if need be stop
+    var mine = !job.by;  // else someone else's analysis of this cause, to read (and, for its owner, stop)
     var about = [job.by ? 'Run by ' + job.by : null, job.cause, job.full ? 'Sonnet and Opus' : job.model === 'opus' ? 'Opus' : 'Sonnet', new Date(job.created_at).toLocaleString(),
                  job.pages_read + ' of ' + job.pages_total + ' selected pages read',
                  job.full ? 'Full agentic analysis, session ' + job.full.sessions + ' of up to ' + job.full.limit : null,
@@ -660,7 +660,7 @@
       write,
       follow,
       hold,
-      !mine && !active ? null : el('button', { type: 'button', 'class': 'btn', text: active ? 'Stop' : 'Delete', onclick: function () {
+      !mine && !(active && job.can_stop) ? null : el('button', { type: 'button', 'class': 'btn', text: active ? 'Stop' : 'Delete', onclick: function () {
         if (!mine && !window.confirm('Stop ' + job.by + '’s analysis? It cannot be carried on afterwards.')) return;
         if (!active && !window.confirm('Delete this question and its answer?')) return;
         call('/ai/api/job/' + job.id + (active ? '/stop' : ''), { method: active ? 'POST' : 'DELETE' })
