@@ -452,7 +452,8 @@
       'be filled or used (a document to call for, an additional affidavit, an expert opinion, or a question in ' +
       'cross-examination). Cite the page for what you rely on. List the most important gaps first. Where something may only ' +
       'be missing from the documents you were given, say so and do not assume that it does not exist. If no evidence ' +
-      'affidavit has been filed or selected, say that.',
+      'affidavit has been filed or selected, say that.\n\n' +
+      'Update the allegations with the evidence for and against, linking the reports.',
     information: 'You are advising the complainant. Identify what is still unknown that matters to the case: places where the ' +
       'allegations outrun the documents, events or times that are unaccounted for, and points where the accounts conflict. ' +
       'For each unknown:\n' +
@@ -475,7 +476,8 @@
       'law, say what it allows and on what conditions, and check from the records whether those conditions were met. ' +
       'Then give the complainant\u2019s best answer, and say how firmly the allegation is disproven.\n\n' +
       'Do not count an allegation as disproven merely because it has not been proved: list those separately. Do not ' +
-      'rely on a protocol you have not been able to check; say that it needs checking. Cite the page for what you rely on.',
+      'rely on a protocol you have not been able to check; say that it needs checking. Cite the page for what you rely on.\n\n' +
+      'Update the allegations with the evidence for and against, linking the reports.',
     blackout: 'Black out the personal information in the selected documents: whatever identifies the patient, any of their ' +
       'relatives, and anyone attending or signing for them (names, addresses, phone numbers, email addresses, identity, ' +
       'hospital, registration, insurance and bill numbers, dates of birth, signatures, photographs and barcodes). Leave ' +
@@ -491,7 +493,7 @@
       'strongly causation can be proved by the available evidence, pointing to the relevant pages, and giving the ' +
       'hospital\u2019s best answer to each issue. Classify the reports as main (where causality is most strongly ' +
       'established), supporting (matters of negligence where the errors could have contributed to the main issues) and ' +
-      'minor (errors which may have had little impact on outcomes).',
+      'minor (errors which may have had little impact on outcomes). Update the allegations with the evidence for and against, linking the reports.',
     defence: 'You are advising the hospital (the respondents). Analyse the documents (medical records, and the ' +
       'complainant\u2019s plaint, evidence and allegations) to identify any places where negligence or violation of ' +
       'medical protocols by the hospital is alleged or may be alleged. Try and find any protocols, legislation, ' +
@@ -505,7 +507,9 @@
       'the damage could have had other causes, such as the patient\u2019s own illness. In each report, give the ' +
       'complainant\u2019s best answer to the defence. Classify the reports as main-defences (where the strongest ' +
       'allegations of negligence are refuted), supporting-defences (where supporting allegations are refuted) and ' +
-      'minor-defences (where minor alleged errors are refuted). Do not add to or change the recorded allegations.'
+      'minor-defences (where minor alleged errors are refuted). Update the allegations with the evidence for and against, linking the reports. ' +
+      'Where something may be alleged but has not been, and there is evidence supporting it, add it as a new allegation ' +
+      'whose title begins \u201cPotential:\u201d, with the evidence for and against. Do not change the wording of those recorded.'
   };
 
   function useTemplate(name) {

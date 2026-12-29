@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 import ai_jobs
 import storage
 
-MAX_NEW = 10  # allegations added for one question
+MAX_NEW = 100  # allegations added for one question
 MAX_ITEMS = 30  # in one call
 lock = None  # app.py's: held while an allegation is read and saved again
 
@@ -114,6 +114,9 @@ def add(job_id: str, user_id: int, content: dict, args: dict) -> str:
                 "inculpatory": [], "exculpatory": [], "to_prove": [], "case_ids": [], "created_at": now,
                 "updated_at": now, "by_ai": True}
         _add_items(user_id, content, data, args)
+        # a full analysis adds what it found itself, so it has to show why; elsewhere the user may dictate one
+        if content.get("full") and not data["inculpatory"]:
+            raise Refused("Give the evidence supporting the allegation (inculpatory); without any, don't add it.")
         allegation_id = uuid.uuid4().hex[:12]
         storage.save_allegation(allegation_id, data, actor_id=user_id)
         storage.grant_owner("allegation", allegation_id, user_id)

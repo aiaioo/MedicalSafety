@@ -86,7 +86,8 @@ not enough."""
 SYSTEM_ALLEGATIONS = """
 - The user speaks of allegations, a plaint or an affidavit. Call list_allegations to see those of this cause. Change them only as far as the user \
 asks: add_allegation for a new one, add_to_allegation for evidence, points to prove and links to reports, and \
-propose_allegation_update to reword what is there (the user then chooses; nothing changes before that). Do not repeat \
+propose_allegation_update to reword what is there (the user then chooses; nothing changes before that). Add an allegation \
+you found yourself only where evidence supports it. Do not repeat \
 what is there, keep evidence for and against apart, say in each item what it rests on (document and page), and do this \
 before you finish. In your answer, say what you added. A report you write gets its id once saved, and you link it \
 then: write its summary as saying it is linked.
