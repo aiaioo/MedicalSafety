@@ -294,5 +294,6 @@
 </script>
 {% endif %}
 <script src="{{ url_for('static', filename='password-toggle.js') }}"></script>
+{% if voice_enabled %}<script src="{{ url_for('static', filename='voice/voice.js') }}" data-base="{{ url_for('static', filename='voice/') }}" data-user="{{ g.user.id }}" defer></script>{% endif %}
 </body>
 </html>

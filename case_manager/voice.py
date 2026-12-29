@@ -17,8 +17,10 @@ from datetime import datetime, timedelta, timezone
 import requests
 from flask import Blueprint, g, jsonify, request
 
+import ai_full
 import ai_jobs
 import ai_materials
+import ai_memory
 import ai_web
 import storage
 import voice_history
@@ -159,6 +161,8 @@ def library(args: dict) -> dict:
 
 PAGES = {"/": "the home page", "/reports": "the main reports page, which lists reports",
          "/annotations": "the main documents page, which lists documents", "/allegations": "the allegations page",
+         "/public": "the public site", "/collaborations": "the collaborations page", "/account": "the account page",
+         "/activities": "the activity log", "/articles": "the articles page", "/admin": "the administration page",
          "/cases": "the court cases page", "/case-details": "a court case's details page", "/ai/": "the AI page"}
 
 
@@ -199,6 +203,23 @@ def _where(full: bool) -> dict:
                                          "cause": titles.get(item["cause_id"])}
     if not full:
         return found
+    trail, above = ["home (main page)"], None
+    if "open_report" in found:
+        trail += ["reports page", f"report: {found['open_report']['name']}"]
+        above = "reports"
+    elif "open_document" in found:
+        trail += ["documents page", f"document: {found['open_document']['name']}"]
+        above = "documents"
+    elif path == "/case-details":
+        trail += ["cases page", "case details"]
+        above = "cases"
+    elif path != "/":
+        trail.append(PAGES.get(path, path))
+        above = "home"
+    found.update(hierarchy=trail, go_to_page_for_one_level_up=above,
+                 app_structure="Home leads to the documents, reports, allegations, cases, collaborations, AI and account "
+                               "pages and the public site. Documents and reports open from their pages, a case's details "
+                               "from the cases page. Each belongs to a cause, and causes to a workspace.")
     listed = library({})
     found.update(other_causes_in_this_workspace=listed["other_causes"],
                  reports_of_the_selected_cause=[{"id": r["id"], "name": r["name"]} for r in listed["reports"]],
@@ -433,6 +454,10 @@ def read_ai_answer(args: dict) -> dict:
     findings = [{"finding_id": f["id"], "claim": f["claim"], "status": f["status"], "check": f["check"],
                  "detail": f["detail"][:1500], "sources": _cites(f["citations"])[:6]}
                 for f in content.get("findings", [])] if content.get("full") else []
+    # the best supported first, so that the first part holds what matters most
+    findings.sort(key=lambda f: (ai_full.STATUSES.index(f["status"]) if f["status"] in ai_full.STATUSES else 9,
+                                 f["check"] == "challenged"))
+    tally = {s: sum(f["status"] == s for f in findings) for s in ai_full.STATUSES} if findings else {}
     part = max(1, int(args.get("part") or 1))
     pages, size = [[]], 0
     for finding in findings:
@@ -449,7 +474,43 @@ def read_ai_answer(args: dict) -> dict:
     return {**out, "part": part, "parts": parts,
             "answer": text[(part - 1) * MAX_CHARS:part * MAX_CHARS],
             "sources": _cites(answer.get("citations", [])) if part == 1 else [],
-            "findings": pages[part - 1] if part <= len(pages) else [], "reports_written": made}
+            "findings_by_status": tally, "findings_best_supported_first": pages[part - 1] if part <= len(pages) else [],
+            "reports_written": made}
+
+
+def _memory(cause_id: str) -> list[dict]:
+    return [{"date": str(e.get("at", ""))[:10], "note": e["text"]} for e in ai_memory.visible(cause_id, g.user.id)]
+
+
+def claude_memory(args: dict) -> dict:
+    cause = _selected()[1]
+    if not cause:
+        raise Refused("No cause is selected.")
+    return {"claudes_memory_of_this_cause": _memory(cause)}
+
+
+def _notes(content: dict) -> list[str]:
+    """What Claude noted while working on a question: what it read on pages, then its working notebook."""
+    pages = [f"document {n.get('doc_id')} page {n.get('pages')}: {n.get('note')}" for n in content.get("notes", [])]
+    notebook = (content.get("full") or {}).get("notebook", [])
+    return pages + [f"notebook ({n.get('agent')}{', done' if n.get('done') else ''}): {n.get('text')}" for n in notebook]
+
+
+def read_ai_notes(args: dict) -> dict:
+    cause, row, content = _job(args.get("job_id"))
+    why = ai_web.withheld(content)
+    if why:
+        return {"withheld": why}
+    parts = [[]]
+    size = 0
+    for line in _notes(content):
+        if parts[-1] and size + len(line) > MAX_CHARS:
+            parts.append([])
+            size = 0
+        parts[-1].append(line)
+        size += len(line)
+    part = min(max(1, int(args.get("part") or 1)), len(parts))
+    return {"question": content["question"][:300], "part": part, "parts": len(parts), "claudes_notes": parts[part - 1]}
 
 
 # -- annotations -------------------------------------------------------------------------------------------------------
@@ -681,6 +742,12 @@ def search(args: dict) -> dict:
         for a in _annotations(item["id"]):
             look("\n".join(filter(None, (a.get("words"), a.get("note")))),
                  {"doc_id": item["id"], "document": item["title"], "page": a["page"], "annotation_id": a["annotation_id"]})
+    for cause in chosen:
+        for entry in _memory(cause):
+            look(entry["note"], {"in": "Claude's memory of the cause", "date": entry["date"]})
+    for _, row, content in _jobs(chosen):
+        if not ai_web.withheld(content):
+            look("\n".join(_notes(content)), {"job_id": row["id"], "in": "Claude's notes on this question"})
     return {"matches": matches, "more_matches_than_shown": len(matches) >= MAX_MATCHES,
             "not_searched": unsearched[:20],
             "note": "Scanned pages that haven't been read (OCR) have no text to search."}
@@ -690,7 +757,7 @@ TOOLS = {"where_am_i": where_am_i, "library": library, "report_outline": report_
          "document_info": document_info, "read_document": read_document, "search": search,
          "list_allegations": list_allegations, "read_allegation": read_allegation, "list_cases": list_cases,
          "read_case": read_case, "list_ai_answers": list_ai_answers, "read_ai_answer": read_ai_answer,
-         "list_annotations": list_annotations, "prepare_analysis": prepare_analysis, "job_state": job_state}
+         "claude_memory": claude_memory, "read_ai_notes": read_ai_notes, "list_annotations": list_annotations, "prepare_analysis": prepare_analysis, "job_state": job_state}
 
 
 @bp.route("/tool/<name>", methods=["POST"])
