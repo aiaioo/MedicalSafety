@@ -7729,6 +7729,8 @@ class VoiceHelpers:
     snippet_src = SNIPPET_SRC_RE
     visible_allegations = staticmethod(visible_allegations)
     tracker_extras = staticmethod(tracker_extras)
+    annotations_with_authors = staticmethod(annotations_with_authors)
+    ocr_pages = staticmethod(AiHelpers.ocr_pages)
 
 
 ai_allegations.lock = allegations_lock

@@ -819,6 +819,8 @@
     }).catch(function (e) { problem(e.message); });
   }
 
+  window.AiHooks = { refresh: refresh };  // the voice assistant's, when it has started something
+
   $('selectAll').addEventListener('change', function () {
     var on = this.checked;
     document.querySelectorAll('.pick-doc, .pick-report, .pick-section').forEach(function (b) {

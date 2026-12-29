@@ -172,6 +172,16 @@
     </p>
   </section>
 
+  {% if voice_enabled %}
+  <section class="ai-card" id="voiceTalks" hidden>
+    <details>
+      <summary><strong>Voice conversations</strong> <span class="ai-muted" id="voiceCount"></span></summary>
+      <p class="ai-muted">Only you see these. They are kept encrypted, and a new call is told the latest of them. The words are as speech recognition heard them, so check names and medical terms.</p>
+      <div id="voiceList"></div>
+    </details>
+  </section>
+  {% endif %}
+
   <dialog class="ai-dialog" id="privacyDialog" aria-labelledby="privacyTitle">
     <h2 id="privacyTitle">The AI and AI firms will see personal information unless you first black out what you don’t want the AI or its suppliers to see.</h2>
     <p>Suppliers include Anthropic (which makes Claude), the OCR service that reads scans, the search services that get Claude’s search words, and, if you use the microphone, Google, which hears what you say and gets what is read to you.</p>
@@ -208,5 +218,6 @@
   <div id="jobs"></div>
 </main>
 <script src="{{ url_for('static', filename='ai.js') }}"></script>
+{% if voice_enabled %}<script src="{{ url_for('static', filename='voice/transcripts.js') }}"></script>{% endif %}
 </body>
 </html>

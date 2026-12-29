@@ -17,9 +17,11 @@ from datetime import datetime, timedelta, timezone
 import requests
 from flask import Blueprint, g, jsonify, request
 
+import ai_jobs
 import ai_materials
 import ai_web
 import storage
+import voice_history
 
 log = logging.getLogger(__name__)
 bp = Blueprint("voice", __name__, url_prefix="/api/voice")
@@ -335,6 +337,8 @@ def read_ai_answer(args: dict) -> dict:
     why = ai_web.withheld(content)
     if why:
         return {**out, "withheld": why}
+    if row["state"] == "waiting" and content.get("asking"):
+        out["claude_is_asking"] = content["asking"]["question"][:2000]
     answer = content.get("answer") or {}
     text = answer.get("text", "")
     findings = [{"finding_id": f["id"], "claim": f["claim"], "status": f["status"], "check": f["check"],
@@ -357,6 +361,168 @@ def read_ai_answer(args: dict) -> dict:
             "answer": text[(part - 1) * MAX_CHARS:part * MAX_CHARS],
             "sources": _cites(answer.get("citations", [])) if part == 1 else [],
             "findings": pages[part - 1] if part <= len(pages) else [], "reports_written": made}
+
+
+# -- annotations -------------------------------------------------------------------------------------------------------
+
+def _box_of(a: dict) -> tuple | None:
+    if a.get("kind") == "freehand":
+        xs, ys = [p["x"] for p in a.get("points", [])], [p["y"] for p in a.get("points", [])]
+        return (min(xs), min(ys), max(xs), max(ys)) if xs else None
+    return (a["x"], a["y"], a["x"] + a["w"], a["y"] + a["h"]) if "w" in a else None
+
+
+def _overlap(one: tuple, other: tuple) -> bool:
+    return one[0] < other[2] and other[0] < one[2] and one[1] < other[3] and other[1] < one[3]
+
+
+def _annotations(doc_id: str, only_page: int | None = None) -> list[dict]:
+    """The annotations of a document in reading order, blackouts aside, each with its words and the words under it."""
+    hidden = _app.blackouts(doc_id)
+    out = []
+    for key, stored in sorted(storage.get_all_annotations(doc_id).items(), key=lambda item: int(item[0])):
+        page = int(key)
+        if only_page and page != only_page:
+            continue
+        covered = [(b["x"], b["y"], b["x"] + b["w"], b["y"] + b["h"]) for b in hidden.get(key, ())]
+        runs = None
+        for a in _app.annotations_with_authors(doc_id, stored):
+            if a.get("kind") == "blackout":
+                continue
+            box = _box_of(a)
+            found = {"annotation_id": a["aid"], "page": page, "kind": a["kind"], "by": a["author"]}
+            if a.get("text"):
+                found["words"] = str(a["text"])[:600]
+            # an AI annotation's note quotes the page: not once any of it is blacked out
+            if a.get("note") and not (box and any(_overlap(box, c) for c in covered)):
+                found["note"] = str(a["note"])[:400]
+            if box and a["kind"] != "text":
+                if runs is None:
+                    runs = _app.page_text(doc_id, page, hidden.get(key, ())) or []
+                under = " ".join(r["t"] for r in runs if _overlap(box, (r["x"], r["y"], r["x"] + r["w"], r["y"] + r["h"])))
+                if under:
+                    found["text_under_it"] = under[:400]
+            out.append(found)
+    return out
+
+
+def list_annotations(args: dict) -> dict:
+    doc = _document(args.get("doc_id"))
+    found = _annotations(doc["id"], int(args.get("page") or 0) or None)
+    part = max(1, int(args.get("part") or 1))
+    return {"title": doc["title"], "total": len(found), "part": part, "parts": max(1, -(-len(found) // 30)),
+            "annotations_in_reading_order": found[(part - 1) * 30:part * 30]}
+
+
+# -- starting runs on the AI page -------------------------------------------------------------------------------------
+
+def prepare_analysis(args: dict) -> dict:
+    """What a run would be, for the user to agree to; the page then starts it through the AI page's own routes."""
+    question = " ".join(str(args.get("question", "")).split())[:4000]
+    full = args.get("full") is True
+    if full and not g.user.agent_user:
+        raise Refused("This account isn't enabled for the full agentic analysis.", 403)
+    if not question and not full:
+        raise Refused("Give the question.")
+    out = {"question": question, "full": full, "documents": [], "reports": [], "scans_not_searchable": 0}
+    if args.get("reply_to"):
+        cause, row, content = _job(args["reply_to"])
+        if row["state"] != "waiting" or row["user_id"] != g.user.id:
+            raise Refused("That question isn't waiting for a reply from this user.", 409)
+        out.update(kind="reply", job_id=row["id"], cause_id=cause)
+    elif args.get("follow_up_of"):
+        cause, row, content = _job(args["follow_up_of"])
+        if row["state"] != "done" or row["user_id"] != g.user.id:
+            raise Refused("Only the user's own answered question can be followed up.", 409)
+        why = ai_web.withheld(content)
+        if why:
+            raise Refused(why + " Ask it as a new question.", 409)
+        out.update(kind="follow_up", job_id=row["id"], cause_id=cause,
+                   documents=[{"id": d["id"], "name": d["title"]} for d in content["documents"]])
+    else:
+        cause = _app.workspace_causes()[1]
+        if not cause:
+            raise Refused("No cause is chosen. Ask the user to pick one in the title bar.")
+        reports, documents = _material()
+        reports, documents = _of_cause(reports, cause), _of_cause(documents, cause)
+        wanted_docs, wanted_reports = args.get("document_ids"), args.get("report_ids")
+        if wanted_docs is not None or wanted_reports is not None:
+            unknown = (set(wanted_docs or []) - {d["id"] for d in documents}) \
+                | (set(wanted_reports or []) - {r["id"] for r in reports})
+            if unknown:
+                raise Refused("Some of those aren't in the current cause. Use library to see what is.")
+            documents = [d for d in documents if d["id"] in (wanted_docs or [])]
+            reports = [r for r in reports if r["id"] in (wanted_reports or [])]
+        if not documents and not reports:
+            raise Refused("There is nothing to analyse: the cause has no documents or reports.")
+        out.update(kind="new", cause_id=cause, documents=[{"id": d["id"], "name": d["title"] or d["id"]} for d in documents],
+                   reports=[{"id": r["id"], "name": r["name"] or r["id"]} for r in reports],
+                   scans_not_searchable=sum(bool(_app.ocr_pages(d["id"])) for d in documents))
+    changes = []
+    if ai_jobs.wants_redaction(question):
+        changes.append("it may black out information in the documents")
+    if ai_jobs.speaks_of_allegations(question):
+        changes.append("it may add to or change the allegations")
+    why = (["a full agentic analysis is long and uses much of the Claude allowance"] if full else []) + changes
+    out["cause"] = _causes({"all_causes": True})[0].get(out["cause_id"], "")
+    out["needs_click"] = "; ".join(why)
+    return out
+
+
+def job_state(args: dict) -> dict:
+    _, row, content = _job(args.get("job_id"))
+    asking = (content.get("asking") or {}).get("question", "") if row["state"] == "waiting" else ""
+    return {"state": row["state"], "question": content["question"][:300],
+            "asking": "" if ai_web.withheld(content) else asking[:2000]}
+
+
+# -- transcripts -------------------------------------------------------------------------------------------------------
+
+def _own_cause(value) -> str:
+    if value not in _causes({"all_causes": True})[0]:
+        raise Refused("There is no such cause.", 404)
+    return value
+
+
+@bp.route("/conversation", methods=["POST"])
+def new_conversation():
+    """A call that begins afresh: its conversation's id, and what was said about the cause before."""
+    cause = _app.workspace_causes()[1]
+    if not cause:
+        return jsonify({"conversation": None, "cause": None, "recap": ""})
+    return jsonify({"conversation": voice_history.new_id(), "cause": cause,
+                    "recap": voice_history.recap(cause, g.user.id, _app.blackouts)})
+
+
+@bp.route("/transcript", methods=["POST"])
+def add_transcript():
+    data = request.get_json(silent=True) or {}
+    cause = _own_cause(data.get("cause"))
+    conversation = str(data.get("conversation", ""))
+    if not conversation.isalnum() or len(conversation) > 40:
+        raise Refused("There is no such conversation.", 404)
+    turns, documents, reports = data.get("turns"), data.get("documents"), data.get("reports")
+    documents = {d: _app.blackouts(d) for d in (documents if isinstance(documents, list) else [])[:200]
+                 if isinstance(d, str) and storage.get_role(g.user.id, "source", d)}
+    reports = [r for r in (reports if isinstance(reports, list) else [])[:200]
+               if isinstance(r, str) and storage.get_role(g.user.id, "report", r)]
+    if not voice_history.add(cause, g.user.id, conversation, data.get("begin") is True,
+                             turns if isinstance(turns, list) else [], documents, reports):
+        raise Refused("That conversation has been deleted.", 410)
+    return jsonify({"ok": True})
+
+
+@bp.route("/transcripts")
+def transcripts():
+    cause = _own_cause(request.args.get("cause"))
+    return jsonify({"conversations": [{"id": c["id"], "started": c["started"], "turns": c["turns"]}
+                                      for c in reversed(voice_history.load(cause, g.user.id))]})
+
+
+@bp.route("/transcript/<conversation>", methods=["DELETE"])
+def delete_transcript(conversation):
+    voice_history.delete(_own_cause(request.args.get("cause")), g.user.id, conversation)
+    return jsonify({"ok": True})
 
 
 def search(args: dict) -> dict:
@@ -425,6 +591,9 @@ def search(args: dict) -> dict:
                 break
             pages_done += 1
             look(_lines(item["id"], number, hidden), {"doc_id": item["id"], "document": item["title"], "page": number})
+        for a in _annotations(item["id"]):
+            look("\n".join(filter(None, (a.get("words"), a.get("note")))),
+                 {"doc_id": item["id"], "document": item["title"], "page": a["page"], "annotation_id": a["annotation_id"]})
     return {"matches": matches, "more_matches_than_shown": len(matches) >= MAX_MATCHES,
             "not_searched": unsearched[:20],
             "note": "Scanned pages that haven't been read (OCR) have no text to search."}
@@ -433,7 +602,8 @@ def search(args: dict) -> dict:
 TOOLS = {"library": library, "report_outline": report_outline, "read_report": read_report,
          "document_info": document_info, "read_document": read_document, "search": search,
          "list_allegations": list_allegations, "read_allegation": read_allegation, "list_cases": list_cases,
-         "read_case": read_case, "list_ai_answers": list_ai_answers, "read_ai_answer": read_ai_answer}
+         "read_case": read_case, "list_ai_answers": list_ai_answers, "read_ai_answer": read_ai_answer,
+         "list_annotations": list_annotations, "prepare_analysis": prepare_analysis, "job_state": job_state}
 
 
 @bp.route("/tool/<name>", methods=["POST"])

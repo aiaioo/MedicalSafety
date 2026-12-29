@@ -1436,6 +1436,14 @@
     }
   }
 
+  // Selects the annotation `aid` on page `p`; false if it isn't there (yet: they load after the page opens).
+  function showAnnotation(p, aid) {
+    const index = getState(p).annotations.findIndex((a) => a.aid === aid);
+    if (index < 0) return false;
+    selectAnnotation(p, index);
+    return true;
+  }
+
   function selectAnnotation(p, index) {
     if (!mounted.has(p)) { // single-page mode: switch the shown page in place
       showPageInPlace(p);
@@ -2214,6 +2222,7 @@
     setLocked,
     hasUnsavedChanges: () => titleDirty || Array.from(pageState.values()).some((s) => s.dirty),
     showQuote: (words, page) => showQuote(words, page), // the voice assistant's
+    showAnnotation: (page, aid) => showAnnotation(page, aid),
   };
 
   document.getElementById("saveBtn").addEventListener("click", async () => {
