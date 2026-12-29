@@ -22,7 +22,7 @@ bp = Blueprint("ai", __name__, url_prefix="/ai")
 MAX_QUESTION_CHARS = 8000
 MAX_REPLY_CHARS = 4000
 _app = None  # the helpers of app.py this needs, given by init()
-_job_causes: dict = {}  # {job id: its cause's id}, which never changes: so each job's file is read once for this
+_job_causes: dict = {}  # {job id: (its cause's id, whether a full analysis)}, which never change
 
 
 class Refused(Exception):
@@ -152,18 +152,34 @@ def api_jobs():
         return _create()
     # Only the chosen cause's, which must be one of the workspace's: none while the page has no cause chosen.
     cause = request.args.get("cause")
-    rows = [row for row in storage.ai_job_rows(g.user.id, None) if _cause_of(row) == _cause(cause)["id"]] if cause else []
+    cause_id = _cause(cause)["id"] if cause else None
+    rows = [row for row in storage.ai_job_rows(g.user.id, None) if _about(row)[0] == cause_id] if cause_id else []
     jobs = [(row, storage.ai_job_content(row)) for row in rows[:30]]
+    if cause_id and storage.get_role(g.user.id, "cause", cause_id) == "owner":  # and collaborators' analyses of it
+        others = storage.ai_job_rows_of_others(storage.cause_owner_dir(cause_id, g.user.id), g.user.id)
+        theirs = [(row, storage.ai_job_content(row)) for row in others if _about(row) == (cause_id, True)][:30]
+        jobs = sorted(jobs + [(row, content) for row, content in theirs if _owners_to_see(content)],
+                      key=lambda job: job[0]["created_at"], reverse=True)
     threads = _threads(jobs)
     return jsonify({"jobs": [{**_summary(row, content), "thread": threads[row["id"]]} for row, content in jobs],
                     "usage": storage.ai_usage(), "ceiling": ai_jobs.USAGE_CEILING,
                     "analysis": _running_analysis()})
 
 
-def _cause_of(row: dict) -> str:
+def _about(row: dict) -> tuple:
+    """(the job's cause's id, whether it is a full analysis); its file is read once for this."""
     if row["id"] not in _job_causes:
-        _job_causes[row["id"]] = storage.ai_job_content(row)["scope"]["id"]
+        content = storage.ai_job_content(row)
+        _job_causes[row["id"]] = content["scope"]["id"], bool(content.get("full"))
     return _job_causes[row["id"]]
+
+
+def _owners_to_see(content: dict) -> bool:
+    """Whether this is a full analysis that the user may see and stop as the cause's owner, whoever started it: only
+    if they can open everything it was given."""
+    return bool(content.get("full")) and storage.get_role(g.user.id, "cause", content["scope"]["id"]) == "owner" \
+        and all(storage.get_role(g.user.id, "source", d["id"]) for d in content["documents"]) \
+        and all(storage.get_role(g.user.id, "report", r["id"]) for r in content["reports"])
 
 
 def _threads(jobs: list) -> dict:
@@ -351,12 +367,16 @@ def _summary(row: dict, content: dict) -> dict:
     read = sum(len(v) for v in content["read"].values())
     if full:
         read, total = (sum(c[k] for c in full["coverage"]) for k in ("done", "total"))
+    theirs = row["user_id"] != g.user.id
+    if theirs and full:
+        full["can_wrap_up"] = False
     return {"id": row["id"], "state": row["state"], "question": content["question"],
+            "by": storage.user_names([row["user_id"]]).get(row["user_id"], "a collaborator") if theirs else None,
             "cause": content["scope"].get("title"), "model": content["model"],
             "report": content.get("report"),
             "proposals": [{"title": p["title"], "state": p["state"], "changes": [
                 {"label": c["label"], "old": c.get("old_shown", c["old"]), "new": c.get("new_shown", c["new"])}
-                for c in p["changes"]]} for p in content.get("proposals", [])], "allegations_changed": bool(content.get("allegations_changed")),
+                for c in p["changes"]]} for p in ([] if theirs else content.get("proposals", []))], "allegations_changed": bool(content.get("allegations_changed")),
             "follows": content["history"][-1]["question"] if content.get("history") else None,
             "created_at": row["created_at"].isoformat(),
             "resume_at": row["resume_at"].isoformat() if row["resume_at"] else None,
@@ -373,6 +393,14 @@ def _own_job(job_id: str) -> dict:
     return row
 
 
+def _seen_job(job_id: str) -> dict:
+    """One's own, or a collaborator's analysis of one's cause."""
+    row = storage.ai_job_row(job_id)
+    if row is None or row["user_id"] != g.user.id and not _owners_to_see(storage.ai_job_content(row)):
+        raise Refused("No such question.", 404)
+    return row
+
+
 @bp.route("/api/job/<job_id>", methods=["DELETE"])
 def api_job(job_id):
     row = _own_job(job_id)
@@ -383,8 +411,9 @@ def api_job(job_id):
 
 @bp.route("/api/job/<job_id>/stop", methods=["POST"])
 def api_stop(job_id):
-    _own_job(job_id)
-    ai_jobs.stop(job_id)
+    row = _seen_job(job_id)
+    if ai_jobs.stop(job_id) and row["user_id"] != g.user.id:
+        ai_jobs.note_event(job_id, "Stopped by the cause's owner.")
     return jsonify({"ok": True})
 
 
@@ -464,7 +493,7 @@ def api_proposal(job_id, index):
 def api_snippet(job_id, index):
     """The part of the page a citation quotes, with the quoted words boxed (the whole page if it couldn't be
     checked). With ?finding=F01, a citation of that finding."""
-    content = storage.ai_job_content(_own_job(job_id))
+    content = storage.ai_job_content(_seen_job(job_id))
     finding = request.args.get("finding")
     if finding:
         holder = next((f for f in content.get("findings", []) if f["id"] == finding), None)

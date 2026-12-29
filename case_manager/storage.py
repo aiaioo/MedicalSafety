@@ -3806,6 +3806,14 @@ def ai_job_rows(user_id: int, limit: int = 30) -> list[dict]:
         return [dict(r) for r in cur.fetchall()]
 
 
+def ai_job_rows_of_others(storage_owner: str, user_id: int) -> list[dict]:
+    """What other users have asked about causes kept in this folder, newest first."""
+    with _cursor() as cur:
+        cur.execute("SELECT * FROM ai_jobs WHERE storage_owner = %s AND user_id <> %s ORDER BY created_at DESC",
+                    (storage_owner, user_id))
+        return [dict(r) for r in cur.fetchall()]
+
+
 def ai_job_content(row: dict) -> dict:
     return json.loads(get_storage_backend().read_bytes(_ai_job_key(row["storage_owner"], row["id"])))
 

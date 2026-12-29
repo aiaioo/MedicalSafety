@@ -510,7 +510,8 @@
 
   function jobBox(job) {
     var active = ['queued', 'running', 'waiting', 'paused'].indexOf(job.state) >= 0;
-    var about = [job.cause, job.full ? 'Sonnet and Opus' : job.model === 'opus' ? 'Opus' : 'Sonnet', new Date(job.created_at).toLocaleString(),
+    var mine = !job.by;  // else a collaborator's analysis of the user's cause, to read and if need be stop
+    var about = [job.by ? 'Run by ' + job.by : null, job.cause, job.full ? 'Sonnet and Opus' : job.model === 'opus' ? 'Opus' : 'Sonnet', new Date(job.created_at).toLocaleString(),
                  job.pages_read + ' of ' + job.pages_total + ' selected pages read',
                  job.full ? 'Full agentic analysis, session ' + job.full.sessions + ' of up to ' + job.full.limit : null,
                  job.full && active ? (job.full.round ? 'round ' + job.full.round + ': ' : '') +
@@ -542,7 +543,7 @@
         el('div', { text: 'You replied: ' + c.answer })]));
     });
     if (job.full) analysis(job).forEach(function (part) { children.push(part); });
-    if (job.full && active) {
+    if (job.full && active && mine) {
       job.full.team.forEach(function (t) { children.push(el('div', { 'class': 'ai-exchange', text: 'You told the team: ' + t })); });
       var note = el('textarea', { maxlength: '4000', 'data-k': 'note', 'aria-label': 'Tell the team something',
                                   placeholder: 'Tell the team something; it is taken up from the next session' });
@@ -553,7 +554,7 @@
             .then(function () { note.value = ''; refresh(); }).catch(function (e) { problem(e.message); });
         } })]));
     }
-    if (job.state === 'waiting' && job.asking) {
+    if (job.state === 'waiting' && job.asking && mine) {
       var reply = el('textarea', { maxlength: '4000', 'data-k': 'reply', 'aria-label': 'Your reply' });
       children.push(el('div', { 'class': 'ai-ask' }, [markdown(job.asking.question), reply,
         el('button', { type: 'button', 'class': 'ai-primary', text: 'Reply', onclick: function () {
@@ -601,7 +602,7 @@
                                              text: 'Open the allegations' })]));
     }
     var follow = null, write = null;
-    if (job.state === 'done' && job.answer && !job.report && !written) {
+    if (mine && job.state === 'done' && job.answer && !job.report && !written) {
       write = el('button', { type: 'button', 'class': 'btn', text: 'Write a report',
                              title: 'A report on this and the questions before it, quoting the documents and highlighting what it quotes',
                              onclick: function () {
@@ -613,7 +614,7 @@
         }).catch(function (e) { write.disabled = false; problem(e.message); $('problem').scrollIntoView({ block: 'center' }); });
       } });
     }
-    if (job.state === 'done' && job.answer) {
+    if (mine && job.state === 'done' && job.answer) {
       var more = el('textarea', { maxlength: '8000', 'data-k': 'more', 'aria-label': 'Your follow-up question',
                                   placeholder: 'Ask more about this answer, using the same material' });
       var send = el('button', { type: 'button', 'class': 'ai-primary', text: 'Ask', onclick: function () {
@@ -638,7 +639,7 @@
     }
     var hold = null;
     var held = job.state === 'paused' && !job.resume_at;
-    if (job.full && (held || ['queued', 'running', 'paused'].indexOf(job.state) >= 0)) {
+    if (mine && job.full && (held || ['queued', 'running', 'paused'].indexOf(job.state) >= 0)) {
       hold = el('button', { type: 'button', 'class': 'btn', text: held ? 'Resume' : 'Pause', onclick: function () {
         call('/ai/api/job/' + job.id + (held ? '/resume' : '/pause'), { method: 'POST' })
           .then(refresh).catch(function (e) { problem(e.message); });
@@ -659,7 +660,8 @@
       write,
       follow,
       hold,
-      el('button', { type: 'button', 'class': 'btn', text: active ? 'Stop' : 'Delete', onclick: function () {
+      !mine && !active ? null : el('button', { type: 'button', 'class': 'btn', text: active ? 'Stop' : 'Delete', onclick: function () {
+        if (!mine && !window.confirm('Stop ' + job.by + '’s analysis? It cannot be carried on afterwards.')) return;
         if (!active && !window.confirm('Delete this question and its answer?')) return;
         call('/ai/api/job/' + job.id + (active ? '/stop' : ''), { method: active ? 'POST' : 'DELETE' })
           .then(refresh).catch(function (e) { problem(e.message); });
