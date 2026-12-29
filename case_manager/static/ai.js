@@ -428,12 +428,15 @@
       'hospital, registration, insurance and bill numbers, dates of birth, signatures, photographs and barcodes). Leave ' +
       'the clinical facts, the dates of events, and the names of doctors, staff and the hospital. Check every page, and ' +
       'list the pages I should check by eye.',
-    negligence: 'Analyse the documents to identify any instances of negligence, and identify the supporting evidence, ' +
-      'protocols, papers, legislation, regulations and NABH rules, using agents, and produce reports proving all matters ' +
-      'of negligence, if any. Classify the reports as main (where causality is most strongly established), supporting ' +
-      '(matters of negligence where the causality is not direct, but where the errors could have contributed to the main ' +
-      'issues) and minor (errors which may have had little impact on outcomes). Run the agents until the information in ' +
-      'all the selected documents has been analysed.'
+    negligence: 'Analyse the documents to identify any instances of negligence or violation of medical protocols by the ' +
+      'hospital. Try and find any protocols, legislation, regulations or rules that were violated. You can use research ' +
+      'papers on safety and medical outcomes whose findings go against the hospital\u2019s acts of omission or commission. ' +
+      'Take care to check that the protocols, papers, etc., were in force at the time of the events (British and American ' +
+      'protocols are usually accepted in India). Attempt to prove that the damage, suffering, injury or death to the ' +
+      'patient was caused by the negligence (causation). Write reports about the issues of neglect and how strongly ' +
+      'causation can be proved by the available evidence. Classify the reports as main (where causality is most strongly ' +
+      'established), supporting (matters of negligence where the causality is not direct, but where the errors could have ' +
+      'contributed to the main issues) and minor (errors which may have had little impact on outcomes).'
   };
 
   function useTemplate(name) {
