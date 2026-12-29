@@ -724,17 +724,42 @@ def _write_classed(job_id, user_id, content, args, title, body):
             or not isinstance(ids, list) or not set(ids) <= known:
         raise ToolError("Give the title, the body, the class (a word or short phrase: the task's, else main, supporting "
                         "or minor) and the ids of the findings it covers.")
-    if len(content["reports_made"]) >= ai_full.MAX_REPORTS:
+    replaces = str(args.get("replaces") or "")
+    old = next((r for r in content["reports_made"] if r["id"] == replaces and not r.get("superseded")
+                and r["class"] != "index"), None)
+    if replaces and old is None:
+        raise ToolError("There is no such report to replace.")
+    if old and not set(old["findings"]) <= set(ids):
+        raise ToolError(f"The new report must cover all that the old one did: {', '.join(old['findings'])}.")
+    if any(r is not old and set(r["findings"]) & set(ids) for r in ai_full.stale(content)):
+        raise ToolError("A report of one of these findings is out of date: rewrite that one, with replaces.")
+    if not old and len(content["reports_made"]) >= ai_full.MAX_REPORTS:
         raise ToolError("No more reports. Call finish_phase.")
     citations = _checked(user_id, content, args)
     for c in citations:
         if not isinstance(c["n"], int):
             raise ToolError("Every citation needs its number n.")
     ai_jobs.note_event(job_id, f"Writing the {cls} report: {title}"[:300])
-    report = writer(user_id, content, f"{cls.capitalize()}: {title}"[:180], body[:150_000], citations)
+    # rewritten where it is, unless someone has edited it: then their text is kept, under a notice
+    held = storage.get_report(old["id"]) if old else None
+    in_place = held is not None and not ai_jobs.edited(old, held) \
+        and storage.get_role(user_id, "report", old["id"]) in ("owner", "editor")
+    report = writer(user_id, content, f"{cls.capitalize()}: {title}"[:180], body[:150_000], citations,
+                    old["id"] if in_place else None)
     states = {f["id"]: ai_full.as_reported(f) for f in content["findings"] if f["id"] in ids}
-    ai_jobs.change(job_id, lambda c: c["reports_made"].append(
-        {**report, "class": cls, "findings": sorted(set(ids)), "states": states}))
+    entry = {**report, "class": cls, "findings": sorted(set(ids)), "states": states}
+
+    def keep(c):
+        made = c["reports_made"]
+        at = next((i for i, r in enumerate(made) if old and r["id"] == old["id"]), None)
+        if at is not None and (in_place or held is None):  # rewritten, or deleted by its user
+            made[at] = entry
+            return
+        if at is not None:
+            made[at]["superseded"] = True
+        made.append(entry)
+    ai_jobs.change(job_id, keep)
+    ai_jobs.sync_reports(job_id)
     left = ai_full.unreported(storage.ai_job_content(storage.ai_job_row(job_id)))
     return _text(f"Saved, with report_id {report['id']}. " + (
         f"Findings in no report yet: {', '.join(left)}." if left else "Every finding is in a report."))
@@ -846,7 +871,8 @@ TOOLS = [
 _CLASSED = _tool("write_report", "Write one report of the analysis. body: the whole report in Markdown citing [n].",
                  {"title": _STR, "class": {"type": "string", "description": "As the task names them, else one of: "
                   + ", ".join(ai_full.CLASSES)}, "body": _STR,
-                  "findings": {"type": "array", "items": _STR}, "citations": _CITATIONS},
+                  "findings": {"type": "array", "items": _STR}, "citations": _CITATIONS,
+                  "replaces": {"type": "string", "description": "The id of the out-of-date report this rewrites."}},
                  ["title", "class", "body", "findings", "citations"])
 _FULL_ONLY = {"notebook", "record_pages", "record_finding", "ask_question", "answer_question", "check_finding", "finish_phase"}
 
@@ -891,6 +917,12 @@ def call(job_id: str, name: str, args: dict) -> tuple[list, bool]:
         if content.get("full") and name not in ai_full.allowed(content) \
                 or not content.get("full") and name in _FULL_ONLY:
             return _text("Not available in this part. If you have finished, end your turn."), True
-        return _HANDLERS[name](job_id, row["user_id"], content, args or {}), False
+        result = _HANDLERS[name](job_id, row["user_id"], content, args or {})
+        if content.get("full") and name in ("record_finding", "check_finding"):
+            try:
+                ai_jobs.sync_reports(job_id)
+            except Exception:  # the finding is recorded all the same
+                ai_jobs.log.exception("Could not mark an AI report out of date")
+        return result, False
     except ToolError as exc:
         return _text(str(exc)), True

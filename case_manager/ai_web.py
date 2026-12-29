@@ -333,7 +333,8 @@ def _full_summary(content: dict) -> dict:
             "findings": [{**{k: f[k] for k in ("id", "claim", "status", "detail", "check", "checks", "reply")},
                           "citations": _public(f["citations"])} for f in content["findings"]],
             "questions": content["questions"],
-            "reports": [{k: r[k] for k in ("id", "name")} for r in content["reports_made"]],
+            "reports": [{"id": r["id"], "name": r["name"] + (" (out of date)" if r.get("flagged") else "")}
+                        for r in content["reports_made"]],
             "can_wrap_up": ai_full.can_wrap_up(content),
             "team": content["team"], "tokens": content.get("tokens"), "notebook": content.get("notebook", [])}
 

@@ -290,11 +290,82 @@ def wrap_up(job_id: str) -> bool:
     return True
 
 
+OUT_OF_DATE = "OUT OF DATE"
+
+
+def edited(report: dict, held: dict) -> bool:
+    """Whether someone has changed the report since the analysis last wrote it."""
+    return held["updated_at"] != report.get("saved_at", held["created_at"])
+
+
+def sync_reports(job_id: str) -> None:
+    """Puts a notice at the head of each report that no longer says what the findings do, and takes it off one that
+    does again."""
+    row = storage.ai_job_row(job_id)
+    content = storage.ai_job_content(row)
+    out = {r["id"] for r in ai_full.stale(content)} | {r["id"] for r in content["reports_made"] if r.get("superseded")}
+    for report in content["reports_made"]:
+        want = report["id"] in out
+        if want == bool(report.get("flagged")):
+            continue
+        held = storage.get_report(report["id"])
+        if held is None or storage.get_role(row["user_id"], "report", report["id"]) not in ("owner", "editor"):
+            continue
+        ours, body = not edited(report, held), held["doc"].get("content", [])
+        if body and body[0].get("type") == "paragraph" and \
+                "".join(t.get("text", "") for t in body[0].get("content", [])).startswith(OUT_OF_DATE):
+            body = body[1:]
+        if want:
+            words = f"{OUT_OF_DATE}: a finding in this report has changed since it was written. Do not rely on it."
+            body = [{"type": "paragraph", "content": [{"type": "text", "text": words, "marks": [{"type": "bold"}]}]}] + body
+        storage.save_report(report["id"], {**held, "doc": {**held["doc"], "content": body}, "updated_at": now()})
+        saved = storage.get_report(report["id"])["updated_at"] if ours else report.get("saved_at")
+
+        def mark(c, report_id=report["id"], flagged=want, at=saved):
+            for r in c["reports_made"]:
+                if r["id"] == report_id:
+                    r.update(flagged=flagged, saved_at=at)
+        change(job_id, mark)
+
+
+def discard_stale(job_id: str) -> None:
+    """For an analysis that will write no more: its out-of-date reports are deleted. One someone has edited, or that an
+    allegation cites, stays, with its notice."""
+    row = storage.ai_job_row(job_id)
+    content = storage.ai_job_content(row)
+    gone = set()
+    for report in ai_full.stale(content):
+        held = storage.get_report(report["id"])
+        if held is None or edited(report, held) \
+                or storage.get_role(row["user_id"], "report", report["id"]) not in ("owner", "editor"):
+            continue
+        try:
+            storage.delete_report(report["id"])
+        except Exception:  # cited in an allegation's evidence
+            log.warning("An out-of-date AI report could not be deleted", exc_info=True)
+            continue
+        gone.add(report["id"])
+        note_event(job_id, f"Deleted the out-of-date report {report['name']}.")
+    if gone:
+        change(job_id, lambda c: c.update(reports_made=[r for r in c["reports_made"] if r["id"] not in gone]))
+
+
+def _tidy_reports(job_id: str) -> None:
+    try:
+        if storage.ai_job_content(storage.ai_job_row(job_id)).get("full"):
+            sync_reports(job_id)
+            discard_stale(job_id)
+    except Exception:
+        log.exception("Could not tidy an AI analysis's reports")
+
+
 def stop(job_id: str) -> bool:
     moved = storage.ai_job_set_state(job_id, "stopped", only_from=ACTIVE)
     conn = _stopping.get(job_id)
     if conn is not None:
         _hang_up(conn)
+    if moved:
+        _tidy_reports(job_id)
     return moved
 
 
@@ -568,6 +639,8 @@ def _finish(job_id: str, run: _Run) -> None:
         note_event(job_id, "Answered, without checked citations.")
         state, resume_at = "done", None
     storage.ai_job_set_state(job_id, state, resume_at, only_from=("running",))
+    if state == "failed":
+        _tidy_reports(job_id)
 
 
 def _after_session(job_id: str, run: _Run) -> str:

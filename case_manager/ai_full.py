@@ -88,8 +88,8 @@ in "findings". Mark a finding the Checker still challenges as disputed, and give
 applied in India at the time (and whether a source is later), your opinion kept apart and labelled, what was not \
 examined, and what records to ask for.
 - You may be called between rounds, to report only the findings that have held so far: you are told which. The rest \
-wait. A finding that has changed since it was reported is listed again: say what changed, and which report this \
-supersedes.
+wait. A report that states a finding which has since changed, or become disputed, is out of date: rewrite it whole, \
+with its id in "replaces" and all the findings it covered, rather than adding another report.
 - An index is made automatically; don't write one.
 - Then call finish_phase with a short summary of the outcome.""",
 }
@@ -234,7 +234,19 @@ def unreported(content: dict) -> list:
     """The findings no report states as they now are."""
     return [f["id"] for f in content["findings"]
             if not any(f["id"] in r["findings"] and r.get("states", {}).get(f["id"], as_reported(f)) == as_reported(f)
-                       for r in content["reports_made"])]
+                       for r in content["reports_made"] if not r.get("superseded"))]
+
+
+def stale(content: dict) -> list:
+    """The reports that state a finding otherwise than it now stands, and have not been replaced."""
+    now = {f["id"]: as_reported(f) for f in content["findings"]}
+    return [r for r in content["reports_made"] if not r.get("superseded")
+            and any(i in now and was != now[i] for i, was in r.get("states", {}).items())]
+
+
+def _rewrites(content: dict) -> list:
+    return [f"- rewrite report {r['id']} ({r['name']}) with replaces, covering {', '.join(r['findings'])}"
+            for r in stale(content)]
 
 
 def ready(content: dict) -> list:
@@ -242,14 +254,16 @@ def ready(content: dict) -> list:
     if len(content["reports_made"]) >= MAX_REPORTS:
         return []
     upheld = {f["id"] for f in content["findings"] if f["check"] == "upheld"}
-    return [i for i in unreported(content) if i in upheld]
+    rewritten = {i for r in stale(content) for i in r["findings"]}
+    return [i for i in unreported(content) if i in upheld and i not in rewritten]
 
 
 def interim_note(content: dict) -> str:
     if content["full"]["phase"] != "report" or not content["full"].get("resume"):
         return ""
-    return ("This is between rounds. Report now only these findings, which have held and are in no report as they now "
-            f"stand: {', '.join(ready(content)) or 'none left'}. The rounds carry on afterwards.")
+    return "\n".join(["This is between rounds: do only what follows, and the rounds carry on afterwards."]
+                     + ([f"Report these findings, which have held: {', '.join(ready(content))}."] if ready(content) else [])
+                     + _rewrites(content))
 
 
 def outstanding(content: dict) -> str:
@@ -263,13 +277,17 @@ def outstanding(content: dict) -> str:
     if phase == "check":
         return "\n".join(f"- check {f['id']}" for f in unchecked(content))
     if phase == "report":
+        lines = _rewrites(content)
         if content["full"].get("resume"):  # between rounds
-            return f"- report findings {', '.join(ready(content))}" if ready(content) else ""
-        if len(content["reports_made"]) >= MAX_REPORTS:
-            return ""
-        if not content["reports_made"]:
-            return "- write the reports"
-        return f"- findings in no report yet: {', '.join(unreported(content))}" if unreported(content) else ""
+            lines += [f"- report findings {', '.join(ready(content))}"] if ready(content) else []
+        elif len(content["reports_made"]) < MAX_REPORTS:
+            rewritten = {i for r in stale(content) for i in r["findings"]}
+            left = [i for i in unreported(content) if i not in rewritten]
+            if not content["reports_made"]:
+                lines.append("- write the reports")
+            elif left:
+                lines.append(f"- findings in no report yet: {', '.join(left)}")
+        return "\n".join(lines)
     return ""
 
 
@@ -304,7 +322,7 @@ def next_step(content: dict) -> tuple[str, int, list | None]:
     if full["phase"] == "report" and full.get("resume"):
         return (*full["resume"], None)
     phase, number = after(content)
-    if full["phase"] == "check" and phase not in ("report", "done") and content.get("target") and ready(content):
+    if full["phase"] == "check" and phase not in ("report", "done") and content.get("target") and (ready(content) or stale(content)):
         return "report", full["round"], [phase, number]
     return phase, number, None
 
@@ -393,7 +411,7 @@ def index_markdown(content: dict, summary: str) -> str:
     used = [r["class"] for r in content["reports_made"] if r["class"] != "index"]
     for cls in sorted(dict.fromkeys(used), key=lambda c: CLASSES.index(c.split("-")[0]) if c.split("-")[0] in CLASSES else len(CLASSES)):
         lines += [f"| {cls.capitalize()} | {_cell(r['name'])} | {', '.join(r['findings'])} |"
-                  for r in content["reports_made"] if r["class"] == cls]
+                  for r in content["reports_made"] if r["class"] == cls and not r.get("superseded")]
     lines += ["", "## Findings", "", f"| Finding | Status | {'Reviewer' if content['full'].get('merged') else 'Checker'} |", "| --- | --- | --- |"]
     for f in content["findings"]:
         lines.append(f"| {f['id']} {_cell(f['claim'])} | {f['status'].replace('_', ' ')} | "

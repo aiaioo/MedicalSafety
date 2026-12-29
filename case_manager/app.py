@@ -7613,8 +7613,9 @@ class AiHelpers:
         return {"id": doc_id, "title": title, "pages": count, "pmcid": pmcid}
 
     @staticmethod
-    def write_report(user_id, content, title, markdown, citations):
-        """Saves Claude's report, highlighting what it quotes. Returns {"id", "name"}."""
+    def write_report(user_id, content, title, markdown, citations, replaces=None):
+        """Saves Claude's report, highlighting what it quotes; over the report `replaces`, if given. Returns
+        {"id", "name", "saved_at"}."""
         target = content["target"]
         if storage.get_role(user_id, "cause", target["cause"]) not in ("owner", "editor", "creator"):
             raise ai_materials.ToolError("The user may no longer create reports in this cause.")
@@ -7636,21 +7637,26 @@ class AiHelpers:
         notice = (f"Written by AI (Claude {content['model'].title()}) on {now:%d %B %Y}, at the request of "
                   f"{storage.user_names([user_id]).get(user_id, 'a user')}. Nobody has checked it: check each "
                   "statement against the documents.")
-        report_id = new_object_id()
+        held = storage.get_report(replaces) if replaces else None
+        report_id = replaces if held else new_object_id()
         name = f"AI: {title}"
         data = {"name": name, "doc": sanitize_report_doc(ai_report.build(notice, markdown, citations, snippet)),
                 "source_doc": "", "source_type": "pdf", "margins": dict(REPORT_DEFAULT_MARGINS),
                 "pageNumbers": dict(REPORT_DEFAULT_PAGE_NUMBERS),
                 "created_at": now.isoformat(), "updated_at": now.isoformat()}
-        storage.save_report(report_id, data, owner_id=target["owner"], link=("cause", target["cause"]),
-                            editor_id=target["editor"])
+        if held:
+            storage.save_report(report_id, {**held, "name": name, "doc": data["doc"], "updated_at": data["updated_at"]})
+        else:
+            storage.save_report(report_id, data, owner_id=target["owner"], link=("cause", target["cause"]),
+                                editor_id=target["editor"])
+        saved_at = storage.get_report(report_id)["updated_at"]
         try:
             storage.log_activity("save", "report", report_id, user_id, "Written by AI")
             for doc_id, page in sorted(changed):
                 storage.log_activity("save", "source", doc_id, user_id, f"AI annotations, page {page}")
         except Exception:
             app.logger.exception("Could not log an AI report")
-        return {"id": report_id, "name": name}
+        return {"id": report_id, "name": name, "saved_at": saved_at}
 
     @staticmethod
     def blackouts(doc_id):
