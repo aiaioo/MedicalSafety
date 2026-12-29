@@ -448,6 +448,29 @@
       'cross-examination). Cite the page for what you rely on. List the most important gaps first. Where something may only ' +
       'be missing from the documents you were given, say so and do not assume that it does not exist. If no evidence ' +
       'affidavit has been filed or selected, say that.',
+    information: 'You are advising the complainant. Identify what is still unknown that matters to the case: places where the ' +
+      'allegations outrun the documents, events or times that are unaccounted for, and points where the accounts conflict. ' +
+      'For each unknown:\n' +
+      '1. Say why it matters, and which answer would help or hurt the complainant.\n' +
+      '2. List the records that would settle it and are likely to be with the respondents or a third party, for an ' +
+      'application for production of documents. Describe each precisely, with the page showing that it probably exists.\n' +
+      '3. Draft interrogatories on the assumption that the respondents see them all at once and can coordinate their ' +
+      'answers. Ask each respondent separately for specific names, times, values and sources of knowledge, which can be ' +
+      'checked against records and each other. Make \u201cnot recorded\u201d or \u201cdo not recall\u201d useful admissions.\n' +
+      '4. Draft cross-examination questions on the assumption that the witness does not know them or their order. Use short ' +
+      'questions, one fact each. Commit the witness to an account before putting the contradicting document to them, and ' +
+      'say what to ask next for each likely answer.\n\n' +
+      'Mark any question whose likely answer could damage the complainant\u2019s case. Cite the page for what you rely on. ' +
+      'List first the unknowns that could change the outcome.',
+    disproven: 'Identify the allegations of wrongdoing, impropriety or negligence that do not stand, either because the evidence ' +
+      'suggests that the complainant was mistaken about what happened, or because what was done is permitted by the ' +
+      'protocols, guidelines or law that applied at the time.\n\n' +
+      'For each, quote the allegation and say which of these two reasons applies. If the complainant was mistaken, set ' +
+      'out the evidence that shows what really happened. If the practice is permitted, name the protocol, guideline or ' +
+      'law, say what it allows and on what conditions, and check from the records whether those conditions were met. ' +
+      'Then give the complainant\u2019s best answer, and say how firmly the allegation is disproven.\n\n' +
+      'Do not count an allegation as disproven merely because it has not been proved: list those separately. Do not ' +
+      'rely on a protocol you have not been able to check; say that it needs checking. Cite the page for what you rely on.',
     blackout: 'Black out the personal information in the selected documents: whatever identifies the patient, any of their ' +
       'relatives, and anyone attending or signing for them (names, addresses, phone numbers, email addresses, identity, ' +
       'hospital, registration, insurance and bill numbers, dates of birth, signatures, photographs and barcodes). Leave ' +
