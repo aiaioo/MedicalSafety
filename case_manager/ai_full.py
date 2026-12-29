@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import math
 
-PAGES_PER_SESSION = 40  # after which a fresh session carries on, so that no session's context grows too large
+PAGES_PER_SESSION = 120  # after which another session carries on, so that no session's context grows too large
 MAX_SESSIONS = 100
 USUAL_ROUNDS = 3  # only for estimating sessions and time: the rounds themselves are not limited
 MAX_FINDINGS = 150
@@ -44,7 +44,8 @@ This is a full analysis, not a single question. Several agents work on it in tur
 one session of one of them: only what is recorded with the tools is passed on. The truth matters more than winning: a \
 claim that does not survive checking is recorded as such, never dressed up. Allegations and defences are both claims to \
 test, not evidence. Cite nothing you have not seen. Do not use submit_answer or save_note; end your part with \
-finish_phase. If you are told there is enough for this session, record what you have and end your turn.
+finish_phase. If you are told this session has done its share of the reading, record what you have and end your turn: that is the
+planned way of handing on to the next session, so do not describe it as a limit or a problem.
 Keep the team's working notebook (notebook): leads still to follow, doubts, what you mean to check next, as they occur \
 to you, since you may be cut off. Mark an entry done once it is dealt with. Findings and page records go in their own \
 tools, not there.

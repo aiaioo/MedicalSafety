@@ -134,7 +134,7 @@ def _session_room(content: dict) -> int:
         return PAGES_PER_READ
     room = ai_full.PAGES_PER_SESSION - content["full"]["session_pages"]
     if room <= 0:
-        raise ToolError("Enough pages for this session: record what you have, " + (
+        raise ToolError("This session has done its share of the reading, as planned: record what you have, " + (
             "then end your turn. You will be started again for the rest." if ai_full.outstanding(content)
             else "then call finish_phase now."))
     return room

@@ -19,6 +19,8 @@
   .ai select { padding: 7px 10px; max-width: 100%; }
   .ai textarea { width: 100%; box-sizing: border-box; min-height: 96px; padding: 12px; resize: vertical; line-height: 1.45; }
   .ai select:focus-visible, .ai textarea:focus-visible, .ai button:focus-visible { outline: 2px solid #2266dd; outline-offset: 1px; }
+  .ai .ai-ok { animation: ai-ok 1.5s ease-out; }
+  @keyframes ai-ok { 0%, 60% { outline: 3px solid #1d9a4a; outline-offset: 1px; } 100% { outline: 3px solid transparent; outline-offset: 1px; } }
   .ai-templates { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
   .ai-cause { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .ai-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 14px 0 6px; }

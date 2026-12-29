@@ -508,6 +508,19 @@
   var STATES = { queued: 'Waiting its turn', running: 'Working', waiting: 'Needs your reply', paused: 'Paused',
                  done: 'Answered', failed: 'Failed', stopped: 'Stopped' };
 
+  // A green border shows that a control's command was taken. The box may be redrawn as a result, with another button
+  // in the pressed one's place (Resume for Pause), so which to flash is noted and applied to whatever is then there.
+  var flash = null;
+  function showFlash() {
+    if (!flash || Date.now() > flash.until || !shown[flash.id]) return;
+    var box = shown[flash.id].box, target = box.querySelector('[data-c="' + flash.key + '"]') || box;
+    target.classList.add('ai-ok');
+  }
+  function taken(id, key) {
+    flash = { id: id, key: key, until: Date.now() + 1500 };
+    showFlash();
+  }
+
   function jobBox(job) {
     var active = ['queued', 'running', 'waiting', 'paused'].indexOf(job.state) >= 0;
     var mine = !job.by;  // else someone else's analysis of this cause, to read (and, for its owner, stop)
@@ -548,10 +561,10 @@
       var note = el('textarea', { maxlength: '4000', 'data-k': 'note', 'aria-label': 'Tell the team something',
                                   placeholder: 'Tell the team something; it is taken up from the next session' });
       children.push(el('div', { 'class': 'ai-follow' }, [note,
-        el('button', { type: 'button', 'class': 'btn', text: 'Send', onclick: function () {
+        el('button', { type: 'button', 'class': 'btn', 'data-c': 'send', text: 'Send', onclick: function () {
           if (!note.value.trim()) return;
           call('/ai/api/job/' + job.id + '/note', { method: 'POST', body: { text: note.value } })
-            .then(function () { note.value = ''; refresh(); }).catch(function (e) { problem(e.message); });
+            .then(function () { note.value = ''; taken(job.id, 'send'); refresh(); }).catch(function (e) { problem(e.message); });
         } })]));
     }
     if (job.state === 'waiting' && job.asking && mine) {
@@ -559,7 +572,7 @@
       children.push(el('div', { 'class': 'ai-ask' }, [markdown(job.asking.question), reply,
         el('button', { type: 'button', 'class': 'ai-primary', text: 'Reply', onclick: function () {
           call('/ai/api/job/' + job.id + '/reply', { method: 'POST', body: { text: reply.value } })
-            .then(refresh).catch(function (e) { problem(e.message); });
+            .then(function () { taken(job.id, 'reply'); refresh(); }).catch(function (e) { problem(e.message); });
         } })]));
     }
     // A report says it all: its link is enough, without the summary and sources here too.
@@ -640,19 +653,19 @@
     var hold = null;
     var held = job.state === 'paused' && !job.resume_at;
     if (mine && job.full && (held || ['queued', 'running', 'paused'].indexOf(job.state) >= 0)) {
-      hold = el('button', { type: 'button', 'class': 'btn', text: held ? 'Resume' : 'Pause', onclick: function () {
+      hold = el('button', { type: 'button', 'class': 'btn', 'data-c': 'hold', text: held ? 'Resume' : 'Pause', onclick: function () {
         call('/ai/api/job/' + job.id + (held ? '/resume' : '/pause'), { method: 'POST' })
-          .then(refresh).catch(function (e) { problem(e.message); });
+          .then(function () { taken(job.id, 'hold'); refresh(); }).catch(function (e) { problem(e.message); });
       } });
     }
     var wrap = null;
     if (job.full && active && job.full.can_wrap_up) {
-      wrap = el('button', { type: 'button', 'class': 'btn', text: 'Write the reports now',
+      wrap = el('button', { type: 'button', 'class': 'btn', 'data-c': 'wrap', text: 'Write the reports now',
                             title: 'No more rounds: the reports are written from the findings as they stand', onclick: function () {
         if (!window.confirm('Stop the rounds of questions and checks, and write the reports from the findings as they stand?')) return;
         wrap.disabled = true;
         call('/ai/api/job/' + job.id + '/wrap-up', { method: 'POST' })
-          .then(refresh).catch(function (e) { wrap.disabled = false; problem(e.message); });
+          .then(function () { taken(job.id, 'wrap'); refresh(); }).catch(function (e) { wrap.disabled = false; problem(e.message); });
       } });
     }
     children.push(el('div', { 'class': 'ai-job-foot' }, [
@@ -660,11 +673,11 @@
       write,
       follow,
       hold,
-      !mine && !(active && job.can_stop) ? null : el('button', { type: 'button', 'class': 'btn', text: active ? 'Stop' : 'Delete', onclick: function () {
+      !mine && !(active && job.can_stop) ? null : el('button', { type: 'button', 'class': 'btn', 'data-c': 'stop', text: active ? 'Stop' : 'Delete', onclick: function () {
         if (!mine && !window.confirm('Stop ' + job.by + '’s analysis? It cannot be carried on afterwards.')) return;
         if (!active && !window.confirm('Delete this question and its answer?')) return;
         call('/ai/api/job/' + job.id + (active ? '/stop' : ''), { method: active ? 'POST' : 'DELETE' })
-          .then(refresh).catch(function (e) { problem(e.message); });
+          .then(function () { taken(job.id, 'stop'); refresh(); }).catch(function (e) { problem(e.message); });
       } })]));
     return el('article', { 'class': 'ai-card' }, children);
   }
@@ -717,6 +730,7 @@
     Object.keys(threads).forEach(function (id) {
       if (!members[id]) { threads[id].remove(); delete threads[id]; }
     });
+    showFlash();
     if (goTo && shown[goTo]) {
       shown[goTo].box.scrollIntoView({ behavior: 'smooth', block: 'start' });
       goTo = null;
