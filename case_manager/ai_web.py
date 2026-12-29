@@ -240,7 +240,7 @@ def _full(data: dict, reports: list) -> dict:
                 sections.append([chosen["id"], i, section["level"]])
     limit = data.get("sessions")
     limit = min(max(limit, 1), ai_full.MAX_SESSIONS) if isinstance(limit, int) else 10
-    return ai_full.new(limit, sections)
+    return ai_full.new(limit, sections, data.get("merged") is True)
 
 
 def _create():
@@ -327,13 +327,14 @@ def _public(citations: list) -> list:
 def _full_summary(content: dict) -> dict:
     full = content["full"]
     return {"sessions": content["attempts"], "limit": full["limit"], "phase": full["phase"],
-            "agent": ai_full.AGENTS[full["phase"]], "round": full["round"],
+            "agent": ai_full.agent(full), "merged": full.get("merged", False), "round": full["round"],
             "coverage": [{k: c[k] for k in ("title", "total", "done", "not_relevant")}
                          for c in ai_full.coverage(content)],
             "findings": [{**{k: f[k] for k in ("id", "claim", "status", "detail", "check", "checks", "reply")},
                           "citations": _public(f["citations"])} for f in content["findings"]],
             "questions": content["questions"],
             "reports": [{k: r[k] for k in ("id", "name")} for r in content["reports_made"]],
+            "can_wrap_up": ai_full.can_wrap_up(content),
             "team": content["team"], "tokens": content.get("tokens"), "notebook": content.get("notebook", [])}
 
 
@@ -391,6 +392,21 @@ def api_pause(job_id, action):
             _one_at_a_time()
         if not (ai_jobs.pause if action == "pause" else ai_jobs.resume)(job_id):
             raise Refused("That can't be done now.", 409)
+    return jsonify({"ok": True})
+
+
+@bp.route("/api/job/<job_id>/wrap-up", methods=["POST"])
+def api_wrap_up(job_id):
+    """No more rounds: have a full analysis write its reports now."""
+    row = _own_job(job_id)
+    with ai_jobs.slot:
+        content = storage.ai_job_content(row)
+        if not content.get("full") or not ai_full.can_wrap_up(content):
+            raise Refused("The reports can't be asked for now.", 409)
+        if row["state"] == "waiting" or (row["state"] == "paused" and row["resume_at"] is None):
+            _one_at_a_time()
+        if not ai_jobs.wrap_up(job_id):
+            raise Refused("This isn't an analysis in progress.", 409)
     return jsonify({"ok": True})
 
 

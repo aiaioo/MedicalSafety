@@ -212,11 +212,13 @@ def expected_end(row: dict, content: dict) -> datetime:
     full = content["full"]
     if full["phase"] == "report":
         sessions = 1
+    elif full.get("wrap_up"):  # the session under way, then the Reporter
+        sessions = 2
     else:
         unread = sum(len(c["left"]) for c in ai_full.coverage(content))
-        sessions = math.ceil(unread / ai_full.PAGES_PER_SESSION) * 2 \
-            + max(ai_full.USUAL_ROUNDS - max(full["round"] - 1, 0), 1) * 3 + 1
-    sessions = max(min(sessions, full["limit"] - content["attempts"] + 1), 1)
+        # reading at the pace it has gone so far; until a session has finished, at a guess
+        pace = full["pages_timed"] / full["timed"] if full.get("pages_timed") else ai_full.PAGES_PER_SESSION / 2
+        sessions = math.ceil(unread / pace) + max(ai_full.USUAL_ROUNDS - max(full["round"] - 1, 0), 1) * (3 if full.get("merged") else 4) + 1
     each = full["seconds"] / full["timed"] if full.get("timed") else SESSION_SECONDS
     start = max(row["resume_at"], datetime.now(timezone.utc)) if row["resume_at"] else datetime.now(timezone.utc)
     return start + timedelta(seconds=sessions * each)
@@ -263,6 +265,27 @@ def answer_question(job_id: str, text: str) -> bool:
             c["may_redact"] = not c.get("full") and (bool(c.get("may_redact")) or wants_redaction(text))
         change(job_id, edit)
         storage.ai_job_set_state(job_id, "queued")
+    _wake.set()
+    return True
+
+
+def wrap_up(job_id: str) -> bool:
+    """Has a full analysis write its reports after the session under way, if any. One waiting for a reply, or paused
+    by the user, carries on; one paused for the usage limit still waits for it."""
+    with _lock:
+        row = storage.ai_job_row(job_id)
+        if row is None or row["state"] not in ACTIVE:
+            return False
+
+        def edit(c):
+            ai_full.wrap_up(c)
+            if c["asking"]:
+                c["clarifications"].append({"question": c["asking"]["question"], "answer": ai_full.WRAP_UP})
+                c["asking"] = None
+        change(job_id, edit)
+        if row["state"] == "waiting" or (row["state"] == "paused" and row["resume_at"] is None):
+            storage.ai_job_set_state(job_id, "queued", only_from=("waiting", "paused"))
+        note_event(job_id, "You asked for the reports now.")
     _wake.set()
     return True
 
@@ -407,6 +430,7 @@ def _begin(row: dict) -> dict | None:
     def begin(c):
         c["attempts"] += 1
         if c.get("full"):
+            ai_full.start_session(c["full"])
             c["full"].update(opened=[], session_pages=0, ended=False, began=time.time())
             c["model"] = ai_full.MODELS[c["full"]["phase"]]
     content = change(job_id, begin)
@@ -416,7 +440,7 @@ def _begin(row: dict) -> dict | None:
     elif not full and content["attempts"] > MAX_ATTEMPTS:
         note_event(job_id, "Given up: this job has been restarted too many times.")
     else:
-        note_event(job_id, f"{ai_full.AGENTS[full['phase']]}, session {content['attempts']} of up to {full['limit']}."
+        note_event(job_id, f"{ai_full.agent(full)}, session {content['attempts']} of up to {full['limit']}."
                    if full else "Started." if content["attempts"] == 1 else "Carrying on.")
         return content
     storage.ai_job_set_state(job_id, "failed", only_from=("running",))
@@ -426,16 +450,16 @@ def _begin(row: dict) -> dict | None:
 def _request(row: dict, content: dict, token: str, seen: dict) -> dict:
     """What the runner is sent. `seen`: {agent: (page records it has had, pages it has opened)}, of those running."""
     full = content.get("full")
-    system = SYSTEM + (ai_full.system_for(full["phase"]) if full else "") \
+    system = SYSTEM + (ai_full.system_for(full) if full else "") \
         + (SYSTEM_REPORT if content.get("may_write") else "") \
         + (SYSTEM_REDACT if content.get("may_redact") else "") \
         + (SYSTEM_ALLEGATIONS if content.get("may_allege")
-           and (not full or "add_allegation" in ai_full.TOOLS[full["phase"]]) else "")
+           and (not full or "add_allegation" in ai_full.tools(full)) else "")
     memory = ai_memory.prompt(content["scope"]["id"], row["user_id"])
     request = {"prompt": _prompt(content) + memory, "system": system, "model": content["model"], "mcp_url": MCP_URL,
                "mcp_token": token, "user_key": storage_key_for(row["user_id"])}
     if full and KEEP_AGENTS:
-        agent = ai_full.AGENTS[full["phase"]]
+        agent = ai_full.agent(full)
         had = seen.get(agent)
         request.update(keep=True, agent=agent, restart=bool(had) and had[1] >= ai_full.RECYCLE_PAGES,
                        resume_prompt=ai_full.resume_prompt(content, had[0]) + memory if had else request["prompt"])
@@ -522,6 +546,8 @@ def _finish(job_id: str, run: _Run) -> None:
             began = full.pop("began")
             if not run.resume_at:  # one cut off by a usage limit says nothing about that
                 full.update(seconds=full.get("seconds", 0) + time.time() - began, timed=full.get("timed", 0) + 1)
+                if full["phase"] == "read":  # every session timed so far was reading
+                    full["pages_timed"] = sum(x["done"] for x in ai_full.coverage(c))
     content = change(job_id, ended)
     if content["answer"]:
         note_event(job_id, "Answered.")
@@ -552,14 +578,14 @@ def _after_session(job_id: str, run: _Run) -> str:
         note_event(job_id, run.error or "Stopped: two sessions in a row got no further.")
         return "failed"
     left = sum(len(c["left"]) for c in ai_full.coverage(content))
-    where = f"{left} pages still to read" if left else f"the {ai_full.AGENTS[full['phase']]}'s part under way"
+    where = f"{left} pages still to read" if left else f"the {ai_full.agent(full)}'s part under way"
     if content["attempts"] >= full["limit"]:
         change(job_id, lambda c: c.update(asking={"limit": True, "question":
                f"The limit of {full['limit']} sessions is reached, with {where}. Reply to allow {full['batch']} more "
                "(anything you write is passed on), or press Stop."}))
         note_event(job_id, "Waiting for your reply.")
         return "waiting"
-    note_event(job_id, f"Session ended; next, the {ai_full.AGENTS[full['phase']]}.")
+    note_event(job_id, f"Session ended; next, the {ai_full.agent(full)}.")
     return "queued"
 
 

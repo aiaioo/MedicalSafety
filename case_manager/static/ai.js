@@ -189,7 +189,8 @@
       dialog.showModal();
       return new Promise(function (resolve) {
         dialog.addEventListener('close', function () {
-          resolve(dialog.returnValue === 'start' ? { sessions: Number($('fullSessions').value) || need.sessions } : null);
+          resolve(dialog.returnValue === 'start' ? { sessions: Number($('fullSessions').value) || need.sessions,
+                                                      merged: $('fullMerged').checked } : null);
         }, { once: true });
       });
     });
@@ -206,7 +207,7 @@
       return agreeToOcr(cause, picked.documents).then(function (ocr) {
         if (ocr === null) return;
         return call('/ai/api/jobs', { method: 'POST', body: {
-          full: true, sessions: limits.sessions, cause: cause, question: $('question').value,
+          full: true, sessions: limits.sessions, merged: limits.merged, cause: cause, question: $('question').value,
           documents: picked.documents, reports: picked.reports, ocr: ocr
         } }).then(function () {
           $('question').value = '';
@@ -348,7 +349,7 @@
 
   // A full analysis: the ledger of findings, the rounds and what has been read.
   function analysis(job) {
-    var f = job.full;
+    var f = job.full, checker = f.merged ? 'Reviewer' : 'Checker';
     var counts = Object.keys(STATUS).map(function (s) {
       var n = f.findings.filter(function (x) { return x.status === s; }).length;
       return n ? n + ' ' + STATUS[s].toLowerCase() : null;
@@ -358,10 +359,10 @@
     ].concat(f.findings.map(function (x) {
       return el('div', { 'class': 'ai-finding' }, [
         el('div', {}, [el('strong', { text: x.id + ' ' + x.claim })]),
-        el('div', { 'class': 'ai-muted', text: STATUS[x.status] + ' · ' + (x.check === 'upheld' ? 'Upheld by the Checker'
-          : x.check === 'challenged' ? 'Disputed by the Checker' : 'Not yet checked') }),
+        el('div', { 'class': 'ai-muted', text: STATUS[x.status] + ' · ' + (x.check === 'upheld' ? 'Upheld by the ' + checker
+          : x.check === 'challenged' ? 'Disputed by the ' + checker : 'Not yet checked') }),
         x.detail ? el('div', { text: x.detail }) : null,
-        x.check === 'challenged' ? el('div', { 'class': 'ai-exchange', text: 'Checker: ' + x.checks[x.checks.length - 1].reason }) : null,
+        x.check === 'challenged' ? el('div', { 'class': 'ai-exchange', text: checker + ': ' + x.checks[x.checks.length - 1].reason }) : null,
         x.citations.length ? citations(job, x).node : null]);
     })));
     var coverage = el('details', { 'class': 'ai-part', 'data-k': 'coverage' }, [el('summary', { text: 'Coverage' })].concat(
@@ -486,7 +487,7 @@
       (a.resume_at && a.limit ? limitReached(a.limit) + ' It refreshes at about ' + when(a.resume_at) +
         ', when the analysis resumes. ' : '') +
       'It should end by about ' + when(a.ends) + ': a rough estimate, sooner if the findings are settled early, later if ' +
-      'usage limits pause it.';
+      'they need more rounds or usage limits pause it.';
   }
 
   var STATES = { queued: 'Waiting its turn', running: 'Working', waiting: 'Needs your reply', paused: 'Paused',
@@ -498,7 +499,8 @@
                  job.pages_read + ' of ' + job.pages_total + ' selected pages read',
                  job.full ? 'Full agentic analysis, session ' + job.full.sessions + ' of up to ' + job.full.limit : null,
                  job.full && active ? (job.full.round ? 'round ' + job.full.round + ': ' : '') +
-                   DOING[job.full.phase] : null]
+                   (job.full.agent === 'Reviewer' ? 'the Reviewer is testing the findings and asking questions'
+                                                      : DOING[job.full.phase]) : null]
       .filter(Boolean).join(' · ');
     var children = [
       el('div', { 'class': 'ai-job-head' }, [el('h2', { text: job.question }),
@@ -627,7 +629,18 @@
           .then(refresh).catch(function (e) { problem(e.message); });
       } });
     }
+    var wrap = null;
+    if (job.full && active && job.full.can_wrap_up) {
+      wrap = el('button', { type: 'button', 'class': 'btn', text: 'Write the reports now',
+                            title: 'No more rounds: the reports are written from the findings as they stand', onclick: function () {
+        if (!window.confirm('Stop the rounds of questions and checks, and write the reports from the findings as they stand?')) return;
+        wrap.disabled = true;
+        call('/ai/api/job/' + job.id + '/wrap-up', { method: 'POST' })
+          .then(refresh).catch(function (e) { wrap.disabled = false; problem(e.message); });
+      } });
+    }
     children.push(el('div', { 'class': 'ai-job-foot' }, [
+      wrap,
       write,
       follow,
       hold,

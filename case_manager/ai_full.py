@@ -1,7 +1,9 @@
 """The full analysis (for accounts ticked "Agent user"): four Claude agents work through a case, over as many sessions
 as it takes. The Worker reads everything and keeps a ledger of findings; then, in rounds, the Questioner argues for
 negligence and asks questions, the Worker answers, and the Checker tries to break the findings, for as many rounds as
-there is something to ask or to object to; then the Reporter writes the reports. Each session is one agent in one phase, and the app passes on between them what they recorded.
+there is something to ask or to object to. The Reporter writes up the findings that have held after any round that has
+new ones, and the rest at the end. The user may have one Reviewer do the Questioner's and the Checker's work (see agent).
+Each session is one agent in one phase, and the app passes on between them what they recorded.
 
 What has been covered is recorded here from the tool calls, not taken from what Claude says it read: a page counts once
 it was opened and then recorded, in the same session. A phase ends only when finish_phase finds its work done. This
@@ -18,7 +20,7 @@ USUAL_ROUNDS = 3  # only for estimating sessions and time: the rounds themselves
 MAX_FINDINGS = 150
 MAX_NOTEBOOK = 200
 MAX_QUESTIONS_PER_ROUND = 12
-MAX_REPORTS = 12
+MAX_REPORTS = 40  # those written between rounds included
 MAX_STALLS = 2  # sessions in a row that got nowhere
 STATUSES = ("proved", "arguable", "not_borne_out", "cannot_be_tested")
 CLASSES = ("main", "supporting", "minor")
@@ -85,20 +87,46 @@ in "findings". Mark a finding the Checker still challenges as disputed, and give
 - Each report: what it covers, a chronology where it helps, the findings with their citations [n], the standard that \
 applied in India at the time (and whether a source is later), your opinion kept apart and labelled, what was not \
 examined, and what records to ask for.
+- You may be called between rounds, to report only the findings that have held so far: you are told which. The rest \
+wait. A finding that has changed since it was reported is listed again: say what changed, and which report this \
+supersedes.
 - An index is made automatically; don't write one.
 - Then call finish_phase with a short summary of the outcome.""",
 }
 
+# The Questioner and the Checker as one, in the "check" phase of an analysis whose user chose that.
+SYSTEM["review"] = _COMMON + """You are the Reviewer. You test the findings and look for what is missing. In what you \
+are told and shown, "the Checker" is you.
+- For every finding awaiting a check, open the cited pages and whatever else bears on it, look for what the Worker \
+missed, for the other side's best answer, for standards later than the events, and for causation assumed rather than \
+shown. Then call check_finding: upheld, or challenged with what is wrong and what would settle it.
+- Then, arguing for negligence on the patient's side, ask (ask_question) what would matter most: omissions, delays, \
+contradictions, lines of evidence not followed, standards of the time not applied, findings dismissed too easily. Where \
+the task is to defend the hospital, these are the points the patient's side would press against that defence.
+- Ask only what the material or published sources could answer, and nothing already asked and answered. Asking nothing \
+is right when there is nothing left worth asking.
+- Then call finish_phase."""
 
 # A kept agent's instructions are fixed when it starts, so the Worker's cover both of its parts.
 SYSTEM["worker"] = SYSTEM["read"] + "\n\nLater turns may ask you to answer instead:\n" + SYSTEM["answer"][len(_COMMON):]
 AGENT_TOOLS = {"Worker": TOOLS["read"] | TOOLS["answer"], "Questioner": TOOLS["question"], "Checker": TOOLS["check"],
-               "Reporter": TOOLS["report"]}
+               "Reviewer": TOOLS["check"] | TOOLS["question"], "Reporter": TOOLS["report"]}
 RECYCLE_PAGES = 120  # a kept agent is replaced once it has opened this many pages, before its context gets too long
 
 
-def system_for(phase: str) -> str:
-    return SYSTEM["worker" if AGENTS[phase] == "Worker" else phase]
+def agent(full: dict) -> str:
+    """Who works in the present phase."""
+    return "Reviewer" if full.get("merged") and full["phase"] == "check" else AGENTS[full["phase"]]
+
+
+def tools(full: dict) -> set:
+    """What may be used in the present phase."""
+    return AGENT_TOOLS["Reviewer"] if agent(full) == "Reviewer" else TOOLS[full["phase"]]
+
+
+def system_for(full: dict) -> str:
+    who = agent(full)
+    return SYSTEM["worker" if who == "Worker" else "review" if who == "Reviewer" else full["phase"]]
 
 
 def resume_prompt(content: dict, notes_seen: int) -> str:
@@ -107,7 +135,10 @@ def resume_prompt(content: dict, notes_seen: int) -> str:
     parts = ["Your next turn. You are now to " + {"read": "carry on reading.", "question": "ask questions.",
              "answer": "answer the open questions and challenges.", "check": "check the findings.",
              "report": "write the reports."}[full["phase"]]
+             + (" Ask questions too." if agent(full) == "Reviewer" else "")
              + (f" This is round {full['round']}." if full["round"] else "")]
+    if interim_note(content):
+        parts.append(interim_note(content))
     if content["team"]:
         parts.append("Notes from the user's team:\n" + "\n".join(f"- {t}" for t in content["team"]))
     if content["clarifications"]:
@@ -129,20 +160,20 @@ def resume_prompt(content: dict, notes_seen: int) -> str:
     return "\n\n".join(parts)
 
 
-def new(limit: int, sections: list) -> dict:
+def new(limit: int, sections: list, merged: bool = False) -> dict:
     """`sections`: [report_id, section, level] of each selected report section."""
-    return {"full": {"limit": limit, "batch": limit, "round": 0, "phase": "read", "ended": False,
+    return {"full": {"limit": limit, "batch": limit, "merged": merged, "round": 0, "phase": "read", "ended": False,
                      "sections": sections, "opened": [], "session_pages": 0, "stalls": 0, "mark": None},
             "pages_done": {}, "sections_done": [], "findings": [], "changes": 0, "questions": [], "reports_made": [],
             "team": [], "notebook": []}
 
 
 def suggested_sessions(pages: int) -> int:
-    return min(MAX_SESSIONS, math.ceil(pages / PAGES_PER_SESSION) * 2 + USUAL_ROUNDS * 3 + 2)
+    return min(MAX_SESSIONS, math.ceil(pages / PAGES_PER_SESSION) * 2 + USUAL_ROUNDS * 4 + 2)
 
 
 def allowed(content: dict) -> set:
-    return set() if content["full"]["ended"] else TOOLS[content["full"]["phase"]]
+    return set() if content["full"]["ended"] else tools(content["full"])
 
 
 def required(content: dict) -> list:
@@ -194,9 +225,31 @@ def unchecked(content: dict) -> list:
     return [f for f in content["findings"] if f["check"] is None]
 
 
+def as_reported(finding: dict) -> list:
+    """What of a finding a report states: if this changes, the finding has to be reported again."""
+    return [finding.get("claim"), finding.get("status"), finding.get("check") == "challenged"]
+
+
 def unreported(content: dict) -> list:
-    covered = {i for r in content["reports_made"] for i in r["findings"]}
-    return [f["id"] for f in content["findings"] if f["id"] not in covered]
+    """The findings no report states as they now are."""
+    return [f["id"] for f in content["findings"]
+            if not any(f["id"] in r["findings"] and r.get("states", {}).get(f["id"], as_reported(f)) == as_reported(f)
+                       for r in content["reports_made"])]
+
+
+def ready(content: dict) -> list:
+    """Those to report between rounds: the Checker has upheld them, and no report states them."""
+    if len(content["reports_made"]) >= MAX_REPORTS:
+        return []
+    upheld = {f["id"] for f in content["findings"] if f["check"] == "upheld"}
+    return [i for i in unreported(content) if i in upheld]
+
+
+def interim_note(content: dict) -> str:
+    if content["full"]["phase"] != "report" or not content["full"].get("resume"):
+        return ""
+    return ("This is between rounds. Report now only these findings, which have held and are in no report as they now "
+            f"stand: {', '.join(ready(content)) or 'none left'}. The rounds carry on afterwards.")
 
 
 def outstanding(content: dict) -> str:
@@ -210,6 +263,10 @@ def outstanding(content: dict) -> str:
     if phase == "check":
         return "\n".join(f"- check {f['id']}" for f in unchecked(content))
     if phase == "report":
+        if content["full"].get("resume"):  # between rounds
+            return f"- report findings {', '.join(ready(content))}" if ready(content) else ""
+        if len(content["reports_made"]) >= MAX_REPORTS:
+            return ""
         if not content["reports_made"]:
             return "- write the reports"
         return f"- findings in no report yet: {', '.join(unreported(content))}" if unreported(content) else ""
@@ -223,7 +280,12 @@ def after(content: dict) -> tuple[str, int]:
     report = ("report" if content.get("target") else "done"), number
     asked = any(q["round"] == number for q in content["questions"])
     if phase == "read":
-        return "question", 1
+        return ("check" if full.get("merged") else "question"), 1
+    if full.get("merged"):  # the Reviewer and the Worker take turns until nothing is open or challenged
+        if phase == "answer":
+            return "check", number + 1
+        if phase == "check":
+            return ("answer", number) if open_questions(content) or challenged(content) else report
     if phase == "question":
         if open_questions(content) or challenged(content):
             return "answer", number
@@ -234,6 +296,17 @@ def after(content: dict) -> tuple[str, int]:
         # another round while the Checker objects or the Questioner still had something to ask
         return ("question", number + 1) if asked or challenged(content) else report
     return "done", number
+
+
+def next_step(content: dict) -> tuple[str, int, list | None]:
+    """The phase and round to move to and, when that is the Reporter between rounds, what to carry on with after."""
+    full = content["full"]
+    if full["phase"] == "report" and full.get("resume"):
+        return (*full["resume"], None)
+    phase, number = after(content)
+    if full["phase"] == "check" and phase not in ("report", "done") and content.get("target") and ready(content):
+        return "report", full["round"], [phase, number]
+    return phase, number, None
 
 
 def section_read(content: dict, report_id: str, section: int) -> None:
@@ -281,6 +354,8 @@ def prompt(content: dict) -> str:
     parts = [f"Task:\n{content['question']}"]
     if full["round"]:
         parts.append(f"This is round {full['round']}.")
+    if interim_note(content):
+        parts.append(interim_note(content))
     if content["team"]:
         parts.append("Notes from the user's team while you work:\n" + "\n".join(f"- {t}" for t in content["team"]))
     if content["clarifications"]:
@@ -319,7 +394,7 @@ def index_markdown(content: dict, summary: str) -> str:
     for cls in sorted(dict.fromkeys(used), key=lambda c: CLASSES.index(c.split("-")[0]) if c.split("-")[0] in CLASSES else len(CLASSES)):
         lines += [f"| {cls.capitalize()} | {_cell(r['name'])} | {', '.join(r['findings'])} |"
                   for r in content["reports_made"] if r["class"] == cls]
-    lines += ["", "## Findings", "", "| Finding | Status | Checker |", "| --- | --- | --- |"]
+    lines += ["", "## Findings", "", f"| Finding | Status | {'Reviewer' if content['full'].get('merged') else 'Checker'} |", "| --- | --- | --- |"]
     for f in content["findings"]:
         lines.append(f"| {f['id']} {_cell(f['claim'])} | {f['status'].replace('_', ' ')} | "
                      f"{'disputed' if f['check'] == 'challenged' else f['check'] or 'not checked'} |")
@@ -332,6 +407,31 @@ def index_markdown(content: dict, summary: str) -> str:
     lines.append(f"- Rounds of questions and checks: {content['full']['round']}. "
                  f"Questions asked: {len(content['questions'])}.")
     return "\n".join(lines)
+
+
+REPORT_SESSIONS = 5  # allowed to the Reporter when the user asks for the reports early, whatever the limit
+WRAP_UP = ("Write the reports now, without further rounds. Say in them which findings are still disputed, unchecked or "
+           "waiting on an open question.")
+
+
+def can_wrap_up(content: dict) -> bool:
+    """Whether the user may cut the rounds short and have the reports written: once the reading is done."""
+    full = content["full"]
+    return bool(content.get("target")) and full["round"] >= 1 \
+        and (full["phase"] != "report" or bool(full.get("resume"))) \
+        and not full.get("wrap_up") and not content["answer"]
+
+
+def wrap_up(content: dict) -> None:
+    """Asks for the reports now. The Reporter takes over at the next session (see start_session)."""
+    full = content["full"]
+    full.update(wrap_up=True, resume=None, stalls=0, limit=max(full["limit"], content["attempts"] + REPORT_SESSIONS))
+    content["team"].append(WRAP_UP)
+
+
+def start_session(full: dict) -> None:
+    if full.get("wrap_up"):
+        full.update(phase="report", resume=None)
 
 
 def progressed(content: dict) -> bool:

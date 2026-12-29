@@ -302,7 +302,7 @@ def notebook(job_id, user_id, content, args):
         entries = c.setdefault("notebook", [])
         entry = next((n for n in entries if n["id"] == entry_id), None)
         if entry is None:
-            entry = {"id": f"N{len(entries) + 1:02d}", "agent": ai_full.AGENTS[c["full"]["phase"]], "text": text,
+            entry = {"id": f"N{len(entries) + 1:02d}", "agent": ai_full.agent(c["full"]), "text": text,
                      "done": False}
             entries.append(entry)
         entry.update(text=text or entry["text"], done=done)
@@ -358,7 +358,7 @@ def black_out(job_id, user_id, content, args):
 
 
 def remember(job_id, user_id, content, args):
-    agent = ai_full.AGENTS[content["full"]["phase"]] if content.get("full") else "Claude"
+    agent = ai_full.agent(content["full"]) if content.get("full") else "Claude"
     try:
         entry = ai_memory.remember(content, user_id, agent, str(args.get("text", "")), str(args.get("entry_id") or ""))
     except ai_memory.Refused as exc:
@@ -657,12 +657,12 @@ def finish_phase(job_id, user_id, content, args):
     left = ai_full.outstanding(content)
     if left:
         raise ToolError("Not finished. Still to do:\n" + left)
-    phase, number = ai_full.after(content)
+    phase, number, resume = ai_full.next_step(content)
     if phase == "done":
         _conclude(job_id, user_id, content, str(args.get("summary", "")).strip()[:6000])
 
     def edit(c):
-        c["full"].update(phase=c["full"]["phase"] if phase == "done" else phase, round=number, ended=True)
+        c["full"].update(phase=c["full"]["phase"] if phase == "done" else phase, round=number, ended=True, resume=resume)
         c["changes"] += 1
     ai_jobs.change(job_id, edit)
     return _text("Done. End your turn now.")
@@ -732,7 +732,9 @@ def _write_classed(job_id, user_id, content, args, title, body):
             raise ToolError("Every citation needs its number n.")
     ai_jobs.note_event(job_id, f"Writing the {cls} report: {title}"[:300])
     report = writer(user_id, content, f"{cls.capitalize()}: {title}"[:180], body[:150_000], citations)
-    ai_jobs.change(job_id, lambda c: c["reports_made"].append({**report, "class": cls, "findings": sorted(set(ids))}))
+    states = {f["id"]: ai_full.as_reported(f) for f in content["findings"] if f["id"] in ids}
+    ai_jobs.change(job_id, lambda c: c["reports_made"].append(
+        {**report, "class": cls, "findings": sorted(set(ids)), "states": states}))
     left = ai_full.unreported(storage.ai_job_content(storage.ai_job_row(job_id)))
     return _text(f"Saved, with report_id {report['id']}. " + (
         f"Findings in no report yet: {', '.join(left)}." if left else "Every finding is in a report."))
@@ -857,9 +859,9 @@ def _tools_for(job_id: str) -> list:
     row = storage.ai_job_row(job_id)
     content = storage.ai_job_content(row) if row is not None else {}
     if content.get("full"):
-        phase = content["full"]["phase"]
+        full = content["full"]
         # a kept agent is told its tools once, so all of its parts'; what each part may use is checked in call()
-        names = ai_full.AGENT_TOOLS[ai_full.AGENTS[phase]] if ai_jobs.KEEP_AGENTS else ai_full.TOOLS[phase]
+        names = ai_full.AGENT_TOOLS[ai_full.agent(full)] if ai_jobs.KEEP_AGENTS else ai_full.tools(full)
         names = names if content.get("may_allege") else names - ai_full._ALLEGATIONS
         return [_CLASSED if t["name"] == "write_report" else t for t in TOOLS if t["name"] in names]
     hidden = _FULL_ONLY if content.get("may_write") else _FULL_ONLY | {"write_report"}
