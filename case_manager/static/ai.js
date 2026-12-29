@@ -437,6 +437,17 @@
   var TEMPLATES = {
     complainant: crossExamination('respondents', 'the complainant\u2019s allegations'),
     respondents: crossExamination('complainant', 'the respondents\u2019 written versions, replies and affidavits'),
+    gaps: 'Find the gaps in the evidence in the selected documents. For each party, look for:\n' +
+      '- allegations or defences pleaded but not supported by any evidence;\n' +
+      '- points in the pleadings that the party\u2019s evidence affidavit leaves out, only repeats without proof, or contradicts;\n' +
+      '- statements in an affidavit about matters the witness does not appear to know first-hand, or that need expert evidence;\n' +
+      '- documents that are referred to but not produced, and records one would expect to exist that are missing, incomplete, illegible or altered;\n' +
+      '- conflicts between the affidavits and the medical records or other documents.\n\n' +
+      'For each gap, say which party bears the burden on that point, why the gap matters to the outcome, and how it could ' +
+      'be filled or used (a document to call for, an additional affidavit, an expert opinion, or a question in ' +
+      'cross-examination). Cite the page for what you rely on. List the most important gaps first. Where something may only ' +
+      'be missing from the documents you were given, say so and do not assume that it does not exist. If no evidence ' +
+      'affidavit has been filed or selected, say that.',
     blackout: 'Black out the personal information in the selected documents: whatever identifies the patient, any of their ' +
       'relatives, and anyone attending or signing for them (names, addresses, phone numbers, email addresses, identity, ' +
       'hospital, registration, insurance and bill numbers, dates of birth, signatures, photographs and barcodes). Leave ' +
