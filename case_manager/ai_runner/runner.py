@@ -33,7 +33,7 @@ SOCKET = os.environ.get("CASE_AI_SOCKET", "/run/case-ai/runner.sock")
 CLAUDE = os.environ.get("CASE_AI_CLAUDE", "/opt/case-ai/claude")
 WORK = os.environ.get("CASE_AI_WORK", "/var/lib/case-ai/work")
 CLIENT_USER = os.environ.get("CASE_AI_CLIENT_USER", "case-manager")  # whose connections are answered
-MAX_SECONDS = 45 * 60
+MAX_SECONDS = 4 * 60 * 60  # of one session
 # How long one call of a case tool may take. Without this Claude Code gives up after 60 seconds, though the app carries
 # on, and calls again: that saved the same report three times.
 TOOL_TIMEOUT_MS = 10 * 60 * 1000

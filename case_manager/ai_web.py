@@ -51,7 +51,7 @@ def init(app, helpers) -> None:
     global _app
     _app = helpers
     ai_materials.pages = ai_materials.Pages(helpers.page_count, helpers.page_runs, helpers.page_png,
-                                            helpers.part_of_run, helpers.page_chars)
+                                            helpers.part_of_run, helpers.page_chars, helpers.blackouts)
     ai_jobs.ocr_pages, ai_jobs.ocr_start = helpers.ocr_pages, helpers.ocr_start
     ai_materials.writer, ai_materials.add_paper = helpers.write_report, helpers.add_paper
     ai_materials.blacker = helpers.black_out
@@ -456,7 +456,8 @@ def _summary(row: dict, content: dict) -> dict:
             "events": content["events"][-12:], "asking": content["asking"], "answer": answer,
             "limit": content.get("pause"),
             "clarifications": content["clarifications"],
-            "pages_read": read, "pages_total": total, "full": full}
+            "pages_read": read, "pages_total": total, "full": full,
+            "activity": {k: len(v) if isinstance(v, list) else v for k, v in content.get("activity", {}).items()}}
 
 
 def _own_job(job_id: str) -> dict:

@@ -5,6 +5,7 @@ blacked out on a page is left out of its text and covered in its picture."""
 from __future__ import annotations
 
 import base64
+import collections
 import io
 import json
 import re
@@ -37,10 +38,11 @@ class ToolError(Exception):
 class Pages:
     """The document pages, through the app's own readers (given by ai_web.init): count(doc_id), runs(doc_id, page)
     (the text, without what is blacked out), chars(doc_id, page) (the same with each character's box),
-    png(doc_id, page, width, clip, marks) and part(run, start, end)."""
+    png(doc_id, page, width, clip, marks), part(run, start, end) and hidden(doc_id) ({"page": what is blacked out})."""
 
-    def __init__(self, count, runs, png, part, chars):
+    def __init__(self, count, runs, png, part, chars, hidden):
         self.count, self.runs, self.png, self.part, self.chars = count, runs, png, part, chars
+        self.hidden = hidden
 
 
 pages: Pages | None = None
@@ -115,8 +117,85 @@ def _page(doc: dict, page) -> int:
     return page
 
 
-def page_text(doc_id: str, page: int) -> str:
-    return "\n".join(run["t"] for run in pages.runs(doc_id, page) or [])
+# Page text already taken out of the PDFs: a script or a search goes through every page of a case, which takes minutes.
+# Kept in a file beside each document, encrypted like it, and the lately used ones in memory. It is dropped when the
+# PDF changes (its stamp, and forget_text), and each page is taken out afresh if what is blacked out on it differs.
+MAX_KEPT_CHARS = 20_000_000  # in memory
+_kept: collections.OrderedDict = collections.OrderedDict()  # doc_id -> {"stamp", "pages": {"n": [blacked out, text]}}
+_forgotten: dict = {}  # doc_id -> how often, so that text taken out before a change isn't kept after it
+_kept_lock = threading.Lock()
+
+
+def _chars(kept: dict) -> int:
+    return sum(len(text) for _, text in kept["pages"].values())
+
+
+def forget_text(doc_id: str) -> None:
+    with _kept_lock:
+        _forgotten[doc_id] = _forgotten.get(doc_id, 0) + 1
+        _kept.pop(doc_id, None)
+        try:
+            storage.page_text_delete(doc_id)
+        except Exception:  # it is not used with a changed PDF anyway
+            ai_jobs.log.warning("Could not remove a document's kept text", exc_info=True)
+
+
+def page_texts(doc_id: str, numbers, hidden: dict | None = None) -> list[str]:
+    """The text of each of these pages, without what is blacked out. `hidden`: the document's blackouts, as from
+    pages.hidden, when the caller already has them."""
+    hidden = pages.hidden(doc_id) if hidden is None else hidden
+    stamp = storage.page_text_stamp(doc_id)
+    with _kept_lock:
+        before = _forgotten.get(doc_id, 0)
+        kept = _kept.get(doc_id)
+    if kept is None or kept["stamp"] != stamp:
+        try:
+            kept = storage.page_text_load(doc_id)
+        except Exception:  # damaged: take it out again
+            ai_jobs.log.warning("Could not read a document's kept text", exc_info=True)
+            kept = {}
+        if kept.get("stamp") != stamp:
+            kept = {"stamp": stamp, "pages": {}}
+    texts, fresh = [], {}
+    for number in numbers:
+        covered = json.dumps(hidden.get(str(number)) or [], sort_keys=True)
+        had = kept["pages"].get(str(number))
+        if had is None or had[0] != covered:
+            had = fresh[str(number)] = [covered, "\n".join(run["t"] for run in pages.runs(doc_id, number) or [])]
+        texts.append(had[1])
+    with _kept_lock:
+        if _forgotten.get(doc_id, 0) != before:
+            return texts  # the document changed meanwhile
+        held = _kept.get(doc_id)
+        if held and held["stamp"] == stamp:
+            kept = held  # another request added to it: add to that
+        kept = {"stamp": stamp, "pages": {**kept["pages"], **fresh}}
+        _kept[doc_id] = kept
+        _kept.move_to_end(doc_id)
+        total = sum(map(_chars, _kept.values()))
+        while total > MAX_KEPT_CHARS and len(_kept) > 1:
+            total -= _chars(_kept.popitem(last=False)[1])
+        if fresh:
+            try:
+                storage.page_text_save(doc_id, kept)
+            except Exception:  # the text is there for this request all the same
+                ai_jobs.log.warning("Could not keep a document's text", exc_info=True)
+    return texts
+
+
+def page_text(doc_id: str, page: int, hidden: dict | None = None) -> str:
+    return page_texts(doc_id, [page], hidden)[0]
+
+
+def _count(job_id: str, kind: str, item: str = "") -> None:
+    """Counts what a question did besides opening pages, for its progress line. `item`: counted once however often."""
+    def edit(c):
+        done = c.setdefault("activity", {})
+        if not item:
+            done[kind] = done.get(kind, 0) + 1
+        elif item not in done.setdefault(kind, []):
+            done[kind].append(item)
+    ai_jobs.change(job_id, edit)
 
 
 def _mark_read(job_id: str, doc_id: str, numbers) -> None:
@@ -241,8 +320,8 @@ def search_pages(job_id, user_id, content, args):
         if args.get("doc_id") not in (None, "", chosen["id"]):
             continue
         doc = _document(user_id, content, chosen["id"], openable)
-        for number in range(1, doc["pages"] + 1):
-            lines = page_text(doc["id"], number).split("\n")
+        for number, text in enumerate(page_texts(doc["id"], range(1, doc["pages"] + 1)), 1):
+            lines = text.split("\n")
             if lines == [""]:
                 unsearchable.append(f"{doc['id']} p.{number}")
             for i, line in enumerate(lines):
@@ -250,6 +329,7 @@ def search_pages(job_id, user_id, content, args):
                     total += 1
                     if len(found) < MAX_MATCHES:
                         found.append(f"{doc['id']} p.{number}: {' '.join(lines[max(0, i - 1):i + 2])[:240]}")
+    _count(job_id, "searches")
     ai_jobs.note_event(job_id, f"Searched the pages for: {', '.join(terms)[:200]}")
     out = "\n".join(found) or "No line has any of these words."
     if total > len(found):
@@ -279,15 +359,19 @@ def run_python(job_id, user_id, content, args):
     if not code.strip() or len(code) > 40_000:
         raise ToolError("Give the script (up to 40,000 characters).")
     texts, titles = {}, {}
+    ai_jobs.note_event(job_id, "Running a script on the page text…")  # before, as getting the text can take minutes
+    openable = storage.accessible_ids(user_id, "source")
     for chosen in content["documents"]:
-        doc = _document(user_id, content, chosen["id"])
-        texts[doc["id"]] = [page_text(doc["id"], n) for n in range(1, doc["pages"] + 1)]
+        doc = _document(user_id, content, chosen["id"], openable)
+        texts[doc["id"]] = page_texts(doc["id"], range(1, doc["pages"] + 1))
         titles[doc["id"]] = doc["title"]
-    ai_jobs.note_event(job_id, "Ran a script on the page text.")
     try:
-        return _text(ai_tools_extra.run_python(code, texts, titles))
+        said = ai_tools_extra.run_python(code, texts, titles)
     except ai_tools_extra.Unavailable as exc:
         raise ToolError(str(exc)) from exc
+    _count(job_id, "scripts")
+    ai_jobs.note_event(job_id, "Ran a script on the page text.")
+    return _text(said)
 
 
 def notebook(job_id, user_id, content, args):
@@ -392,6 +476,7 @@ def read_report(job_id, user_id, content, args):
         raise ToolError("No such selected section; see list_materials.")
     if content.get("full") and len(sections[index]["text"]) <= CHARS_PER_READ:
         ai_jobs.change(job_id, lambda c: ai_full.section_read(c, chosen["id"], index))
+    _count(job_id, "reports", chosen["id"])
     ai_jobs.note_event(job_id, f"Read the report {report['name']}: {sections[index]['title']}.")
     return _text(sections[index]["text"][:CHARS_PER_READ])
 

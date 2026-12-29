@@ -90,6 +90,10 @@ class StorageBackend(ABC):
         that can read lazily override this; the default loads the whole blob."""
         return io.BytesIO(self.read_bytes(key))
 
+    def stamp(self, key: str) -> str:
+        """Changes whenever the blob does, without reading it where a backend can."""
+        return hashlib.sha256(self.read_bytes(key)).hexdigest()
+
     @abstractmethod
     def delete(self, key: str) -> None: ...
 
@@ -147,6 +151,10 @@ class LocalFilesystemStorage(StorageBackend):
 
     def open_read(self, key: str):
         return open(self._resolve(key), "rb")
+
+    def stamp(self, key: str) -> str:
+        found = self._resolve(key).stat()  # a file is replaced whole, never written in place
+        return f"{found.st_mtime_ns}-{found.st_size}"
 
     def delete(self, key: str) -> None:
         self._resolve(key).unlink(missing_ok=True)
@@ -224,6 +232,9 @@ class EncryptedStorage(StorageBackend):
     def open_read(self, key: str):
         """Plaintext, seekable, decrypted chunk by chunk on demand -- never whole."""
         return encryptor.DecryptedFile(self.inner.open_read(self._enc_key(key)))
+
+    def stamp(self, key: str) -> str:
+        return self.inner.stamp(self._enc_key(key))
 
     def delete(self, key: str) -> None:
         self.inner.delete(self._enc_key(key))

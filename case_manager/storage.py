@@ -383,6 +383,34 @@ def ocr_temp_delete(document_id: str, *names: str) -> None:
         get_storage_backend().delete(_ocr_temp_key(document_id, name))
 
 
+# The text of a document's pages, kept beside its PDF (encrypted like it) so that it is taken out only once. See
+# ai_materials.page_texts, which says what is in it.
+def _page_text_key(pdf_key: str) -> str:
+    return f"{pdf_key[:-len('.pdf')]}.text.json"
+
+
+def page_text_stamp(document_id: str) -> str:
+    """Changes whenever the document's PDF does."""
+    return get_storage_backend().stamp(_document_pdf_key(document_id))
+
+
+def page_text_load(document_id: str) -> dict:
+    key = _page_text_key(_document_pdf_key(document_id))
+    backend = get_storage_backend()
+    return json.loads(backend.read_bytes(key)) if backend.exists(key) else {}
+
+
+def page_text_save(document_id: str, kept: dict) -> None:
+    get_storage_backend().write_bytes(_page_text_key(_document_pdf_key(document_id)), json.dumps(kept).encode("utf-8"))
+
+
+def page_text_delete(document_id: str) -> None:
+    """Nothing to do for a document that has gone: delete_document removes its file."""
+    location = _document_location(document_id)
+    if location is not None and location[0] == "pdf":
+        get_storage_backend().delete(_page_text_key(document_storage_key(document_id, "pdf", location[1])))
+
+
 def _chunks(f):
     while chunk := f.read(1 << 20):
         yield chunk
@@ -574,6 +602,7 @@ def delete_document(document_id: str) -> None:
     if doc_type == "pdf":  # not there unless OCR replaced the file
         get_storage_backend().delete(_pre_ocr_key(document_storage_key(document_id, doc_type, owner)))
         get_storage_backend().delete(_blocks_key(document_storage_key(document_id, doc_type, owner)))
+        get_storage_backend().delete(_page_text_key(document_storage_key(document_id, doc_type, owner)))
         for key in outputs:
             get_storage_backend().delete(key)
 

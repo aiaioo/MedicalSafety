@@ -36,7 +36,7 @@ MAX_EVENTS = 300
 MAX_ATTEMPTS = 25  # runs of one job, however it was interrupted
 MAX_QUESTIONS = 8  # clarifications Claude may ask for in one job
 MAX_HISTORY = 10  # earlier exchanges a follow-up carries
-EARLIER_CHARS = 40_000  # of earlier analyses' findings a question is given
+EARLIER_CHARS = 60_000  # of earlier analyses' findings a question is given
 MAX_NOTES = 150
 # A full analysis keeps its agents running between turns, so that they remember what they read.
 KEEP_AGENTS = os.environ.get("CASE_AI_KEEP_AGENTS", "1") == "1"
@@ -460,7 +460,7 @@ def earlier_findings(findings: list) -> str:
     for number, f in enumerate(findings):
         claim = f"- [{f['status']}] {f['claim'][:400]}"
         where = "; ".join(f"{c['doc_id']} p{c['page']}: \"{c['quote'][:160]}\"" for c in f["citations"][:2]) \
-            or f.get("detail", "")[:300]
+            or f.get("detail", "")[:700]
         line = f"{claim}\n  {where}" if where else claim
         if size + len(line) > EARLIER_CHARS:
             line = claim

@@ -719,6 +719,7 @@ def _close_pdfium_entry(entry):
 
 
 def _pdfium_forget(doc_id):
+    ai_materials.forget_text(doc_id)
     with _pdfium_lock:
         entry = _pdfium_docs.pop(doc_id, None)
         if entry is not None:

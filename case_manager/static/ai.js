@@ -610,12 +610,22 @@
     showFlash();
   }
 
+  // What a question has done besides opening pages: without it a long search or script looks like nothing happening.
+  function activity(job) {
+    var a = job.activity || {};
+    return [['reports', 'report', 'read'], ['searches', 'search', 'made'], ['scripts', 'script', 'run']]
+      .filter(function (k) { return a[k[0]]; })
+      .map(function (k) { return a[k[0]] + ' ' + (a[k[0]] === 1 ? k[1] : k[0]) + ' ' + k[2]; })
+      .join(', ') || null;
+  }
+
   function jobBox(job) {
     var active = ['queued', 'running', 'waiting', 'paused'].indexOf(job.state) >= 0;
     var mine = !job.by;  // else someone else's analysis of this cause, to read (and, for its owner, stop)
     var about = [job.by ? 'Run by ' + job.by : null, job.cause, job.full ? 'Sonnet and Opus' : job.model === 'opus' ? 'Opus' : 'Sonnet', new Date(job.created_at).toLocaleString(),
                  job.auto && !job.full ? job.pages_read + ' of ' + job.pages_total + ' pages in the cause read, as Claude chose'
                    : job.pages_read + ' of ' + job.pages_total + ' selected pages read',
+                 job.full ? null : activity(job),
                  job.full ? 'Full agentic analysis, session ' + job.full.sessions : null,
                  job.full && active ? (job.full.round ? 'round ' + job.full.round + ': ' : '') +
                    (job.full.agent === 'Reviewer' ? 'the Reviewer is testing the findings and asking questions'
