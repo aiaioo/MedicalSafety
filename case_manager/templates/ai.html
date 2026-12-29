@@ -27,7 +27,10 @@
   .ai-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
   @media (max-width: 640px) { .ai-columns { grid-template-columns: 1fr; } }
   .ai-list { border: 1px solid #e6e8ee; border-radius: 10px; overflow: hidden; }
-  .ai-list h3 { margin: 0; padding: 8px 12px; background: #f7f8fa; border-bottom: 1px solid #e6e8ee; font-size: 12px;
+  .ai-list-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px;
+    background: #f7f8fa; border-bottom: 1px solid #e6e8ee; font-size: 13px; }
+  .ai-list-head label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  .ai-list h3 { margin: 0; font-size: 12px;
     font-weight: 600; color: #46536b; text-transform: uppercase; letter-spacing: 0.04em; }
   .ai-search { display: block; box-sizing: border-box; width: calc(100% - 16px); margin: 8px 8px 4px; padding: 6px 10px;
     border: 1px solid #d5d9e2; border-radius: 8px; font: inherit; font-size: 13px; }
@@ -131,14 +134,13 @@
       <div class="ai-cause"><label class="ai-muted" for="cause">Cause</label> <select id="cause"></select></div>
     </div>
     <div class="ai-toolbar">
-      <label><input type="checkbox" id="selectAll"> Select all</label>
       <span class="ai-muted" id="chosen" aria-live="polite"></span>
     </div>
     <div class="ai-columns">
-      <div class="ai-list"><h3>Documents</h3>
+      <div class="ai-list"><div class="ai-list-head"><h3>Documents</h3><label><input type="checkbox" id="documentsAll" aria-label="Select all documents"> Select all</label></div>
         <input type="search" class="ai-search" id="documentsSearch" placeholder="Search documents by name" aria-label="Search documents by name" autocomplete="off">
         <div class="ai-items" id="documents"></div></div>
-      <div class="ai-list"><h3>Reports</h3>
+      <div class="ai-list"><div class="ai-list-head"><h3>Reports</h3><label><input type="checkbox" id="reportsAll" aria-label="Select all reports"> Select all</label></div>
         <input type="search" class="ai-search" id="reportsSearch" placeholder="Search reports by name" aria-label="Search reports by name" autocomplete="off">
         <div class="ai-items" id="reports"></div></div>
     </div>

@@ -227,7 +227,7 @@ def expected_end(row: dict, content: dict) -> datetime:
 
 def create(user_id: int, storage_owner: str, question: str, scope: dict, documents: list, reports: list,
            model: str, ocr: list, blackouts: dict, history: list = (), notes: list = (),
-           target: dict | None = None, thread: str | None = None, full: dict | None = None) -> str:
+           target: dict | None = None, thread: str | None = None, full: dict | None = None, auto: bool = False) -> str:
     job_id = secrets.token_hex(16)
     storage.ai_job_create(job_id, user_id, storage_owner, {
         "question": question, "scope": scope, "ocr": ocr, "documents": documents, "reports": reports, "model": model,
@@ -235,7 +235,7 @@ def create(user_id: int, storage_owner: str, question: str, scope: dict, documen
         "read": {}, "clarifications": [], "asking": None, "answer": None,
         "attempts": 0, "cost": 0.0, "target": target, "may_write": not full and wants_report(question),
         "report": None, "may_allege": speaks_of_allegations(question),
-        "may_redact": not full and wants_redaction(question), "thread": thread, **(full or {})})
+        "may_redact": not full and wants_redaction(question), "thread": thread, "auto": auto, **(full or {})})
     record_run(job_id)
     _wake.set()
     return job_id
@@ -428,6 +428,8 @@ def _prompt(content: dict) -> str:
         parts.append("This is a follow-up. The earlier questions on the same material, your answers, and the quotes they "
                      "cited (copy a quote again if you rely on it; open a page only for what these and your notes don't "
                      "hold):\n" + json.dumps(content["history"], ensure_ascii=False))
+    if content.get("auto"):
+        parts.append(ai_full.CHOOSE)
     parts.append(f"{'New question' if content.get('history') else 'Question'}:\n{content['question']}")
     if content["clarifications"]:
         parts.append("What you asked the user, and their replies:\n" + "\n".join(

@@ -59,17 +59,21 @@
     askProblem('');  // the selection changed, so an earlier complaint about it no longer holds
     var picked = chosen();
     var sections = picked.reports.length;
-    $('chosen').textContent = picked.documents.length + (picked.documents.length === 1 ? ' document, ' : ' documents, ') +
-                              sections + (sections === 1 ? ' report' : ' reports') + ' selected';
-    var all = shownBoxes();
-    var ticked = all.filter(function (b) { return b.checked; }).length;
-    $('selectAll').checked = all.length > 0 && ticked === all.length;
-    $('selectAll').indeterminate = ticked > 0 && ticked < all.length;
+    $('chosen').textContent = !picked.documents.length && !sections
+      ? 'Nothing selected: Claude chooses what is relevant from all of this cause’s documents and reports'
+      : picked.documents.length + (picked.documents.length === 1 ? ' document, ' : ' documents, ') +
+        sections + (sections === 1 ? ' report' : ' reports') + ' selected';
+    ['documents', 'reports'].forEach(function (kind) {
+      var all = shownBoxes(kind);
+      var ticked = all.filter(function (b) { return b.checked; }).length;
+      $(kind + 'All').checked = all.length > 0 && ticked === all.length;
+      $(kind + 'All').indeterminate = ticked > 0 && ticked < all.length;
+    });
   }
 
-  // The boxes of what the searches have not hidden: what "Select all" ticks.
-  function shownBoxes() {
-    return Array.prototype.filter.call(document.querySelectorAll('.pick-doc, .pick-report, .pick-section'), function (b) {
+  // The boxes of the documents or reports the search has not hidden: what that list's "Select all" ticks.
+  function shownBoxes(kind) {
+    return Array.prototype.filter.call($(kind).querySelectorAll('input[type=checkbox]'), function (b) {
       return !b.closest('.ai-items > [hidden]');
     });
   }
@@ -210,9 +214,9 @@
   }
 
   // A full analysis is long and costly: say what it involves before it starts.
-  function confirmFull(cause, documents) {
-    return call('/ai/api/full-check', { method: 'POST', body: { cause: cause, documents: documents } }).then(function (need) {
-      $('fullSize').textContent = need.pages + ' pages selected' + (need.scans ? ', ' + need.scans + ' of them images' : '') + '.';
+  function confirmFull(cause, documents, all) {
+    return call('/ai/api/full-check', { method: 'POST', body: { cause: cause, documents: documents, all: all } }).then(function (need) {
+      $('fullSize').textContent = need.pages + (all ? ' pages: nothing is selected, so every document in the cause is read' : ' pages selected') + (need.scans ? ', ' + need.scans + ' of them images' : '') + '.';
       var used = need.usage && Object.keys(need.usage.windows).map(function (k) {
         var w = need.usage.windows[k];
         return (k === 'five_hour' ? '5-hour limit ' : 'weekly limit ') + Math.round(100 * w.used) + '% used';
@@ -224,7 +228,7 @@
       dialog.showModal();
       return new Promise(function (resolve) {
         dialog.addEventListener('close', function () {
-          resolve(dialog.returnValue === 'start' ? { merged: $('fullMerged').checked } : null);
+          resolve(dialog.returnValue === 'start' ? { merged: $('fullMerged').checked, documents: need.documents } : null);
         }, { once: true });
       });
     });
@@ -232,13 +236,13 @@
 
   function fullAnalysis() {
     var picked = chosen(), cause = $('cause').value;
+    var none = !picked.documents.length && !picked.reports.length;
     askProblem('');
-    if (!picked.documents.length && !picked.reports.length) return askProblem('Select at least one document or report.');
     starting = true;
     showRunning();
-    confirmFull(cause, picked.documents).then(function (limits) {
+    confirmFull(cause, picked.documents, none).then(function (limits) {
       if (limits === null) return;
-      return agreeToOcr(cause, picked.documents).then(function (ocr) {
+      return agreeToOcr(cause, limits.documents).then(function (ocr) {
         if (ocr === null) return;
         return call('/ai/api/jobs', { method: 'POST', body: {
           full: true, sessions: limits.sessions, merged: limits.merged, cause: cause, question: $('question').value,
@@ -256,7 +260,6 @@
     var picked = chosen(), cause = $('cause').value, question = $('question').value;
     askProblem('');
     if (!question.trim()) return askProblem('Write a question.');
-    if (!picked.documents.length && !picked.reports.length) return askProblem('Select at least one document or report.');
     asking = true;
     showButtons();
     agreeToOcr(cause, picked.documents).then(function (ocr) {
@@ -599,7 +602,8 @@
     var active = ['queued', 'running', 'waiting', 'paused'].indexOf(job.state) >= 0;
     var mine = !job.by;  // else someone else's analysis of this cause, to read (and, for its owner, stop)
     var about = [job.by ? 'Run by ' + job.by : null, job.cause, job.full ? 'Sonnet and Opus' : job.model === 'opus' ? 'Opus' : 'Sonnet', new Date(job.created_at).toLocaleString(),
-                 job.pages_read + ' of ' + job.pages_total + ' selected pages read',
+                 job.auto && !job.full ? job.pages_read + ' of ' + job.pages_total + ' pages in the cause read, as Claude chose'
+                   : job.pages_read + ' of ' + job.pages_total + ' selected pages read',
                  job.full ? 'Full agentic analysis, session ' + job.full.sessions : null,
                  job.full && active ? (job.full.round ? 'round ' + job.full.round + ': ' : '') +
                    (job.full.agent === 'Reviewer' ? 'the Reviewer is testing the findings and asking questions'
@@ -852,13 +856,15 @@
 
   window.AiHooks = { refresh: refresh };  // the voice assistant's, when it has started something
 
-  $('selectAll').addEventListener('change', function () {
-    var on = this.checked;
-    shownBoxes().forEach(function (b) {
-      b.checked = on;
-      b.indeterminate = false;
+  ['documents', 'reports'].forEach(function (kind) {
+    $(kind + 'All').addEventListener('change', function () {
+      var on = this.checked;
+      shownBoxes(kind).forEach(function (b) {
+        b.checked = on;
+        b.indeterminate = false;
+      });
+      countChosen();
     });
-    countChosen();
   });
   ['documents', 'reports'].forEach(function (id) { $(id).addEventListener('change', countChosen); });
   ['documents', 'reports'].forEach(function (kind) {

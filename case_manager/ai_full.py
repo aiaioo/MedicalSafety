@@ -436,9 +436,18 @@ def notebook(content: dict) -> str:
     return "Open entries of the working notebook:\n" + "\n".join(lines) if lines else ""
 
 
+# Said when the user selected nothing, so that the job holds all of the cause's material.
+CHOOSE = ("The user did not select any material, so what list_materials gives is every document and report of the case. "
+          "If the question names documents or reports (perhaps shortened or not exactly), use those. Otherwise choose "
+          "what is relevant to the question yourself. Say in your answer which you used.")
+
+
 def prompt(content: dict) -> str:
     full = content["full"]
     parts = [f"Task:\n{content['question']}"]
+    if content.get("auto"):
+        parts.append("The user did not select any material, so all of the case's is given. Read it through as usual; if "
+                     "the task names documents or reports, centre the work on those.")
     if full["round"]:
         parts.append(f"This is round {full['round']}.")
     if interim_note(content):

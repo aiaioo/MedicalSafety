@@ -250,9 +250,9 @@ def api_full_check():
     data = request.get_json(silent=True) or {}
     cause = _cause(data.get("cause"))
     mine = {d["id"] for d in _material("source", storage.list_documents(g.user.id), cause["id"])}
-    chosen = [d for d in dict.fromkeys(data.get("documents") or []) if d in mine]
+    chosen = [d for d in dict.fromkeys(mine if data.get("all") is True else data.get("documents") or []) if d in mine]
     pages = sum(_app.page_count(d) for d in chosen)
-    return jsonify({"pages": pages, "scans": sum(len(_app.ocr_pages(d)) for d in chosen),
+    return jsonify({"documents": chosen, "pages": pages, "scans": sum(len(_app.ocr_pages(d)) for d in chosen),
                     "usage": storage.ai_usage(),
                     "ceiling": ai_jobs.USAGE_CEILING})
 
@@ -295,14 +295,18 @@ def _create():
     question = _question(data)
     cause = _cause(data.get("cause"))
     mine = {d["id"]: d for d in _material("source", storage.list_documents(g.user.id), cause["id"])}
+    allowed = {r["id"] for r in _material("report", storage.list_reports(g.user.id), cause["id"])}
+    wanted_documents, wanted_reports = data.get("documents") or [], data.get("reports") or []
+    auto = not wanted_documents and not wanted_reports  # nothing selected: Claude chooses from all of the cause's
+    if auto:
+        wanted_documents, wanted_reports = list(mine), [{"id": i, "sections": None} for i in sorted(allowed)]
     documents = []
-    for doc_id in dict.fromkeys(data.get("documents") or []):
+    for doc_id in dict.fromkeys(wanted_documents):
         if doc_id not in mine:
             raise Refused("A selected document isn't part of this cause.", 404)
         documents.append({"id": doc_id, "title": mine[doc_id]["title"] or doc_id, "pages": _app.page_count(doc_id)})
-    allowed = {r["id"] for r in _material("report", storage.list_reports(g.user.id), cause["id"])}
     reports = []
-    for chosen in data.get("reports") or []:
+    for chosen in wanted_reports:
         if chosen.get("id") not in allowed:
             raise Refused("A selected report isn't part of this cause.", 404)
         sections = chosen.get("sections")
@@ -310,7 +314,7 @@ def _create():
             sections = sorted({s for s in sections if isinstance(s, int)})
         reports.append({"id": chosen["id"], "sections": sections})
     if not documents and not reports:
-        raise Refused("Select at least one document or report.")
+        raise Refused("There are no documents or reports in this cause.")
     owner = storage.cause_owner_dir(cause["id"], g.user.id)
     model = "opus" if data.get("model") == "opus" else "sonnet"
     agreed = set(data.get("ocr") or [])  # the documents the user said may be sent to the OCR service
@@ -320,7 +324,7 @@ def _create():
             _one_at_a_time()
         return jsonify({"id": ai_jobs.create(g.user.id, owner, question, cause, documents, reports,
                                              "sonnet" if full else model, ocr, _blackouts(documents),
-                                             target=_app.report_target(cause["id"]),
+                                             target=_app.report_target(cause["id"]), auto=auto,
                                              full=_full(data, reports) if full else None)}), 201
 
 
@@ -359,7 +363,8 @@ def _follow(job_id: str, question: str):
                             content["model"], [], blackouts,
                             content.get("history", []) + [ai_jobs.exchange(content)], content["notes"],
                             target=_app.report_target(content["scope"]["id"]),
-                            thread=content.get("thread") or (None if content.get("history") else row["id"]))
+                            thread=content.get("thread") or (None if content.get("history") else row["id"]),
+                            auto=content.get("auto", False))
     return jsonify({"id": new_id}), 201
 
 
@@ -399,7 +404,7 @@ def _summary(row: dict, content: dict) -> dict:
     theirs = row["user_id"] != g.user.id
     if theirs and full:
         full["can_wrap_up"] = False
-    return {"id": row["id"], "state": row["state"], "question": content["question"],
+    return {"id": row["id"], "state": row["state"], "question": content["question"], "auto": content.get("auto", False),
             "can_stop": _may_stop(row, content),
             "by": storage.user_names([row["user_id"]]).get(row["user_id"], "a collaborator") if theirs else None,
             "cause": content["scope"].get("title"), "model": content["model"],
