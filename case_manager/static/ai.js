@@ -184,14 +184,12 @@
       $('fullUsage').textContent = (used ? 'At the last reading: ' + used + '. ' : '') + 'It pauses at ' +
         Math.round(100 * need.ceiling) + '% and carries on when the limit resets.';
       $('fullSessions').value = need.sessions;
-      $('fullRounds').value = need.rounds;
       var dialog = $('fullDialog');
       dialog.returnValue = '';
       dialog.showModal();
       return new Promise(function (resolve) {
         dialog.addEventListener('close', function () {
-          resolve(dialog.returnValue === 'start' ? { sessions: Number($('fullSessions').value) || need.sessions,
-                                                      rounds: Number($('fullRounds').value) || need.rounds } : null);
+          resolve(dialog.returnValue === 'start' ? { sessions: Number($('fullSessions').value) || need.sessions } : null);
         }, { once: true });
       });
     });
@@ -208,7 +206,7 @@
       return agreeToOcr(cause, picked.documents).then(function (ocr) {
         if (ocr === null) return;
         return call('/ai/api/jobs', { method: 'POST', body: {
-          full: true, sessions: limits.sessions, rounds: limits.rounds, cause: cause, question: $('question').value,
+          full: true, sessions: limits.sessions, cause: cause, question: $('question').value,
           documents: picked.documents, reports: picked.reports, ocr: ocr
         } }).then(function () {
           $('question').value = '';
@@ -499,7 +497,7 @@
     var about = [job.cause, job.full ? 'Sonnet and Opus' : job.model === 'opus' ? 'Opus' : 'Sonnet', new Date(job.created_at).toLocaleString(),
                  job.pages_read + ' of ' + job.pages_total + ' selected pages read',
                  job.full ? 'Full agentic analysis, session ' + job.full.sessions + ' of up to ' + job.full.limit : null,
-                 job.full && active ? (job.full.round ? 'round ' + job.full.round + ' of up to ' + job.full.rounds + ': ' : '') +
+                 job.full && active ? (job.full.round ? 'round ' + job.full.round + ': ' : '') +
                    DOING[job.full.phase] : null]
       .filter(Boolean).join(' · ');
     var children = [

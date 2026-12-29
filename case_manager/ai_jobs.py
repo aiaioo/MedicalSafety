@@ -207,7 +207,7 @@ def running_analysis() -> tuple[dict, dict] | None:
 
 
 def expected_end(row: dict, content: dict) -> datetime:
-    """When the analysis should be done at the latest, roughly: if it needs every round, and not counting pauses for
+    """When the analysis should be done, roughly: if it takes the usual number of rounds, and not counting pauses for
     usage limits still to come."""
     full = content["full"]
     if full["phase"] == "report":
@@ -215,7 +215,7 @@ def expected_end(row: dict, content: dict) -> datetime:
     else:
         unread = sum(len(c["left"]) for c in ai_full.coverage(content))
         sessions = math.ceil(unread / ai_full.PAGES_PER_SESSION) * 2 \
-            + (full["rounds"] - max(full["round"] - 1, 0)) * 3 + 1
+            + max(ai_full.USUAL_ROUNDS - max(full["round"] - 1, 0), 1) * 3 + 1
     sessions = max(min(sessions, full["limit"] - content["attempts"] + 1), 1)
     each = full["seconds"] / full["timed"] if full.get("timed") else SESSION_SECONDS
     start = max(row["resume_at"], datetime.now(timezone.utc)) if row["resume_at"] else datetime.now(timezone.utc)

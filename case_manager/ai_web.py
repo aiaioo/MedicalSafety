@@ -207,9 +207,8 @@ def api_full_check():
     mine = {d["id"] for d in _material("source", storage.list_documents(g.user.id), cause["id"])}
     chosen = [d for d in dict.fromkeys(data.get("documents") or []) if d in mine]
     pages = sum(_app.page_count(d) for d in chosen)
-    rounds = 3
     return jsonify({"pages": pages, "scans": sum(len(_app.ocr_pages(d)) for d in chosen),
-                    "sessions": ai_full.suggested_sessions(pages, rounds), "rounds": rounds, "usage": storage.ai_usage(),
+                    "sessions": ai_full.suggested_sessions(pages), "usage": storage.ai_usage(),
                     "ceiling": ai_jobs.USAGE_CEILING})
 
 
@@ -241,9 +240,7 @@ def _full(data: dict, reports: list) -> dict:
                 sections.append([chosen["id"], i, section["level"]])
     limit = data.get("sessions")
     limit = min(max(limit, 1), ai_full.MAX_SESSIONS) if isinstance(limit, int) else 10
-    rounds = data.get("rounds")
-    rounds = min(max(rounds, 1), ai_full.MAX_ROUNDS) if isinstance(rounds, int) else 3
-    return ai_full.new(limit, rounds, sections)
+    return ai_full.new(limit, sections)
 
 
 def _create():
@@ -330,7 +327,7 @@ def _public(citations: list) -> list:
 def _full_summary(content: dict) -> dict:
     full = content["full"]
     return {"sessions": content["attempts"], "limit": full["limit"], "phase": full["phase"],
-            "agent": ai_full.AGENTS[full["phase"]], "round": full["round"], "rounds": full["rounds"],
+            "agent": ai_full.AGENTS[full["phase"]], "round": full["round"],
             "coverage": [{k: c[k] for k in ("title", "total", "done", "not_relevant")}
                          for c in ai_full.coverage(content)],
             "findings": [{**{k: f[k] for k in ("id", "claim", "status", "detail", "check", "checks", "reply")},

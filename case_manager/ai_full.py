@@ -1,7 +1,7 @@
 """The full analysis (for accounts ticked "Agent user"): four Claude agents work through a case, over as many sessions
 as it takes. The Worker reads everything and keeps a ledger of findings; then, in rounds, the Questioner argues for
-negligence and asks questions, the Worker answers, and the Checker tries to break the findings; then the Reporter writes
-the reports. Each session is one agent in one phase, and the app passes on between them what they recorded.
+negligence and asks questions, the Worker answers, and the Checker tries to break the findings, for as many rounds as
+there is something to ask or to object to; then the Reporter writes the reports. Each session is one agent in one phase, and the app passes on between them what they recorded.
 
 What has been covered is recorded here from the tool calls, not taken from what Claude says it read: a page counts once
 it was opened and then recorded, in the same session. A phase ends only when finish_phase finds its work done. This
@@ -14,7 +14,7 @@ import math
 
 PAGES_PER_SESSION = 40  # after which a fresh session carries on, so that no session's context grows too large
 MAX_SESSIONS = 100
-MAX_ROUNDS = 8
+USUAL_ROUNDS = 3  # only for estimating sessions and time: the rounds themselves are not limited
 MAX_FINDINGS = 150
 MAX_NOTEBOOK = 200
 MAX_QUESTIONS_PER_ROUND = 12
@@ -107,7 +107,7 @@ def resume_prompt(content: dict, notes_seen: int) -> str:
     parts = ["Your next turn. You are now to " + {"read": "carry on reading.", "question": "ask questions.",
              "answer": "answer the open questions and challenges.", "check": "check the findings.",
              "report": "write the reports."}[full["phase"]]
-             + (f" This is round {full['round']} of at most {full['rounds']}." if full["round"] else "")]
+             + (f" This is round {full['round']}." if full["round"] else "")]
     if content["team"]:
         parts.append("Notes from the user's team:\n" + "\n".join(f"- {t}" for t in content["team"]))
     if content["clarifications"]:
@@ -129,16 +129,16 @@ def resume_prompt(content: dict, notes_seen: int) -> str:
     return "\n\n".join(parts)
 
 
-def new(limit: int, rounds: int, sections: list) -> dict:
+def new(limit: int, sections: list) -> dict:
     """`sections`: [report_id, section, level] of each selected report section."""
-    return {"full": {"limit": limit, "batch": limit, "rounds": rounds, "round": 0, "phase": "read", "ended": False,
+    return {"full": {"limit": limit, "batch": limit, "round": 0, "phase": "read", "ended": False,
                      "sections": sections, "opened": [], "session_pages": 0, "stalls": 0, "mark": None},
             "pages_done": {}, "sections_done": [], "findings": [], "changes": 0, "questions": [], "reports_made": [],
             "team": [], "notebook": []}
 
 
-def suggested_sessions(pages: int, rounds: int) -> int:
-    return min(MAX_SESSIONS, math.ceil(pages / PAGES_PER_SESSION) * 2 + rounds * 3 + 2)
+def suggested_sessions(pages: int) -> int:
+    return min(MAX_SESSIONS, math.ceil(pages / PAGES_PER_SESSION) * 2 + USUAL_ROUNDS * 3 + 2)
 
 
 def allowed(content: dict) -> set:
@@ -232,7 +232,7 @@ def after(content: dict) -> tuple[str, int]:
         return "check", number
     if phase == "check":
         # another round while the Checker objects or the Questioner still had something to ask
-        return ("question", number + 1) if number < full["rounds"] and (asked or challenged(content)) else report
+        return ("question", number + 1) if asked or challenged(content) else report
     return "done", number
 
 
@@ -280,7 +280,7 @@ def prompt(content: dict) -> str:
     full = content["full"]
     parts = [f"Task:\n{content['question']}"]
     if full["round"]:
-        parts.append(f"This is round {full['round']} of at most {full['rounds']}.")
+        parts.append(f"This is round {full['round']}.")
     if content["team"]:
         parts.append("Notes from the user's team while you work:\n" + "\n".join(f"- {t}" for t in content["team"]))
     if content["clarifications"]:
