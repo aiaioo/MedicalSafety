@@ -6,7 +6,7 @@
   const NOUNS = {cause: "cause", case: "case", allegation: "allegation", report: "report", source: "document"};
   const PERMISSION_LABELS = {viewer: "Can view", creator: "Can view and create", editor: "Can edit"};
   let overlay = null;
-  let current = null; // {kind, id}
+  let current = null; // {kind, id, inviteOnly}
   let els = {};
   let editableReports = []; // reports under the current object that the user may let a link edit
 
@@ -36,6 +36,7 @@
 
   function build() {
     els.title = el("h3");
+    els.hint = el("p", {className: "modal-hint", textContent: "Anyone with a key can open this (and everything beneath it) without an account, after solving a captcha. Delete a key to stop sharing."});
     els.perm = el("select", {id: "shareKeyPermission"}, [
       el("option", {value: "viewer", textContent: PERMISSION_LABELS.viewer}),
       el("option", {value: "editor", textContent: PERMISSION_LABELS.editor}),
@@ -49,11 +50,11 @@
       el("label", {className: "modal-field"}, ["Permission", els.perm]),
       els.create,
     ]);
+    els.keys = el("div", {}, [els.hint, form, els.error, els.empty, els.list]);
     overlay = el("div", {className: "modal-overlay", id: "shareKeyModal"}, [
       el("div", {className: "modal modal-wide"}, [
         els.title,
-        el("p", {className: "modal-hint", textContent: "Anyone with a key can open this (and everything beneath it) without an account, after solving a captcha. Delete a key to stop sharing."}),
-        form, els.error, els.empty, els.list,
+        els.keys, buildInvite(),
         el("div", {className: "modal-actions"}, [close]),
       ]),
     ]);
@@ -70,6 +71,73 @@
       } catch (e) { showError(e.message); }
       finally { els.create.disabled = false; }
     });
+  }
+
+  // For a site admin with edit access to someone else's object: invite a named person on the owner's behalf.
+  const ROLE_CHOICES = {viewer: "Can view", creator: "Can view and create", editor: "Can edit"};
+  const INVITE_STATUS = {requested: "waiting for the owner's approval", approved: "approved, waiting for them to accept",
+                         granted: "access given", declined: "declined by the owner", cancelled: "cancelled"};
+  const invitesUrl = function (c) { return "/api/admin-invitations/" + encodeURIComponent(c.kind) + "/" + encodeURIComponent(c.id); };
+
+  function buildInvite() {
+    els.inviteEmail = el("input", {type: "email", maxLength: 254, placeholder: "Their email address"});
+    els.inviteRole = el("select");
+    els.inviteSend = el("button", {type: "button", className: "btn", textContent: "Ask the owner"});
+    els.inviteError = el("p", {className: "error-message", style: "display:none"});
+    els.inviteList = el("div");
+    els.invite = el("div", {className: "key-invite", style: "display:none"}, [
+      el("h4", {textContent: "Invite a person on the owner\u2019s behalf"}),
+      el("p", {className: "modal-hint", textContent: "For admins. The owner has to approve, and can remove the person later."}),
+      el("div", {className: "key-form"}, [
+        el("label", {className: "modal-field"}, ["Email", els.inviteEmail]),
+        el("label", {className: "modal-field"}, ["Permission", els.inviteRole]),
+        els.inviteSend,
+      ]),
+      els.inviteError, els.inviteList,
+    ]);
+    els.inviteSend.addEventListener("click", async function () {
+      const target = current;
+      showInviteError("");
+      els.inviteSend.disabled = true;
+      try {
+        await api(invitesUrl(target), "POST", {email: els.inviteEmail.value, role: els.inviteRole.value});
+        els.inviteEmail.value = "";
+        await refreshInvites(target);
+      } catch (e) { showInviteError(e.message); }
+      finally { els.inviteSend.disabled = false; }
+    });
+    return els.invite;
+  }
+
+  function showInviteError(msg) { els.inviteError.textContent = msg; els.inviteError.style.display = msg ? "" : "none"; }
+
+  function inviteRow(target, i) {
+    const row = el("div", {className: "key-row"}, [
+      el("span", {textContent: i.email}),
+      el("span", {className: "collab-role", textContent: ROLE_CHOICES[i.role] + " \u2014 " + INVITE_STATUS[i.status]}),
+    ]);
+    if (i.status === "requested" || i.status === "approved") {
+      const withdraw = el("button", {className: "btn", type: "button", textContent: "Withdraw"});
+      withdraw.addEventListener("click", function () {
+        withdraw.disabled = true;
+        api("/api/admin-invitation/" + i.id, "DELETE").then(function () { return refreshInvites(target); })
+          .catch(function (e) { showInviteError(e.message); withdraw.disabled = false; });
+      });
+      row.appendChild(withdraw);
+    }
+    return row;
+  }
+
+  async function refreshInvites(target) {
+    const data = await api(invitesUrl(target));
+    if (target !== current) return; // the dialog has moved on to another object
+    const chosen = els.inviteRole.value;
+    els.inviteRole.replaceChildren.apply(els.inviteRole, data.roles.map(function (r) {
+      return el("option", {value: r, textContent: ROLE_CHOICES[r]});
+    }));
+    if (data.roles.indexOf(chosen) >= 0) els.inviteRole.value = chosen;
+    els.inviteList.replaceChildren.apply(els.inviteList, data.invitations.map(function (i) { return inviteRow(target, i); }));
+    els.invite.style.display = "";
   }
 
   function keyRow(k) {
@@ -157,25 +225,32 @@
   }
 
   async function refresh() {
-    const data = await api(keysUrl(current));
+    const target = current;
+    if (target.inviteOnly) return refreshInvites(target);
+    const data = await api(keysUrl(target));
+    if (data.can_invite) refreshInvites(target).catch(function (e) { showError(e.message); });
     editableReports = data.editable_reports || [];
     els.list.replaceChildren.apply(els.list, data.keys.map(keyRow));
     els.empty.style.display = data.keys.length ? "none" : "";
   }
 
-  function open(kind, id) {
+  function open(kind, id, inviteOnly) {
     if (!overlay) build();
-    current = {kind: kind, id: id};
+    current = {kind: kind, id: id, inviteOnly: !!inviteOnly};
+    els.keys.style.display = inviteOnly ? "none" : "";
     // A link can only allow editing a report or document: anyone may hold a link, so nothing wider.
     const editOption = els.perm.querySelector('option[value="editor"]');
     editableReports = [];
     editOption.hidden = editOption.disabled = kind !== "report" && kind !== "source";
     if (editOption.disabled && els.perm.value === "editor") els.perm.value = "viewer";
-    els.title.textContent = "Share this " + (NOUNS[kind] || "item");
+    els.title.textContent = (inviteOnly ? "Invite to this " : "Share this ") + (NOUNS[kind] || "item");
     showError("");
     els.list.replaceChildren();
+    els.invite.style.display = "none";
+    els.inviteEmail.value = "";
+    showInviteError("");
     overlay.classList.add("open");
-    refresh().catch(function (e) { showError(e.message); });
+    refresh().catch(function (e) { (inviteOnly ? showInviteError : showError)(e.message); if (inviteOnly) els.invite.style.display = ""; });
   }
 
   // A "Share..." button. `enabled` is false for someone who may not manage keys (view-only access, or a key
@@ -193,5 +268,8 @@
     return b;
   }
 
-  window.ShareKey = {open: open, button: button};
+  // Only the invitation part of the dialog, for a cause, which has no keys to manage here.
+  function invite(kind, id) { open(kind, id, true); }
+
+  window.ShareKey = {open: open, button: button, invite: invite};
 })();

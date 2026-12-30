@@ -2786,20 +2786,30 @@ def accept_collaboration(collaboration_id: int, user_id: int) -> bool:
     with _cursor() as cur:
         cur.execute(
             "UPDATE collaborations SET status = 'confirmed', responded_at = now() "
-            "WHERE id = %s AND invitee_id = %s AND status = 'pending'",
+            "WHERE id = %s AND invitee_id = %s AND status = 'pending' RETURNING inviter_id",
             (collaboration_id, user_id),
         )
-        return cur.rowcount == 1
+        row = cur.fetchone()
+        if row is None:
+            return False
+        _grant_approved_invitations(cur, row["inviter_id"], user_id)
+        return True
 
 
 def delete_pending_collaboration(collaboration_id: int, user_id: int) -> bool:
     """Withdraws an invitation the user sent, or declines one they received."""
     with _cursor() as cur:
         cur.execute(
-            "DELETE FROM collaborations WHERE id = %s AND status = 'pending' AND (inviter_id = %s OR invitee_id = %s)",
+            "DELETE FROM collaborations WHERE id = %s AND status = 'pending' AND (inviter_id = %s OR invitee_id = %s) "
+            "RETURNING inviter_id, invitee_id",
             (collaboration_id, user_id, user_id),
         )
-        return cur.rowcount == 1
+        row = cur.fetchone()
+        if row is None:
+            return False
+        # What the owner had approved must not come back with a later invitation.
+        _cancel_invitations(cur, row["inviter_id"], row["invitee_id"], ("approved",))
+        return True
 
 
 def end_collaboration(collaboration_id: int, user_a: int, user_b: int) -> None:
@@ -2815,19 +2825,22 @@ def end_collaboration(collaboration_id: int, user_a: int, user_b: int) -> None:
                     (other, owner),
                 )
         cur.execute("DELETE FROM collaborations WHERE id = %s AND status = 'confirmed'", (collaboration_id,))
+        _cancel_invitations(cur, user_a, user_b, ("requested", "approved"))
 
 
 def count_notifications(user_id: int) -> int:
-    """Invitations awaiting this user's answer, plus their invitations that
-    were accepted and they haven't looked at yet."""
+    """Invitations awaiting this user's answer, their invitations that were
+    accepted and they haven't looked at yet, and admins' invitations on their
+    behalf awaiting approval."""
     with _cursor() as cur:
         cur.execute(
             """
-            SELECT count(*) AS n FROM collaborations
-            WHERE (invitee_id = %s AND status = 'pending')
-               OR (inviter_id = %s AND status = 'confirmed' AND NOT inviter_seen)
+            SELECT (SELECT count(*) FROM collaborations
+                    WHERE (invitee_id = %s AND status = 'pending')
+                       OR (inviter_id = %s AND status = 'confirmed' AND NOT inviter_seen))
+                 + (SELECT count(*) FROM admin_invitations WHERE owner_id = %s AND status = 'requested') AS n
             """,
-            (user_id, user_id),
+            (user_id, user_id, user_id),
         )
         return cur.fetchone()["n"]
 
@@ -2905,6 +2918,180 @@ def set_shared_objects(owner_id: int, collaborator_id: int, grants: dict[str, di
                     f"ON CONFLICT (user_id, {column}) DO UPDATE SET role = EXCLUDED.role WHERE {table}.role <> 'owner'",
                     (collaborator_id, oid, wanted[oid]),
                 )
+
+
+# ---------------------------------------------------------------------------
+# Admin invitations (db/migrations/075_admin_invitations.sql): a site admin
+# with edit access invites someone to another user's object; the owner
+# approves, the invitee accepts the owner's collaboration, and only then is
+# the role granted.
+# ---------------------------------------------------------------------------
+
+_ROLE_ORDER = "CASE {} WHEN 'owner' THEN 4 WHEN 'editor' THEN 3 WHEN 'creator' THEN 2 ELSE 1 END"
+
+
+def object_owner(kind: str, object_id: str) -> int | None:
+    table, column = _ACCESS_TABLES[kind]
+    with _cursor() as cur:
+        cur.execute(f"SELECT user_id FROM {table} WHERE {column} = %s AND role = 'owner' ORDER BY user_id LIMIT 1",  # noqa: S608
+                    (object_id,))
+        row = cur.fetchone()
+    return row["user_id"] if row else None
+
+
+def object_title(kind: str, object_id: str) -> str:
+    table, column = _OBJECT_TITLES[kind]
+    with _cursor() as cur:
+        cur.execute(f"SELECT {column} AS title FROM {table} WHERE id = %s", (object_id,))  # noqa: S608 (fixed names)
+        row = cur.fetchone()
+    return (_dec_text(row["title"]) if row else None) or object_id
+
+
+def create_admin_invitation(owner_id: int, invitee_id: int, proposer_id: int, kind: str, object_id: str,
+                            role: str, token_hash: str, token_expires_at: datetime) -> int | None:
+    """Id of the new invitation, or None if this person already has an open one for this object."""
+    try:
+        with _cursor() as cur:
+            cur.execute(
+                "INSERT INTO admin_invitations (owner_id, invitee_id, proposer_id, kind, object_id, role, token_hash, "
+                "token_expires_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+                (owner_id, invitee_id, proposer_id, kind, object_id, role, token_hash, token_expires_at),
+            )
+            return cur.fetchone()["id"]
+    except psycopg2.errors.UniqueViolation:
+        return None
+
+
+def get_admin_invitation(invitation_id: int) -> dict | None:
+    with _cursor() as cur:
+        cur.execute("SELECT id, owner_id, invitee_id, proposer_id, kind, object_id, role, status "
+                    "FROM admin_invitations WHERE id = %s", (invitation_id,))
+        row = cur.fetchone()
+    return dict(row) if row else None
+
+
+def get_admin_invitation_by_token(token_hash: str) -> dict | None:
+    """The invitation an emailed approval link is for, while it is still waiting for the owner and the link is fresh."""
+    with _cursor() as cur:
+        cur.execute("SELECT * FROM admin_invitations WHERE token_hash = %s AND status = 'requested' "
+                    "AND token_expires_at > now()", (token_hash,))
+        row = cur.fetchone()
+    return dict(row) if row else None
+
+
+def user_email(user_id: int) -> str | None:
+    with _cursor() as cur:
+        cur.execute("SELECT email FROM users WHERE id = %s", (user_id,))
+        row = cur.fetchone()
+    return _dec_text(row["email"]) if row else None
+
+
+def describe_admin_invitation(row: dict) -> dict:
+    return _described([row])[0]
+
+
+def _described(rows) -> list[dict]:
+    """Invitation rows with the people and the object named."""
+    names = user_names([r[k] for r in rows for k in ("owner_id", "proposer_id")])
+    with _cursor() as cur:
+        cur.execute("SELECT id, email FROM users WHERE id = ANY(%s)", ([r["invitee_id"] for r in rows],))
+        emails = {u["id"]: _dec_text(u["email"]) for u in cur.fetchall()}
+    return [{"id": r["id"], "kind": r["kind"], "object_id": r["object_id"], "role": r["role"], "status": r["status"],
+             "at": _iso(r["created_at"]), "email": emails.get(r["invitee_id"], ""),
+             "owner": names.get(r["owner_id"], ""), "proposer": names.get(r["proposer_id"], ""),
+             "title": object_title(r["kind"], r["object_id"])} for r in rows]
+
+
+def list_invitations_to_approve(owner_id: int) -> list[dict]:
+    """Invitations awaiting this owner's answer, oldest first. Those for objects they no longer own are left out."""
+    with _cursor() as cur:
+        cur.execute("SELECT * FROM admin_invitations WHERE owner_id = %s AND status = 'requested' ORDER BY id", (owner_id,))
+        rows = cur.fetchall()
+    return _described([r for r in rows if object_owner(r["kind"], r["object_id"]) == owner_id])
+
+
+def list_invitations_made(proposer_id: int, kind: str, object_id: str) -> list[dict]:
+    """This admin's invitations to this object, newest first."""
+    with _cursor() as cur:
+        cur.execute("SELECT * FROM admin_invitations WHERE proposer_id = %s AND kind = %s AND object_id = %s "
+                    "ORDER BY id DESC LIMIT 20", (proposer_id, kind, object_id))
+        rows = cur.fetchall()
+    return _described(rows)
+
+
+def close_admin_invitation(invitation_id: int, status: str) -> bool:
+    """Declines or cancels an invitation not yet granted."""
+    with _cursor() as cur:
+        cur.execute("UPDATE admin_invitations SET status = %s, decided_at = now() "
+                    "WHERE id = %s AND status IN ('requested', 'approved')", (status, invitation_id))
+        return cur.rowcount == 1
+
+
+def approve_admin_invitation(invitation_id: int, owner_id: int) -> str | None:
+    """The owner's approval. "granted" if the two already collaborate; "invited" if the invitee has yet to accept the
+    owner's invitation (created here if there is none); None if there was nothing to approve."""
+    with _cursor() as cur:
+        cur.execute(
+            "UPDATE admin_invitations SET status = 'approved', decided_at = now() "
+            "WHERE id = %s AND owner_id = %s AND status = 'requested' RETURNING invitee_id",
+            (invitation_id, owner_id),
+        )
+        row = cur.fetchone()
+        if row is None:
+            return None
+        invitee_id = row["invitee_id"]
+        cur.execute(
+            "INSERT INTO collaborations (inviter_id, invitee_id) VALUES (%s, %s) "
+            "ON CONFLICT (LEAST(inviter_id, invitee_id), GREATEST(inviter_id, invitee_id)) DO NOTHING",
+            (owner_id, invitee_id),
+        )
+        # An invitation the invitee had sent the owner is their consent already.
+        cur.execute(
+            "UPDATE collaborations SET status = 'confirmed', responded_at = now() "
+            "WHERE inviter_id = %s AND invitee_id = %s AND status = 'pending'",
+            (invitee_id, owner_id),
+        )
+        cur.execute(
+            "SELECT status FROM collaborations WHERE (inviter_id = %s AND invitee_id = %s) "
+            "OR (inviter_id = %s AND invitee_id = %s) FOR UPDATE",
+            (owner_id, invitee_id, invitee_id, owner_id),
+        )
+        if cur.fetchone()["status"] != "confirmed":
+            return "invited"
+        _grant_approved_invitations(cur, owner_id, invitee_id)
+        return "granted"
+
+
+def _grant_approved_invitations(cur, user_a: int, user_b: int) -> None:
+    """Gives the roles approved between two people who are now collaborating. A role already higher is kept, and
+    nothing is given on an object the approver no longer owns."""
+    cur.execute(
+        "SELECT id, owner_id, invitee_id, kind, object_id, role FROM admin_invitations WHERE status = 'approved' "
+        "AND ((owner_id = %s AND invitee_id = %s) OR (owner_id = %s AND invitee_id = %s)) ORDER BY id",
+        (user_a, user_b, user_b, user_a),
+    )
+    for r in cur.fetchall():
+        table, column = _ACCESS_TABLES[r["kind"]]
+        cur.execute(f"SELECT 1 FROM {table} WHERE user_id = %s AND {column} = %s AND role = 'owner'",  # noqa: S608
+                    (r["owner_id"], r["object_id"]))
+        owned = cur.fetchone() is not None
+        if owned:
+            cur.execute(
+                f"INSERT INTO {table} (user_id, {column}, role) VALUES (%s, %s, %s) "  # noqa: S608
+                f"ON CONFLICT (user_id, {column}) DO UPDATE SET role = EXCLUDED.role "
+                f"WHERE {_ROLE_ORDER.format(table + '.role')} < {_ROLE_ORDER.format('EXCLUDED.role')}",
+                (r["invitee_id"], r["object_id"], r["role"]),
+            )
+        cur.execute("UPDATE admin_invitations SET status = %s WHERE id = %s",
+                    ("granted" if owned else "cancelled", r["id"]))
+
+
+def _cancel_invitations(cur, user_a: int, user_b: int, statuses: tuple[str, ...]) -> None:
+    cur.execute(
+        "UPDATE admin_invitations SET status = 'cancelled', decided_at = now() WHERE status = ANY(%s) "
+        "AND ((owner_id = %s AND invitee_id = %s) OR (owner_id = %s AND invitee_id = %s))",
+        (list(statuses), user_a, user_b, user_b, user_a),
+    )
 
 
 # ---------------------------------------------------------------------------

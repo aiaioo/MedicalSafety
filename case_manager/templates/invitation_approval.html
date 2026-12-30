@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>Approve an invitation — {{ site_name }}</title>
+<link rel="icon" href="{{ url_for('static', filename='favicon.png') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<div class="auth-page">
+  <div class="modal auth-card">
+    <p class="auth-site-name">{{ site_name }}</p>
+    <h3>Approve this invitation?</h3>
+    <p><strong>{{ invitation.proposer }}</strong> (an admin) wants to invite <strong>{{ invitation.email }}</strong>, on your behalf,
+       to the {{ noun }} <strong>{{ invitation.title }}</strong>, with permission to {{ permission }}.</p>
+    <p>You are answering as {{ invitation.owner }}. If you approve, you can remove this person later from your Collaborations page.</p>
+    <form method="post" class="modal-actions">
+      <button type="submit" class="btn" name="decision" value="decline">Decline</button>
+      <button type="submit" class="btn" name="decision" value="approve">Approve</button>
+    </form>
+  </div>
+</div>
+</body>
+</html>

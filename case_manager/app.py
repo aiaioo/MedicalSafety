@@ -2,6 +2,7 @@ import base64
 import collections
 import functools
 import hashlib
+import secrets
 import io
 import json
 import os
@@ -1155,7 +1156,11 @@ def inject_cause_picker():
         targets = creation_targets(owner)
         target = creation_target()
         return {**shared, "picker_causes": [{"id": t["value"], "title": t["label"]} for t in targets],
-                "picker_current": f"{target[0]}:{target[1]}" if target else ""}
+                "picker_current": f"{target[0]}:{target[1]}" if target else "",
+                # A cause has no Share button: an admin who can edit this one gets "Invite…" beside the picker.
+                "invite_cause": target[1] if target and target[0] == "cause"
+                and storage.get_role(g.user.id, "cause", target[1]) == "editor"
+                and can_invite_for_owner("cause", target[1]) else None}
     causes = [
         {"id": c["id"], "title": c["title"] or c["id"]}
         for c in storage.list_causes(g.user.id) if c["role"] == "owner"
@@ -3769,6 +3774,13 @@ def case_details_view():
 # ---------------------------------------------------------------------------
 
 STATUS_LABELS = {"sent": "Invitation Sent", "received": "Invitation Received", "confirmed": "Confirmed"}
+ADMIN_ROLE_PHRASES = {"viewer": "view it", "creator": "view it and create things under it", "editor": "edit it"}
+APPROVAL_LINK_LIFETIME = timedelta(days=7)
+APPROVAL_MAILS_PER_HOUR = 20
+
+
+def approval_token_hash(token):
+    return hashlib.sha256(token.encode()).hexdigest()
 
 
 def own_collaboration(collaboration_id, *, confirmed=False):
@@ -3803,7 +3815,8 @@ def api_collaborations():
                 card["shared_by_me"] = storage.list_shared_objects(g.user.id, card["other_id"])
                 card["shared_with_me"] = storage.list_shared_objects(card["other_id"], g.user.id)
             del card["other_id"]
-        return jsonify({"collaborations": cards, "shareable": storage.list_owned_objects(g.user.id)})
+        return jsonify({"collaborations": cards, "shareable": storage.list_owned_objects(g.user.id),
+                        "approvals": storage.list_invitations_to_approve(g.user.id)})
 
     body = request.get_json(silent=True) or {}
     email = auth.normalize_email(body.get("email"))
@@ -3895,6 +3908,156 @@ def api_collaboration_access(collaboration_id):
 
 
 # ---------------------------------------------------------------------------
+# Admin invitations: a site admin with edit access to another user's object
+# invites someone to it on the owner's behalf. The owner approves, and the
+# invitee accepts the owner's collaboration, before any access is given -- see
+# db/migrations/075_admin_invitations.sql.
+# ---------------------------------------------------------------------------
+
+def can_invite_for_owner(kind, object_id):
+    """A signed-in site admin who has edit access to the object but doesn't own it (an owner shares it directly)."""
+    if g.user.is_guest or not g.user.is_admin:
+        return False
+    owner_id = storage.object_owner(kind, object_id)
+    return owner_id is not None and owner_id != g.user.id
+
+
+def mail_about_invitation(to_email, subject, message, button, footer, path=None,
+                          bucket="invite", limit=auth.MAIL_LIMIT_PER_ADDRESS):
+    """An email pointing at `path` (else the Collaborations page), capped per address like other invitations."""
+    if storage.record_signup_attempt(f"mail:{bucket}:{to_email.lower()}", limit, auth.MAIL_LIMIT_WINDOW_SECONDS):
+        mailer.send_action_email(request.host, to_email, subject, message, button,
+                                 mailer.base_url(request.host) + (path or url_for("collaborations_view")), footer)
+
+
+@app.route("/api/admin-invitations/<kind>/<object_id>", methods=["GET", "POST"])
+def api_admin_invitations(kind, object_id):
+    kind = key_kind(kind)
+    require_key_manager(kind, object_id)  # edit access
+    if not can_invite_for_owner(kind, object_id):
+        raise DocumentError("Only an admin with edit access can invite people on the owner's behalf", 403)
+    if request.method == "GET":
+        return jsonify({"invitations": storage.list_invitations_made(g.user.id, kind, object_id),
+                        "roles": storage.share_roles(kind)})
+
+    body = request.get_json(silent=True) or {}
+    email = auth.normalize_email(body.get("email"))
+    role = body.get("role")
+    if role not in storage.share_roles(kind):
+        raise DocumentError("Invalid role for this kind of object", 400)
+    if not auth.EMAIL_RE.match(email) or len(email) > auth.EMAIL_MAX_CHARS:
+        raise DocumentError("Please enter a valid email address.", 400)
+    invitee = storage.get_user_by_email(email)
+    if invitee is None:
+        raise DocumentError("That email address is not currently associated with a user of this website.", 404)
+    owner_id = storage.object_owner(kind, object_id)
+    if invitee["id"] == g.user.id:
+        raise DocumentError("You can't invite yourself.", 400)
+    if invitee["id"] == owner_id:
+        raise DocumentError("That is the owner.", 400)
+    current = storage.get_role(invitee["id"], kind, object_id)
+    if current is not None and ROLE_RANK[current] >= ROLE_RANK[role]:
+        raise DocumentError("That person already has this access or more.", 409)
+    token = secrets.token_urlsafe(32)
+    expires = datetime.now(timezone.utc) + APPROVAL_LINK_LIFETIME
+    if storage.create_admin_invitation(owner_id, invitee["id"], g.user.id, kind, object_id, role,
+                                       approval_token_hash(token), expires) is None:
+        raise DocumentError("That person already has an invitation waiting for this.", 409)
+
+    what = f"the {ACCESS_LABELS[kind]} \u201c{storage.object_title(kind, object_id)}\u201d"
+    _, site_name, _ = mailer.site_for_host(request.host)
+    mail_about_invitation(
+        storage.user_email(owner_id), f"Approve an invitation on {site_name}?",
+        f"{g.user.email} (an admin) wants to invite {invitee['email']}, on your behalf, to {what} "
+        f"with permission to {ADMIN_ROLE_PHRASES[role]}. Nothing is shared unless you approve.",
+        "Review the invitation",
+        f"The button works without signing in, once, for {APPROVAL_LINK_LIFETIME.days} days. Anyone who has it can "
+        "answer for you, so don't forward this email. You can also answer on your Collaborations page.",
+        url_for("invitation_approval", token=token),
+        # Its own allowance: each invitation has its own link, and only admins cause these.
+        bucket="approve", limit=APPROVAL_MAILS_PER_HOUR,
+    )
+    return jsonify({"ok": True}), 201
+
+
+def own_admin_invitation(invitation_id, *parties):
+    """The invitation, provided the user is one of `parties` ("owner_id", "proposer_id") to it (else a 404)."""
+    row = storage.get_admin_invitation(invitation_id)
+    if row is None or g.user.id not in [row[p] for p in parties]:
+        raise DocumentError("No such invitation", 404)
+    return row
+
+
+@app.route("/api/admin-invitation/<int:invitation_id>", methods=["DELETE"])
+def api_admin_invitation_item(invitation_id):
+    """The owner declines an invitation, or the admin who made it withdraws it."""
+    row = own_admin_invitation(invitation_id, "owner_id", "proposer_id")
+    status = "declined" if row["owner_id"] == g.user.id else "cancelled"
+    if not storage.close_admin_invitation(invitation_id, status):
+        raise DocumentError("That invitation is no longer open", 409)
+    return jsonify({"ok": True})
+
+
+@app.route("/api/admin-invitation/<int:invitation_id>/approve", methods=["POST"])
+def api_admin_invitation_approve(invitation_id):
+    row = own_admin_invitation(invitation_id, "owner_id")
+    result = approve_invitation(row)
+    if result is None:
+        raise DocumentError("That invitation is no longer open", 409)
+    return jsonify({"result": result})
+
+
+def approve_invitation(row):
+    """Approves for the invitation's owner; "granted", "invited" (the invitee has been emailed to accept) or None if it
+    can't be approved any more."""
+    owner_id = row["owner_id"]
+    if storage.object_owner(row["kind"], row["object_id"]) != owner_id:
+        return None
+    result = storage.approve_admin_invitation(row["id"], owner_id)
+    if result == "invited":
+        owner_email = storage.user_email(owner_id)
+        _, site_name, _ = mailer.site_for_host(request.host)
+        mail_about_invitation(
+            storage.user_email(row["invitee_id"]), f"{owner_email} invited you to collaborate on {site_name}",
+            f"{owner_email} has invited you to collaborate on {site_name}. Sign in to accept or decline the invitation.",
+            "View the invitation", "If you don't know this person, you can ignore this email.",
+        )
+    return result
+
+
+@app.route("/approve-invitation/<token>", methods=["GET", "POST"])
+def invitation_approval(token):
+    """The owner's emailed link: no sign-in, the token is the proof. Opening it only shows the invitation (a mail
+    scanner following the link decides nothing); the buttons POST the answer."""
+    _, site_name, _ = mailer.site_for_host(request.host)
+
+    def message(title, text, status=200):
+        return render_template("auth_message.html", site_name=site_name, title=title, message=text,
+                               link_url=url_for("collaborations_view"), link_text="Sign in to review"), status
+
+    invalid = ("Link not valid", "This link has expired, was already used, or the invitation is no longer open.", 400)
+    row = storage.get_admin_invitation_by_token(approval_token_hash(token))
+    if row is None or storage.object_owner(row["kind"], row["object_id"]) != row["owner_id"]:
+        return message(*invalid)
+    if request.method == "GET":
+        return render_template("invitation_approval.html", site_name=site_name,
+                               invitation=storage.describe_admin_invitation(row), noun=ACCESS_LABELS[row["kind"]],
+                               permission=ADMIN_ROLE_PHRASES[row["role"]])
+    decision = request.form.get("decision")
+    if decision == "decline":
+        if not storage.close_admin_invitation(row["id"], "declined"):
+            return message(*invalid)
+        return message("Invitation declined", "Nothing has been shared.")
+    if decision != "approve":
+        return message(*invalid)
+    result = approve_invitation(row)
+    if result is None:
+        return message(*invalid)
+    return message("Invitation approved", "Access has been given." if result == "granted"
+                   else "They have been emailed, and get access once they accept.")
+
+
+# ---------------------------------------------------------------------------
 # Secret keys: the owner of a cause, case, allegation, report or document
 # shares it with anyone holding one of its keys (see
 # db/migrations/018_secret_keys.sql and auth.unlock). Deleting a key
@@ -3940,7 +4103,8 @@ def api_object_keys(kind, object_id):
         url = url_for(endpoint, _external=True, **{param: object_id})
         keys = [{**k, "url": url, "edit_reports": [c["id"] for c in storage.get_key_children(kind, k["id"])]}
                 for k in storage.list_object_keys(kind, object_id)]
-        return jsonify({"keys": keys, "editable_reports": editable_reports_under(kind, object_id)})
+        return jsonify({"keys": keys, "editable_reports": editable_reports_under(kind, object_id),
+                        "can_invite": can_invite_for_owner(kind, object_id)})
 
     body = request.get_json(silent=True) or {}
     if body.get("permission") not in storage.key_permissions(kind):

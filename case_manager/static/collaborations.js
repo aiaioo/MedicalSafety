@@ -213,9 +213,32 @@
     catch (e) { showError(e.message); btn.disabled = false; }
   }
 
+  // An admin's invitation on the user's behalf, to approve or decline.
+  function renderApproval(a) {
+    const approve = el("button", {className: "btn", type: "button", textContent: "Approve"});
+    const decline = el("button", {className: "btn", type: "button", textContent: "Decline"});
+    const url = "/api/admin-invitation/" + a.id;
+    approve.addEventListener("click", function () { act(approve, url + "/approve", "POST"); });
+    decline.addEventListener("click", function () { act(decline, url, "DELETE"); });
+    const access = a.role === "creator" ? "view and create in" : a.role === "editor" ? "edit" : "view";
+    const noun = a.kind === "source" ? "document" : a.kind;
+    return el("div", {className: "collab-card is-new"}, [
+      el("div", {className: "collab-card-head"}, [
+        el("span", {className: "collab-email", textContent: a.email}),
+        el("span", {className: "collab-status received", textContent: "Needs your approval"}),
+        el("span", {className: "collab-when", textContent: fmtTime(a.at)}),
+      ]),
+      el("p", {}, [a.proposer + " (an admin) wants to invite them, on your behalf, to " + access + " your " + noun + " ",
+                   el("a", {href: openUrl(a.kind, a.object_id), textContent: a.title}), "."]),
+      el("div", {className: "collab-actions"}, [approve, decline]),
+    ]);
+  }
+
   async function refresh() {
     const data = await api(listUrl);
     shareable = data.shareable;
+    document.getElementById("approvalList").replaceChildren.apply(document.getElementById("approvalList"), data.approvals.map(renderApproval));
+    document.getElementById("approvalSection").style.display = data.approvals.length ? "" : "none";
     // Invitations you've received go in their own section above the invite form.
     const received = data.collaborations.filter(function (c) { return c.status === "received"; });
     const others = data.collaborations.filter(function (c) { return c.status !== "received"; });

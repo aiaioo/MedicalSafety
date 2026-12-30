@@ -49,6 +49,8 @@ PUBLIC_ENDPOINTS = {
     "ai.mcp",
     # Emailed links are opened in whatever browser the person reads mail in.
     "auth.verify_email", "auth.forgot_password", "auth.reset_password",
+    # An owner approving an admin's invitation: the link's token is the proof.
+    "invitation_approval",
     # "index" itself redirects a signed-out visitor to public_view (see
     # app.py's index()) rather than to sign-in, so it has to be reachable
     # signed out too. The content aggregation page and the articles on it
@@ -72,7 +74,8 @@ KEY_SESSION_LIFETIME = timedelta(days=7)
 GUEST_BLOCKED_ENDPOINTS = {
     "index", "collaborations_view", "api_collaborations", "api_collaborations_captcha",
     "api_collaborations_seen", "api_collaboration_item", "api_collaboration_accept",
-    "api_collaboration_access", "api_set_show_advanced", "api_case_hearing_alerts", "api_default_cause", "api_report_sections", "api_document_sections",
+    "api_collaboration_access", "api_admin_invitations", "api_admin_invitation_item", "api_admin_invitation_approve",
+    "api_set_show_advanced", "api_case_hearing_alerts", "api_default_cause", "api_report_sections", "api_document_sections",
     "auth.resend_verification", "account_view", "account_photo", "api_account_details", "api_account_photo", "api_account_password",
     "account_certificate", "api_account_certificate", "api_object_keys", "api_object_key_item", "api_object_key_reports",
 }

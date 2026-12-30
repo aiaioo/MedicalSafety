@@ -44,5 +44,9 @@
   </form>
 </div>
 {% endif %}
+{% if cause_manage and invite_cause %}
+<button type="button" class="btn" title="Invite a person to this cause on the owner's behalf"
+        onclick="ShareKey.invite('cause', {{ invite_cause | tojson | forceescape }})">Invite…</button>
+{% endif %}
 <script src="{{ url_for('static', filename='cause-picker.js') }}"></script>
 {% endif %}
