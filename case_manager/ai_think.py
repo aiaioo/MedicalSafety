@@ -10,6 +10,7 @@ may then carry it on for MAX_ROUNDS more.
 from __future__ import annotations
 
 import json
+import re
 
 import ai_full
 
@@ -49,6 +50,17 @@ strongest first, each with its evidence, how firmly it stands after the Critic, 
 briefly the points given up and why; then what would strengthen the case. Cite the page for what you rely on, copying \
 quotes exactly. """ + ai_full.STYLE,
 }
+
+
+# What a question says when its asker is after a stronger argument.
+_ARGUING = re.compile(r"\b(prove[dns]?|proving|proofs?|causation|probabilit\w*|probabilistic\w*|arguments?|argue|"
+                      r"strengthen\w*|stronger)\b", re.IGNORECASE)
+
+
+def offered(content: dict) -> bool:
+    """Whether to offer "think harder" on this job's answer: Claude said so, or the question shows it."""
+    return bool(content.get("answer") and not content.get("think") and not content.get("full")
+                and (content.get("offer_think") or _ARGUING.search(content["question"])))
 
 
 def new(model: str, question: str) -> dict:

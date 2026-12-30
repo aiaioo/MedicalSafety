@@ -481,7 +481,7 @@ def _summary(row: dict, content: dict) -> dict:
             "cause": content["scope"].get("title"), "model": content["model"],
             "reports": [_linked(r) for r in (content.get("report"), *content.get("updated", {}).values()) if r],
             "wrote_report": bool(content.get("report")),
-            "offer_think": bool(content.get("offer_think")) and storage.is_agent_user(g.user.id),
+            "offer_think": ai_think.offered(content) and storage.is_agent_user(g.user.id),
             "think": {"title": ai_think.title(content["think"]), "finishing": content["think"]["finish"],
                       "can_finish": bool(content["think"]["case"]) and content["think"]["step"] != "write",
                       "can_continue": bool(content["think"]["case"]) and storage.is_agent_user(g.user.id),
