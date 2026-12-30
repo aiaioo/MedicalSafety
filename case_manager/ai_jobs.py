@@ -445,7 +445,7 @@ def _prompt(content: dict) -> str:
     if content.get("full"):
         return ai_full.prompt(content)
     if content.get("think"):
-        return ai_think.prompt(content)
+        return ai_think.prompt(content, earlier_findings(content["earlier"]) if content.get("earlier") else "")
     parts = []
     if content.get("history"):
         parts.append("This is a follow-up. The earlier questions on the same material, your answers, and the quotes they "
@@ -608,6 +608,7 @@ def _begin(row: dict) -> dict | None:
         if think := c.get("think"):
             think["turned"] = False
             c["model"] = ai_think.model(think)
+            c["may_write"] = ai_think.writes_report(think)
     content = change(job_id, begin)
     full = content.get("full")
     if not storage.is_ai_user(row["user_id"]) or (full and not storage.is_agent_user(row["user_id"])):
@@ -629,7 +630,7 @@ def _request(row: dict, content: dict, token: str, seen: dict) -> dict:
     """What the runner is sent. `seen`: {agent: (page records it has had, the size of its context)}, of those running."""
     full = content.get("full")
     think = content.get("think")
-    system = SYSTEM + (ai_full.system_for(full) if full else "") + (ai_think.SYSTEM[think["step"]] if think else "") \
+    system = SYSTEM + (ai_full.system_for(full) if full else "") + (ai_think.system(think) if think else "") \
         + (SYSTEM_REPORT if content.get("may_write") else "") \
         + (SYSTEM_REDACT if content.get("may_redact") else "") \
         + (SYSTEM_ALLEGATIONS if content.get("may_allege")

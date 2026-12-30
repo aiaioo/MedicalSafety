@@ -769,8 +769,10 @@
       var rounds = (again ? job.think.more_rounds + ' more' : 'up to 10') + ' rounds';
       var harder = el('button', { type: 'button', 'class': 'btn', text: again ? 'Continue for ' + rounds : 'Think harder with agents',
                                   onclick: function () {
-        if (!window.confirm('A Proponent and a Critic will argue this out for ' + rounds + '. It can take ' +
-                            'hours and use much of your Claude allowance. Start?')) return;
+        var pair = (again ? job.think.kind : job.offer_think) === 'review'
+          ? 'A Critic will look for flaws and a Perfectionist will put them right, for '
+          : 'A Proponent and a Critic will argue this out for ';
+        if (!window.confirm(pair + rounds + '. It can take hours and use much of your Claude allowance. Start?')) return;
         harder.disabled = true;
         problem('');
         call('/ai/api/job/' + job.id + '/think', { method: 'POST', body: {} }).then(function (made) {

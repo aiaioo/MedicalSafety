@@ -414,14 +414,19 @@ def _follow(job_id: str, question: str | None, think: bool = False):
     # compared as they come back from the job's file
     if json.loads(json.dumps(blackouts)) != content.get("blackouts", {}):
         raise Refused("What is blacked out in these documents has changed. Ask it as a new question.", 409)
-    model = content.get("think", {}).get("model", content["model"])
+    # an analysis's own model is only that of its last session
+    model = "sonnet" if content.get("full") else content.get("think", {}).get("model", content["model"])
     if think:
         asked = content.get("think", {}).get("question", content["question"])
         before = content.get("think")
-        if before and before["case"]:
+        if before and ai_think.worth_writing(before):
             question, think = f"Think harder, continued: {asked}", ai_think.carry_on(before)
         else:
-            question, think = f"Think harder: {asked}", ai_think.new(model, asked)
+            # the reports the work produced are part of what is scrutinized, and must be among the material
+            made = [i for i in ai_think.work_of(content)
+                    if storage.report_exists(i) and storage.can_open_all(g.user.id, "report", [i])]
+            reports = [r for r in reports if r["id"] not in made] + [{"id": i, "sections": None} for i in made]
+            question, think = f"Think harder: {asked}", ai_think.new(model, asked, ai_think.kind_for(content), made)
     history = content.get("history", []) + [ai_jobs.exchange(content)]
     earlier = _earlier_findings(content["scope"]["id"], documents, reports, blackouts,
                                 skip=[h["question"] for h in history if h.get("findings")])
@@ -436,6 +441,12 @@ def _follow(job_id: str, question: str | None, think: bool = False):
 
 def _public(citations: list) -> list:
     return [{k: c.get(k) for k in ("n", "doc_id", "title", "page", "quote", "checked")} for c in citations]
+
+
+def _agent_user() -> bool:
+    if "agent_user" not in g:  # asked once, however many answers are listed
+        g.agent_user = storage.is_agent_user(g.user.id)
+    return g.agent_user
 
 
 def _linked(report: dict) -> dict:
@@ -481,10 +492,11 @@ def _summary(row: dict, content: dict) -> dict:
             "cause": content["scope"].get("title"), "model": content["model"],
             "reports": [_linked(r) for r in (content.get("report"), *content.get("updated", {}).values()) if r],
             "wrote_report": bool(content.get("report")),
-            "offer_think": ai_think.offered(content) and storage.is_agent_user(g.user.id),
+            "offer_think": ai_think.kind_for(content) if ai_think.offered(content) and _agent_user() else None,
             "think": {"title": ai_think.title(content["think"]), "finishing": content["think"]["finish"],
-                      "can_finish": bool(content["think"]["case"]) and content["think"]["step"] != "write",
-                      "can_continue": bool(content["think"]["case"]) and storage.is_agent_user(g.user.id),
+                      "kind": content["think"].get("kind", "argue"),
+                      "can_finish": ai_think.worth_writing(content["think"]) and content["think"]["step"] != "write",
+                      "can_continue": ai_think.worth_writing(content["think"]) and _agent_user(),
                       "more_rounds": ai_think.MAX_ROUNDS}
             if content.get("think") else None,
             "proposals": [{"title": p["title"], "state": p["state"], "changes": [
