@@ -260,7 +260,7 @@ def api_full_check():
 
 def _one_at_a_time() -> None:
     if ai_jobs.running_analysis():
-        raise Refused("Another full agentic analysis is running, and only one agentic analysis may run at a time. Try again when it ends.", 409)
+        raise Refused("An agentic analysis or a Think harder run is under way, and only one of these may run at a time. Try again when it ends.", 409)
 
 
 def _running_analysis() -> dict | None:
@@ -272,7 +272,9 @@ def _running_analysis() -> dict | None:
     row, content = found
     mine = row["user_id"] == g.user.id
     return {"mine": mine, "here": mine and content["scope"]["id"] == request.args.get("cause"),
-            "ends": ai_jobs.expected_end(row, content).isoformat(timespec="seconds"),
+            # no estimate for "think harder": it ends when the Critic has nothing left to say
+            "think": bool(content.get("think")),
+            "ends": ai_jobs.expected_end(row, content).isoformat(timespec="seconds") if content.get("full") else None,
             "resume_at": row["resume_at"].isoformat() if row["resume_at"] else None, "limit": content.get("pause")}
 
 
@@ -430,12 +432,15 @@ def _follow(job_id: str, question: str | None, think: bool = False):
     history = content.get("history", []) + [ai_jobs.exchange(content)]
     earlier = _earlier_findings(content["scope"]["id"], documents, reports, blackouts,
                                 skip=[h["question"] for h in history if h.get("findings")])
-    new_id = ai_jobs.create(g.user.id, row["storage_owner"], question, content["scope"], documents, reports,
-                            model, [], blackouts,
-                            history, content["notes"], earlier=earlier, report_names=_report_names(reports),
-                            target=_app.report_target(content["scope"]["id"]),
-                            thread=content.get("thread") or (None if content.get("history") else row["id"]),
-                            auto=content.get("auto", False), think=think or None)
+    with ai_jobs.slot:
+        if think:
+            _one_at_a_time()
+        new_id = ai_jobs.create(g.user.id, row["storage_owner"], question, content["scope"], documents, reports,
+                                model, [], blackouts,
+                                history, content["notes"], earlier=earlier, report_names=_report_names(reports),
+                                target=_app.report_target(content["scope"]["id"]),
+                                thread=content.get("thread") or (None if content.get("history") else row["id"]),
+                                auto=content.get("auto", False), think=think or None)
     return jsonify({"id": new_id}), 201
 
 
@@ -549,7 +554,7 @@ def api_stop(job_id):
 def api_pause(job_id, action):
     row = _own_job(job_id)
     with ai_jobs.slot:
-        if action == "resume" and storage.ai_job_content(row).get("full"):
+        if action == "resume" and any(storage.ai_job_content(row).get(k) for k in ("full", "think")):
             _one_at_a_time()
         if not (ai_jobs.pause if action == "pause" else ai_jobs.resume)(job_id):
             raise Refused("That can't be done now.", 409)

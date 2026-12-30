@@ -213,14 +213,15 @@ def note_event(job_id: str, text: str) -> None:
 
 
 def running_analysis() -> tuple[dict, dict] | None:
-    """The full analysis now under way, anyone's, as (row, content): only one is let run at a time. One waiting for
+    """The agentic run now under way (a full analysis, or "think harder"), anyone's, as (row, content): only one is let
+    run at a time. One waiting for
     its user (a reply, or Resume) doesn't count, or it could shut everyone else out for good."""
     for row in storage.ai_jobs_carrying_on():
         try:
             content = storage.ai_job_content(row)
         except FileNotFoundError:  # deleted just now
             continue
-        if content.get("full"):
+        if content.get("full") or content.get("think"):
             return row, content
     return None
 

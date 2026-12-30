@@ -218,7 +218,7 @@
 
   <dialog class="ai-dialog" id="fullDialog" aria-labelledby="fullTitle">
     <h2 id="fullTitle">Full agentic analysis</h2>
-    <p class="ai-limit" role="alert">This might take hours or days to complete. This will also block agentic analysis for all other projects (since only one agentic analysis may run at a time) so please use with care.</p>
+    <p class="ai-limit" role="alert">This might take hours or days to complete. This will also block agentic analysis and Think harder for all other projects (since only one of these may run at a time) so please use with care.</p>
     <p id="fullSize"></p>
     <p>A Worker reads every selected page and keeps a list of findings. A Questioner and a Checker then test them in rounds, for as long as there is something to ask or object to. A Reporter writes up what has held after each round with something new, and the rest at the end. It uses much more of the limit than a question, partly on Opus.</p>
     <p id="fullUsage"></p>
@@ -231,12 +231,13 @@
 
   <dialog class="ai-dialog" id="thinkDialog" aria-labelledby="thinkTitle">
     <h2 id="thinkTitle">Think harder with agents</h2>
-    <p class="ai-limit" role="alert">This might take hours to complete, and uses much of your Claude allowance, so please use with care.</p>
+    <p class="ai-limit" role="alert">This might take hours to complete, and uses much of your Claude allowance. While it runs, no agentic analysis or other Think harder run can start, for any project, so please use with care.</p>
     <p id="thinkWho"></p>
     <p id="thinkUsage"></p>
+    <p id="thinkBusy" class="ai-limit" hidden>An agentic analysis or a Think harder run is under way. Try again when it ends.</p>
     <form method="dialog" class="ai-dialog-actions">
       <button class="btn" value="cancel">Cancel</button>
-      <button class="ai-primary" value="start">Start</button>
+      <button class="ai-primary" id="thinkStart" value="start">Start</button>
     </form>
   </dialog>
 

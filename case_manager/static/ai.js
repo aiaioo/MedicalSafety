@@ -239,6 +239,8 @@
       ? 'A Critic will look for flaws and a Perfectionist will put them right, for '
       : 'A Proponent and a Critic will argue this out for ') + rounds + ', partly on Opus.';
     $('thinkUsage').textContent = usageWarning(lastUsage.usage, lastUsage.ceiling);
+    $('thinkStart').disabled = !!analysing;
+    $('thinkBusy').hidden = !analysing;
     var dialog = $('thinkDialog');
     dialog.returnValue = '';  // closing with Escape leaves it empty
     dialog.showModal();
@@ -573,7 +575,8 @@
       'For every figure give the study, the page or table, the patients studied and how they differ from this one. Never make up or guess a figure without saying that it is an assumption. Give ranges, show the arithmetic, and show how the result changes with the doubtful figures. State the assumptions, and give the other side\u2019s best attack on each.' + '\n\n' +
       'Say plainly whether the figures show more than 50%, do not show it, or cannot settle it, and what further evidence or expert opinion would. If it cannot be shown, say whether a material contribution to the harm or the loss of a chance of recovery might still count in law, as a point for a lawyer to check.' + '\n\n' +
       'Also identify what proofs and evidence, if obtained, would strengthen the probability of the causation to be proven, ' +
-      'and what proofs and evidence might weaken it.',
+      'what proofs and evidence might weaken it, and what questions in interrogatories or cross-examination might ' +
+      'strengthen the probability of the causation being proven.',
     blackout: 'Black out the personal information in the selected documents: whatever identifies the patient, any of their ' +
       'relatives, and anyone attending or signing for them (names, addresses, phone numbers, email addresses, identity, ' +
       'hospital, registration, insurance and bill numbers, dates of birth, signatures, photographs and barcodes). Leave ' +
@@ -635,13 +638,14 @@
     var a = analysing;
     $('running').hidden = !a || $('full').hidden;
     if (!a) return;
-    $('running').textContent = (a.mine ? 'Your full agentic analysis of ' + (a.here ? 'this' : 'another') + ' cause is running.'
-      : 'Another user’s full agentic analysis is running.') + ' Only one agentic analysis may run at a time' +
-      (a.mine ? '. ' : ': you can start your agentic analysis after the other user’s analysis is over. ') +
+    var what = a.think ? 'Think harder run' : 'full agentic analysis';
+    $('running').textContent = (a.mine ? 'Your ' + what + ' of ' + (a.here ? 'this' : 'another') + ' cause is running.'
+      : 'Another user’s ' + what + ' is running.') + ' Only one agentic analysis or Think harder run may go at a time' +
+      (a.mine ? '. ' : ': you can start yours after the other user’s is over. ') +
       (a.resume_at && a.limit ? limitReached(a.limit) + ' It refreshes at about ' + when(a.resume_at) +
-        ', when the analysis resumes. ' : '') +
-      'It should end by about ' + when(a.ends) + ': a rough estimate, sooner if the findings are settled early, later if ' +
-      'they need more rounds or usage limits pause it.';
+        ', when it resumes. ' : '') +
+      (a.ends ? 'It should end by about ' + when(a.ends) + ': a rough estimate, sooner if the findings are settled early, ' +
+        'later if they need more rounds or usage limits pause it.' : '');
   }
 
   var STATES = { queued: 'Waiting its turn', running: 'Working', waiting: 'Needs your reply', paused: 'Paused',
