@@ -536,12 +536,19 @@
     advisor: 'Write a report listing the key findings of negligence for an expert doctor to confirm. These can include ' +
       'questions about any failures, errors, omissions or abuse. Be very concise. For each finding, give what is to be ' +
       'discussed, the evidence that supports it, and any protocols or research papers whose positions were departed from. ' +
-      'List the findings in order, from the most convincing to the least.',
+      'List the findings in order, from the most convincing to the least.\n\n' +
+      'Include all partially proven findings, even where causation is not known and where full proof is not available, ' +
+      'provided that what is suspected (such as the possible omission of a necessary procedure) would, if proof that ' +
+      'it happened were obtained, be a deviation from protocols or any other serious lapse or abuse.',
     affidavit: 'Write a report that is a draft evidence affidavit. Begin with its introductory text. Then give the witness ' +
       'statements, setting out the key findings of negligence (these can include any failures, errors, omissions or abuse). ' +
       'Be very concise. In each statement, give the matter of negligence, the evidence that supports it, and any protocols ' +
       'or research papers whose positions were departed from. List the statements in order of causal importance, and of ' +
-      'two that matter equally, the more convincing first. End with a template for the verifying affidavit.',
+      'two that matter equally, the more convincing first. End with a template for the verifying affidavit.\n\n' +
+      'Include all partially proven findings, even where causation is not known and where full proof is not available, ' +
+      'provided that what is suspected (such as the possible omission of a necessary procedure) would, if proof that ' +
+      'it happened were obtained, be a deviation from protocols or any other serious lapse or abuse. Word each of these no more strongly than the evidence allows ' +
+      '(for example, \u201cthe records indicate\u201d or \u201cmay have contributed\u201d).',
     blackout: 'Black out the personal information in the selected documents: whatever identifies the patient, any of their ' +
       'relatives, and anyone attending or signing for them (names, addresses, phone numbers, email addresses, identity, ' +
       'hospital, registration, insurance and bill numbers, dates of birth, signatures, photographs and barcodes). Leave ' +
