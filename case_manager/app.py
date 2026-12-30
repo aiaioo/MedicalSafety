@@ -5347,10 +5347,10 @@ def guest_annotation_mode(mode):
 
 # ---- Annexure "List of Documents" ----------------------------------------
 # An optional unnumbered index placed before the annexed pages: the report's
-# case's cause title (nine blank lines when there isn't one), a centred
+# case's cause title (three blank lines when there isn't one), a centred
 # "List of Documents" heading, and a Sl.No. / Particulars / Pg.Nos. table.
 
-LIST_OF_DOCUMENTS_BLANK_LINES = 9
+LIST_OF_DOCUMENTS_BLANK_LINES = 3
 CAUSE_TITLE_DEFAULT_FONT, CAUSE_TITLE_DEFAULT_SIZE = "Times New Roman", 14  # as in the cause title editor
 
 

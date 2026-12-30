@@ -98,20 +98,48 @@
     return a === b ? String(a) : `${a}-${b}`;
   }
 
-  // The List of Documents page (a single scrolling card here; the PDF flows it onto as many pages as it needs).
+  // The List of Documents as one card; paginateList then splits it into A4 pages, as the PDF does.
   function listPage(rows) {
     const l = state.listOfDocuments;
     const wrap = document.createElement("div");
     wrap.className = "annex-list-page";
     const cause = l.causeTitleHtml
       ? `<div style="white-space:pre-wrap;tab-size:40px;${l.causeFont ? `font-family:${esc(l.causeFont)},Times,serif;` : ""}${l.causeFontSize ? `font-size:${l.causeFontSize}pt;` : ""}">${l.causeTitleHtml}</div>`
-      : '<p>&nbsp;</p>'.repeat(9);
+      : '<p>&nbsp;</p>'.repeat(3);
     wrap.innerHTML = `<span class="page-label">List of Documents</span>${cause}` +
       '<p class="lod-title"><b><u>List of Documents</u></b></p>' +
       '<table><tr><th class="lod-sl">Sl.No.</th><th>Particulars</th><th class="lod-pg">Pg.Nos.</th></tr>' +
       rows.map(([text, pages], i) => `<tr><td class="lod-sl">${i + 1}</td><td>${esc(text)}</td><td class="lod-pg">${esc(pages)}</td></tr>`).join("") +
       `</table><p class="lod-location">${esc(l.location) || "&nbsp;"}</p><p class="lod-date"><span>${esc(l.role)}</span>Date:</p>`;
     return wrap;
+  }
+
+  // Moves what doesn't fit on an A4 page of the List of Documents, from the bottom up, to pages after it: the closing
+  // lines first, then table rows, under a repeat of the headings. `card` must be in the page, to be measured.
+  function paginateList(card) {
+    const cards = [card];
+    const tooTall = (c) => c.offsetHeight > 1124; // A4, the card's least height
+    for (let page = card; tooTall(page);) {
+      const next = document.createElement("div");
+      next.className = "annex-list-page";
+      next.innerHTML = `<span class="page-label">List of Documents, page ${cards.length + 1}</span><table></table>`;
+      const table = next.querySelector("table");
+      const head = page.querySelector("tr").cloneNode(true);
+      const closing = [...page.querySelectorAll(".lod-location, .lod-date")];
+      closing.forEach((p) => next.appendChild(p));
+      const rows = () => page.querySelectorAll("tr");
+      while (tooTall(page) && rows().length > 2) { // the headings and at least one row stay
+        const all = rows();
+        table.prepend(all[all.length - 1]);
+      }
+      table.prepend(head);
+      page.after(next);
+      cards.push(next);
+      if (table.rows.length === 1) table.remove(); // only the closing lines moved
+      if (!closing.length && !next.querySelector("tr:nth-child(2)")) break; // one row taller than a page
+      page = next;
+    }
+    return cards;
   }
 
   // ---- main panel: continuous scroll of every annexed document's pages ----
@@ -218,13 +246,13 @@
     if (lodSlot) {
       const card = listPage(lodRows);
       lodSlot.replaceWith(card);
-      // The PDF flows the list over A4 pages (953px of text area each) and pads it to an even number of them.
-      const pages = Math.max(1, Math.ceil((card.scrollHeight - 170) / 953));
-      if (pages % 2) {
+      // The PDF pads the list to an even number of pages.
+      const cards = paginateList(card);
+      if (cards.length % 2) {
         const blank = document.createElement("div");
         blank.className = "annex-list-page";
         blank.innerHTML = '<span class="page-label">blank page (back of the List of Documents)</span>';
-        card.after(blank);
+        cards[cards.length - 1].after(blank);
       }
     }
   }
