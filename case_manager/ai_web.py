@@ -446,7 +446,7 @@ def _summary(row: dict, content: dict) -> dict:
             "can_stop": _may_stop(row, content),
             "by": storage.user_names([row["user_id"]]).get(row["user_id"], "a collaborator") if theirs else None,
             "cause": content["scope"].get("title"), "model": content["model"],
-            "report": content.get("report"),
+            "report": content.get("report") or next(reversed(content.get("updated", {}).values()), None),
             "proposals": [{"title": p["title"], "state": p["state"], "changes": [
                 {"label": c["label"], "old": c.get("old_shown", c["old"]), "new": c.get("new_shown", c["new"])}
                 for c in p["changes"]]} for p in ([] if theirs else content.get("proposals", []))], "allegations_changed": bool(content.get("allegations_changed")),

@@ -86,7 +86,9 @@ with write_report instead of submit_answer. Write it as a careful human reviewer
 chronology, findings each with its citations, your opinion kept apart and labelled, and what is uncertain or missing. \
 Each cited passage is highlighted on the document and shown in the report right after the paragraph that cites it, so \
 quote the lines that matter, and put each [n] in the paragraph it supports. Look again at pages where your notes are \
-not enough."""
+not enough.
+- If the user asks you to update, revise, correct or add to reports that exist, rewrite each with update_report, not \
+write_report: read all its sections first and keep what still holds. Then finish with submit_answer, saying what changed."""
 # Added, and the tools offered, only when the user's own words speak of allegations, a plaint or an affidavit.
 SYSTEM_ALLEGATIONS = """
 - The user speaks of allegations, a plaint or an affidavit. Call list_allegations to see those of this cause. Change them only as far as the user \

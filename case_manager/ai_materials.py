@@ -813,6 +813,57 @@ def write_report(job_id, user_id, content, args):
     return _text(f"The report is saved, with report_id {report['id']}.{then} your turn.")
 
 
+def _as_written(user_id: int, report_id: str) -> list:
+    """When AI wrote this report, as far as the user's questions and analyses record; empty if it never did."""
+    saved = []
+    for row in storage.ai_job_rows(user_id, 200):
+        content = storage.ai_job_content(row)
+        for entry in [content.get("report"), *content.get("reports_made", []), *content.get("updated", {}).values()]:
+            if entry and entry.get("id") == report_id:
+                saved.append(entry.get("saved_at"))
+    return saved
+
+
+def update_report(job_id, user_id, content, args):
+    """An ordinary question's rewrite of a report AI wrote."""
+    report_id, title, body = (str(args.get(k, "")).strip() for k in ("report_id", "title", "body"))
+    if content.get("full") or not content.get("may_write"):
+        raise ToolError("The user did not ask for a report. Answer with submit_answer.")
+    if report_id in content.get("updated", {}):  # asked again, having not heard that the first call saved it
+        return _text(f"That report is already updated, as report_id {content['updated'][report_id]['id']}; nothing "
+                     "more was saved.")
+    if content["answer"]:
+        raise ToolError("This question is already answered.")
+    if not body:
+        raise ToolError("Give the report_id and the whole body.")
+    chosen = next((r for r in content["reports"] if r["id"] == report_id), None)
+    held = storage.get_report(report_id) if chosen else None
+    if held is None or report_id not in storage.accessible_ids(user_id, "report"):
+        raise ToolError("That report is not among the selected ones.")
+    if chosen["sections"] is not None and len(chosen["sections"]) < len(report_sections(held["doc"])):
+        raise ToolError("Only some sections of that report are selected, so it can't be rewritten. Say so to the user.")
+    written = _as_written(user_id, report_id)
+    if not written:
+        raise ToolError("Only a report that AI wrote for this user can be rewritten. Say so to the user.")
+    if not content.get("target"):
+        raise ToolError("The user may not create reports in this cause. Say so.")
+    citations = _checked(user_id, content, args)
+    for c in citations:
+        if not isinstance(c["n"], int):
+            raise ToolError("Every citation needs its number n.")
+    # someone's own changes are not written over: the new version is then saved beside theirs
+    in_place = (held["updated_at"] == held["created_at"] or held["updated_at"] in written) \
+        and storage.get_role(user_id, "report", report_id) in ("owner", "editor")
+    ai_jobs.note_event(job_id, f"Updating the report {held['name']}"[:300])
+    report = writer(user_id, content, _bare(title or held["name"])[:180], body[:150_000], citations,
+                    report_id if in_place else None)
+    ai_jobs.change(job_id, lambda c: c.setdefault("updated", {}).update({report_id: report}))
+    if in_place:
+        return _text(f"Updated in place: report_id {report_id}.")
+    return _text(f"That report has been changed by hand since AI wrote it (or may not be edited by this user), so it "
+                 f"was left as it is and the new version saved beside it, with report_id {report['id']}. Tell the user.")
+
+
 def _bare(title: str, *prefixes: str) -> str:
     """The title without the prefixes a report's name is given anyway: Claude often puts them in itself, having seen
     them in the names of earlier reports."""
@@ -979,6 +1030,13 @@ TOOLS = [
 ]
 
 
+TOOLS.append(_tool(
+    "update_report", "Rewrite a selected report that AI wrote, when the user asks to update, revise or add to it. body: "
+    "the whole report as it should now read, in Markdown citing [n]; what you leave out is lost. Once per report; then "
+    "finish with submit_answer, saying what changed. title: only to rename it.",
+    {"report_id": _STR, "title": _STR, "body": _STR, "citations": _CITATIONS}, ["report_id", "body", "citations"]))
+
+
 # For a full analysis the report tool differs: one of several, classed, listing the findings it covers.
 _CLASSED = _tool("write_report", "Write one report of the analysis. body: the whole report in Markdown citing [n].",
                  {"title": _STR, "class": {"type": "string", "description": "As the task names them, else one of: "
@@ -1002,7 +1060,7 @@ def _tools_for(job_id: str) -> list:
         names = ai_full.AGENT_TOOLS[ai_full.agent(full)] if ai_jobs.KEEP_AGENTS else ai_full.tools(full)
         names = names if content.get("may_allege") else names - ai_full._ALLEGATIONS
         return [_CLASSED if t["name"] == "write_report" else t for t in TOOLS if t["name"] in names]
-    hidden = _FULL_ONLY if content.get("may_write") else _FULL_ONLY | {"write_report"}
+    hidden = _FULL_ONLY if content.get("may_write") else _FULL_ONLY | {"write_report", "update_report"}
     # what a blacking-out run learns is what must not be kept
     hidden = hidden | ({"remember"} if content.get("may_redact") else {"black_out"})
     if not content.get("may_allege"):
@@ -1010,7 +1068,7 @@ def _tools_for(job_id: str) -> list:
     return [t for t in TOOLS if t["name"] not in hidden]
 
 _HANDLERS = {f.__name__: f for f in (list_materials, read_pages, view_page, read_report, save_note, ask_user,
-                                     submit_answer, write_report, search_literature, save_paper,
+                                     submit_answer, write_report, update_report, search_literature, save_paper,
                                      list_allegations, add_allegation, add_to_allegation,
                                      propose_allegation_update, record_pages, record_finding,
                                      ask_question, answer_question, check_finding, finish_phase,
@@ -1019,7 +1077,7 @@ _HANDLERS = {f.__name__: f for f in (list_materials, read_pages, view_page, read
 
 # Tools that save an answer or a report take turns within a job: a call made again while the first is still saving waits
 # for it, then finds it done.
-_SAVING = {"write_report", "submit_answer"}
+_SAVING = {"write_report", "update_report", "submit_answer"}
 _saving: dict = {}
 
 
