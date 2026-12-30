@@ -105,7 +105,7 @@
     wrap.className = "annex-list-page";
     const cause = l.causeTitleHtml
       ? `<div style="white-space:pre-wrap;tab-size:40px;${l.causeFont ? `font-family:${esc(l.causeFont)},Times,serif;` : ""}${l.causeFontSize ? `font-size:${l.causeFontSize}pt;` : ""}">${l.causeTitleHtml}</div>`
-      : '<p>&nbsp;</p>'.repeat(3);
+      : '<p>&nbsp;</p>'.repeat(9);
     wrap.innerHTML = `<span class="page-label">List of Documents</span>${cause}` +
       '<p class="lod-title"><b><u>List of Documents</u></b></p>' +
       '<table><tr><th class="lod-sl">Sl.No.</th><th>Particulars</th><th class="lod-pg">Pg.Nos.</th></tr>' +
