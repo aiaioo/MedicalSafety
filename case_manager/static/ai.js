@@ -877,12 +877,13 @@
   var lastUsage = {};  // the latest listing, for the allowance figures in it
   var goTo = null;  // the follow-up or report just asked for, to bring into view
 
-  // Each thread (a question, then what was asked from it) reads downwards; the one last added to comes first.
+  // Newest first throughout: the thread last added to comes first, and within a thread (a question and what was asked
+  // from it) the latest run is on top, the question it began with at the bottom.
   function showJobs(jobs) {
     var holder = $('jobs'), seen = {}, order = [], members = {};
     jobs.forEach(function (job) {
       if (!members[job.thread]) { members[job.thread] = []; order.push(job.thread); }
-      members[job.thread].unshift(job);
+      members[job.thread].push(job);
     });
     jobs.forEach(function (job) {
       var key = JSON.stringify(job);
