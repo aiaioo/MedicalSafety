@@ -47,7 +47,7 @@ def command(job: dict, mcp_config: str) -> list[str]:
     return [CLAUDE, "-p", "--output-format", "stream-json", "--verbose", "--model", job["model"],
             "--tools", "WebSearch", "--strict-mcp-config", "--mcp-config", mcp_config,
             "--allowedTools", "mcp__case", "WebSearch",
-            "--permission-mode", "dontAsk", "--setting-sources", "", "--no-session-persistence",
+            "--permission-mode", "dontAsk", "--thinking-display", "summarized", "--setting-sources", "", "--no-session-persistence",
             "--disable-slash-commands", "--system-prompt", job["system"]]
 
 

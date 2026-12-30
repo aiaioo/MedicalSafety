@@ -17,6 +17,7 @@ from PIL import Image, ImageDraw
 
 import ai_allegations
 import ai_full
+import ai_record
 import ai_think
 import ai_jobs
 import ai_literature
@@ -516,22 +517,62 @@ def search_literature(job_id, user_id, content, args):
     return _text(json.dumps(found, ensure_ascii=False) if found else "Nothing found; try fewer or other words.")
 
 
-_saving = threading.Lock()
+_paper_lock = threading.Lock()
 
 
 def save_paper(job_id, user_id, content, args):
-    with _saving:
+    with _paper_lock:
         return _save_paper(job_id, user_id, storage.ai_job_content(storage.ai_job_row(job_id)), args)
+
+
+def _room_for_paper(content: dict) -> None:
+    if not content.get("target"):
+        raise ToolError("The user may not add documents to this cause. Give the link instead.")
+    if len(content.get("papers", [])) >= MAX_PAPERS * (3 if content.get("full") or content.get("think") else 1):
+        raise ToolError("No more references may be saved for this question. Give links instead.")
+
+
+def _added(job_id: str, doc: dict) -> None:
+    def edit(c):
+        c["documents"].append(doc)
+        c.setdefault("papers", []).append(doc["id"])
+    ai_jobs.change(job_id, edit)
+    ai_jobs.note_event(job_id, f"Added to the documents, in AI References: {doc['title']}")
+
+
+def _why(args: dict) -> str:
+    why = " ".join(str(args.get("why", "")).split())[:150]
+    return f" Relevance: {why}" if why else ""
+
+
+def save_reference(job_id, user_id, content, args):
+    """A web page or PDF that isn't a PubMed Central paper, saved as a document."""
+    url, title, why = (str(args.get(k, "")).strip() for k in ("url", "title", "why"))
+    if not (url and title and why):
+        raise ToolError("Give the url, a title and why it is relevant.")
+    with _paper_lock:
+        content = storage.ai_job_content(storage.ai_job_row(job_id))
+        _room_for_paper(content)
+        doc = next((d for d in content["documents"] if d.get("url") == url), None)
+        if doc is None:
+            try:
+                pdf, copied = ai_tools_extra.as_pdf(url, title)
+            except ai_tools_extra.Unavailable as exc:
+                raise ToolError(str(exc)) from exc
+            day = datetime.now(timezone.utc).strftime("%d %B %Y")
+            description = f"Source: {url} . Fetched {day}{', the words only' if copied else ''}. Added by AI.{_why(args)}"
+            doc = add_paper(user_id, content, pdf, f"Reference: {_bare(title, 'Reference')}"[:200], description, None,
+                            mark=f"Source: {url} ")
+            doc["url"] = url
+            _added(job_id, doc)
+    return _text(json.dumps({"doc_id": doc["id"], "pages": doc["pages"], "link": url}))
 
 
 def _save_paper(job_id, user_id, content, args):
     pmid = str(args.get("pmid", "")).strip()
     if not pmid.isdigit():
         raise ToolError("Give the article's PubMed number.")
-    if not content.get("target"):
-        raise ToolError("The user may not add documents to this cause. Give the article's link instead.")
-    if len(content.get("papers", [])) >= MAX_PAPERS * (3 if content.get("full") else 1):
-        raise ToolError("No more papers may be saved for this question. Give links instead.")
+    _room_for_paper(content)
     try:
         found = ai_literature.articles([pmid])
         if not found:
@@ -542,14 +583,10 @@ def _save_paper(job_id, user_id, content, args):
         if doc is None:
             pdf, licence = ai_literature.open_pdf(paper["pmcid"])
             description = (f"{paper['authors']} {paper['title']} {paper['journal']}, {paper['year']}. Source: PubMed Central "
-                           f"open access, {link} (PubMed: {paper['url']}). Licence: {licence}. Added by AI.")
+                           f"open access, {link} (PubMed: {paper['url']}). Licence: {licence}. Added by AI.{_why(args)}")
             doc = add_paper(user_id, content, pdf, f"Paper: {paper['title']}"[:200], description, paper["pmcid"])
 
-            def edit(c):
-                c["documents"].append(doc)
-                c.setdefault("papers", []).append(doc["id"])
-            ai_jobs.change(job_id, edit)
-            ai_jobs.note_event(job_id, f"Added to the documents: {doc['title']}")
+            _added(job_id, doc)
     except ai_literature.Unavailable as exc:
         raise ToolError(str(exc)) from exc
     return _text(json.dumps({"doc_id": doc["id"], "pages": doc["pages"], "link": link}))
@@ -980,7 +1017,13 @@ TOOLS = [
                                "leave this server: never include anything that identifies a patient, doctor or hospital.",
           {"query": _STR}, ["query"]),
     _tool("save_paper", "Add an open-access article's PDF to the user's documents, by its PubMed number, so that you can "
-                        "read it and cite its pages.", {"pmid": _STR}, ["pmid"]),
+                        "read it and cite its pages.", {"pmid": _STR, "why": {"type": "string", "description":
+                        "in a line, why it is relevant to the case"}}, ["pmid"]),
+    _tool("save_reference", "Add a judgment, guideline, protocol or web page that you have opened and rely on to the "
+                            "user's documents (the AI References bucket), by its address, so that it is kept and can be "
+                            "cited by page. Only from the sites fetch_page allows.",
+          {"url": _STR, "title": _STR, "why": {"type": "string", "description": "in a line, why it is relevant to the case"}},
+          ["url", "title", "why"]),
     _tool("list_allegations", "The cause's allegations with their evidence and points to prove, and the reports that can "
                               "be linked.", {}, []),
     _tool("add_allegation", "Add a new allegation. Evidence with a report_id links that report; to_prove items name "
@@ -1113,14 +1156,14 @@ def _tools_for(job_id: str) -> list:
     hidden = _FULL_ONLY if content.get("may_write") else _FULL_ONLY | {"write_report", "update_report", "affidavit_certificate"}
     hidden = hidden | {"record_turn"}
     # what a blacking-out run learns is what must not be kept
-    hidden = hidden | ({"remember"} if content.get("may_redact") else {"black_out"})
+    hidden = hidden | ({"remember", "save_paper", "save_reference"} if content.get("may_redact") else {"black_out"})
     if not content.get("may_allege"):
         hidden = hidden | ai_full._ALLEGATIONS
     return [t for t in TOOLS if t["name"] not in hidden]
 
 _HANDLERS = {f.__name__: f for f in (list_materials, read_pages, view_page, read_report, save_note, ask_user,
                                      submit_answer, write_report, update_report, affidavit_certificate, record_turn,
-                                     search_literature, save_paper,
+                                     search_literature, save_paper, save_reference,
                                      list_allegations, add_allegation, add_to_allegation,
                                      propose_allegation_update, record_pages, record_finding,
                                      ask_question, answer_question, check_finding, finish_phase,
@@ -1135,6 +1178,14 @@ _saving: dict = {}
 
 def call(job_id: str, name: str, args: dict) -> tuple[list, bool]:
     """Runs a tool for a job: (content blocks, whether it is an error)."""
+    blocks, failed = _dispatch(job_id, name, args)
+    row = storage.ai_job_row(job_id)
+    if row is not None and not storage.ai_job_content(row).get("may_redact"):
+        ai_record.call(job_id, name, args or {}, blocks, failed)
+    return blocks, failed
+
+
+def _dispatch(job_id: str, name: str, args: dict) -> tuple[list, bool]:
     if name in _SAVING:
         with _saving.setdefault(job_id, threading.Lock()):
             return _call(job_id, name, args)
@@ -1149,6 +1200,8 @@ def _call(job_id: str, name: str, args: dict) -> tuple[list, bool]:
         content = storage.ai_job_content(row)
         if content.get("may_redact") and name == "remember":
             return _text("Not available while blacking out: keep nothing of what you see."), True
+        if content.get("may_redact") and name in ("save_paper", "save_reference"):
+            return _text("Not available while blacking out."), True
         if content.get("full") and name not in ai_full.allowed(content) \
                 or not content.get("full") and name in _FULL_ONLY \
                 or content.get("think") and name not in ai_think.tools(content["think"]) \

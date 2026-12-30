@@ -17,24 +17,25 @@ import re
 
 import ai_full
 
-MAX_ROUNDS = 10
+MAX_ROUNDS = 5
 MAX_SESSIONS = 45  # of one job, however it goes
 MAX_STALLS = 2  # sessions in a row that record nothing
 CASE_CHARS, FOUND_CHARS = 30_000, 30_000
 MODELS = {"research": "sonnet", "proponent": "sonnet", "critic": "opus", "write": "sonnet"}
-PROPONENT_OPUS_EVERY = 3  # rounds: the Proponent has Opus in rounds 1, 4, 7 and 10
+PROPONENT_OPUS_EVERY = 3  # rounds: the Proponent has Opus in rounds 1, 4, 7 ...
 NAMES = {"research": "Looking up passages", "proponent": "Proponent", "critic": "Critic", "write": "Reporter"}
 ORDER = {"argue": ("proponent", "critic"), "review": ("critic", "proponent")}  # who speaks first and second in a round
 
 _READING = {"list_materials", "read_pages", "view_page", "page_overview", "search_pages", "run_python", "fetch_page",
-            "read_report", "search_literature", "save_note"}
+            "read_report", "search_literature", "save_note", "save_paper", "save_reference"}
 
 _COMMON = """
 
 This is not an ordinary question: the user has asked for harder thought about an argument for their side. A Proponent \
 and a Critic take turns, and you are one turn: only what you record is passed on. The truth matters more than winning; \
 an argument that would not survive the other side is worse than none. Do not ask the user anything."""
-_TURN = " Finish by calling record_turn, once, and end your turn. Do not use submit_answer."
+_TURN = " Save a paper (save_paper) or a judgment, guideline or web page (save_reference) that bears on the case and " \
+    "that you rely on. Finish by calling record_turn, once, and end your turn. Do not use submit_answer."
 SYSTEM = {
     "research": _COMMON + """ You find material for the others: what is asked for, or, at the start, the pages, figures, \
 standards and papers that bear on the question. Record them with doc_id, page and the exact words, and say what you \
@@ -118,7 +119,7 @@ def name(think: dict) -> str:
 def tools(think: dict) -> set:
     if think["step"] != "write":
         return _READING | {"record_turn"}
-    return _READING | {"submit_answer"} | ({"write_report", "affidavit_certificate"} if writes_report(think) else set())
+    return _READING - {"save_paper", "save_reference"} | {"submit_answer"} | ({"write_report", "affidavit_certificate"} if writes_report(think) else set())
 
 
 def title(think: dict) -> str:

@@ -10,6 +10,7 @@ from flask import Blueprint, Response, g, jsonify, render_template, request
 
 import ai_allegations
 import ai_full
+import ai_record
 import ai_think
 import ai_jobs
 import ai_materials
@@ -492,7 +493,7 @@ def _summary(row: dict, content: dict) -> dict:
     if theirs and full:
         full["can_wrap_up"] = False
     return {"id": row["id"], "state": row["state"], "question": content["question"], "auto": content.get("auto", False),
-            "can_stop": _may_stop(row, content),
+            "can_stop": _may_stop(row, content), "has_record": storage.ai_record_exists(row),
             "by": storage.user_names([row["user_id"]]).get(row["user_id"], "a collaborator") if theirs else None,
             "cause": content["scope"].get("title"), "model": content["model"],
             "reports": [_linked(r) for r in (content.get("report"), *content.get("updated", {}).values()) if r],
@@ -538,6 +539,23 @@ def api_job(job_id):
     ai_jobs.stop(job_id)
     storage.ai_job_delete(row)
     return jsonify({"ok": True})
+
+
+@bp.route("/api/job/<job_id>/activity")
+def api_activity(job_id):
+    """The full record of what the AI did for a question, as a page or a file."""
+    row = _seen_job(job_id)
+    content = storage.ai_job_content(row)
+    if why := withheld(content):
+        raise Refused(why, 403)
+    if request.args.get("download"):
+        return Response(ai_record.as_text(row, content["question"]), mimetype="text/markdown",
+                        headers={"Content-Disposition": f'attachment; filename="ai-record-{job_id[:8]}.md"',
+                                 "Cache-Control": "private, no-store"})
+    page = Response(render_template("ai_activity.html", job_id=job_id, question=content["question"],
+                                    entries=ai_record.entries(row), kinds=ai_record.KINDS))
+    page.headers["Cache-Control"] = "private, no-store"
+    return page
 
 
 @bp.route("/api/job/<job_id>/stop", methods=["POST"])

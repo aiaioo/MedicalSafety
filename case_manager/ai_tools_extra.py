@@ -3,6 +3,7 @@ Python script in the sandbox (ai_sandbox/sandbox.py)."""
 
 from __future__ import annotations
 
+import html
 import io
 import json
 import os
@@ -59,8 +60,8 @@ class _Words(HTMLParser):
             self.parts.append(data)
 
 
-def fetch(url: str, start: int = 0) -> str:
-    """The words of a web page or PDF, `CHUNK` characters from `start`."""
+def _download(url: str) -> tuple[bytes, str, str]:
+    """(the bytes, their type, their charset) of a page that may be fetched."""
     if not allowed(url):
         raise Unavailable("Only https pages on the medical and legal sites that links are allowed to can be fetched "
                           "(government, PubMed Central, WHO, NICE, doi.org and the Indian legal sites).")
@@ -74,6 +75,44 @@ def fetch(url: str, start: int = 0) -> str:
         raise Unavailable(f"The page could not be fetched ({type(exc).__name__}).") from exc
     if len(data) > MAX_PAGE_BYTES:
         raise Unavailable("The page is too large.")
+    return data, kind, charset
+
+
+def _words(data: bytes, charset: str) -> str:
+    words = _Words()
+    words.feed(data.decode(charset if charset.lower() != "unknown" else "utf-8", "replace"))
+    return "".join(words.parts)
+
+
+def _tidied(text: str) -> str:
+    return re.sub(r"\n\s*\n+", "\n", re.sub(r"[ \t\r]+", " ", text)).strip()
+
+
+def as_pdf(url: str, title: str) -> tuple[bytes, bool]:
+    """(a PDF to keep, whether it holds only the page's words): the file itself where the address is one."""
+    data, kind, charset = _download(url)
+    if data[:5] == b"%PDF-":
+        return data, False
+    text = _tidied(_words(data, charset))[:300_000]
+    if kind == "application/pdf" or len(text) < 200:
+        raise Unavailable("There is nothing there worth saving. Give the link instead.")
+    import fitz
+    head = f"<h3>{html.escape(title)}</h3><p><i>The words of the web page at {html.escape(url)}, not a copy of its layout.</i></p>"
+    story = fitz.Story(html=head + "".join(f"<p>{html.escape(line)}</p>" for line in text.split("\n")))
+    out, page, more = io.BytesIO(), fitz.paper_rect("a4"), 1
+    writer = fitz.DocumentWriter(out)
+    while more:
+        device = writer.begin_page(page)
+        more, _ = story.place(page + (54, 54, -54, -54))
+        story.draw(device)
+        writer.end_page()
+    writer.close()
+    return out.getvalue(), True
+
+
+def fetch(url: str, start: int = 0) -> str:
+    """The words of a web page or PDF, `CHUNK` characters from `start`."""
+    data, kind, charset = _download(url)
     if kind == "application/pdf" or data[:5] == b"%PDF-":
         from pypdf import PdfReader
         try:
@@ -81,10 +120,8 @@ def fetch(url: str, start: int = 0) -> str:
         except Exception as exc:
             raise Unavailable("The PDF could not be read.") from exc
     else:
-        words = _Words()
-        words.feed(data.decode(charset if charset.lower() != "unknown" else "utf-8", "replace"))
-        text = "".join(words.parts)
-    text = re.sub(r"\n\s*\n+", "\n", re.sub(r"[ \t\r]+", " ", text)).strip()
+        text = _words(data, charset)
+    text = _tidied(text)
     more = f"\n(… {len(text) - start - CHUNK} characters more: ask again with start={start + CHUNK})" \
         if len(text) > start + CHUNK else ""
     return (text[start:start + CHUNK] or "(nothing there)") + more

@@ -823,7 +823,7 @@
     }
     var again = job.think && job.think.can_continue, harder = null;
     if (mine && job.state === 'done' && (job.offer_think || again)) {
-      var rounds = (again ? job.think.more_rounds + ' more' : 'up to 10') + ' rounds';
+      var rounds = (again ? job.think.more_rounds + ' more' : 'up to 5') + ' rounds';
       harder = el('button', { type: 'button', 'class': 'btn ai-think', text: again ? 'Continue for ' + rounds : 'Think harder with agents',
                               onclick: function () {
         confirmThink(again ? job.think.kind : job.offer_think, rounds).then(function (go) {
@@ -839,7 +839,7 @@
     }
     var hold = null;
     var held = job.state === 'paused' && !job.resume_at;
-    if (mine && job.full && (held || ['queued', 'running', 'paused'].indexOf(job.state) >= 0)) {
+    if (mine && (job.full || job.think) && (held || ['queued', 'running', 'paused'].indexOf(job.state) >= 0)) {
       hold = el('button', { type: 'button', 'class': 'btn', 'data-c': 'hold', text: held ? 'Resume' : 'Pause', onclick: function () {
         call('/ai/api/job/' + job.id + (held ? '/resume' : '/pause'), { method: 'POST' })
           .then(function () { taken(job.id, 'hold'); refresh(); }).catch(function (e) { problem(e.message); });
@@ -861,6 +861,8 @@
       follow,
       harder,
       hold,
+      job.has_record ? el('a', { 'class': 'btn', href: '/ai/api/job/' + job.id + '/activity', target: '_blank',
+                                 text: 'Show activity' }) : null,
       !mine && !(active && job.can_stop) ? null : el('button', { type: 'button', 'class': 'btn', 'data-c': 'stop', text: active ? 'Stop' : 'Delete', onclick: function () {
         if (!mine && !window.confirm('Stop ' + job.by + '’s analysis? It cannot be carried on afterwards.')) return;
         if (!active && !window.confirm('Delete this question and its answer?')) return;

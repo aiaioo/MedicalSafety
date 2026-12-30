@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Activity</title>
+<style>
+  body { font: 14px/1.5 system-ui, sans-serif; max-width: 860px; margin: 24px auto; padding: 0 16px; color: #222; }
+  h1 { font-size: 18px; } h2 { font-size: 13px; margin: 18px 0 4px; color: #555; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; background: #f6f7f9; border-radius: 6px; padding: 8px 10px; }
+  .progress { background: none; padding: 0; }
+  .muted { color: #777; }
+</style>
+</head>
+<body>
+  <h1>{{ question }}</h1>
+  <p><a href="{{ url_for('ai.api_activity', job_id=job_id, download=1) }}">Download the whole record</a></p>
+  <p class="muted">What the AI did, in order. The thinking shown is a summary Claude gives of it, not the thinking itself.</p>
+  {% for e in entries %}
+    <h2>{{ e.at }} · {{ kinds.get(e.kind, e.kind) }}</h2>
+    <pre class="{{ e.kind }}">{{ e.text }}</pre>
+  {% else %}
+    <p>Nothing was recorded for this question. Only those run since recording began have a record.</p>
+  {% endfor %}
+</body>
+</html>

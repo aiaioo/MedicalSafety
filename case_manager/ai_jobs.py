@@ -20,6 +20,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 import ai_full
+import ai_record
 import ai_think
 import ai_memory
 import key_manager
@@ -62,7 +63,8 @@ may be cut off and restarted, and only your notes survive: re-read a page only f
 - Wherever possible, identify protocols, clinical guidelines and research papers (preferably from reputed journals, \
 found with search_literature or WebSearch), or textbook chapters, relevant to the case and to the time of the events, Indian ones \
 first where there are any. Refer to them in your answer by name, with the link. Save an open-access paper that matters \
-with save_paper, then read it and cite its pages like any other document. Give only links the tools gave you: for a \
+with save_paper, then read it and cite its pages like any other document; save a judgment, guideline, protocol or web \
+page you rely on with save_reference. These go into the "AI References" bucket of the documents. Give only links the tools gave you: for a \
 protocol or textbook chapter you know but have not seen here, name it, say it is from your own knowledge and unchecked, \
 and give no link.
 - Where the jurisdiction is India (as it is unless there is evidence otherwise), look also, with WebSearch, for the \
@@ -206,10 +208,12 @@ def change(job_id: str, edit) -> dict | None:
         return content
 
 
-def note_event(job_id: str, text: str) -> None:
+def note_event(job_id: str, text: str, record: bool = True) -> None:
     def edit(c):
         c["events"] = (c["events"] + [{"at": now(), "text": text}])[-MAX_EVENTS:]
     change(job_id, edit)
+    if record:
+        ai_record.add(job_id, "progress", text)
 
 
 def running_analysis() -> tuple[dict, dict] | None:
@@ -502,6 +506,8 @@ class _Run:
         self.cost = 0.0  # of the running Claude Code so far: it reports a total, not each turn's
         self.context = 0  # tokens in the agent's context at its latest step
         self.model = ""
+        self.record = True  # not while blacking out: nothing of what is seen then is kept
+        self.searches: set = set()  # the ids of the web searches, to know their results by
 
     def take(self, job_id: str, event: dict) -> bool:
         """Records `event`. False if the run should be cut off."""
@@ -518,15 +524,30 @@ class _Run:
                 return False
         elif kind == "rate_limit_event":
             return self._limits(event.get("rate_limit_info") or {})
+        elif kind == "user" and self.record:
+            for block in (event.get("message") or {}).get("content") or []:
+                if isinstance(block, dict) and block.get("type") == "tool_result" and block.get("tool_use_id") in self.searches:
+                    said = block.get("content")
+                    if isinstance(said, list):
+                        said = "\n".join(str(b.get("text", "")) for b in said if isinstance(b, dict))
+                    ai_record.add(job_id, "results", str(said or ""))
         elif kind == "assistant":
             self._size(job_id, event)
             for block in (event.get("message") or {}).get("content") or []:
-                if block.get("type") == "text" and block.get("text", "").strip():
+                if block.get("type") == "thinking" and self.record:
+                    ai_record.add(job_id, "thinking", block.get("thinking", ""))
+                elif block.get("type") == "text" and block.get("text", "").strip():
                     self.text = block["text"].strip()
-                    note_event(job_id, self.text[:600])
+                    note_event(job_id, self.text[:600], record=False)
+                    if self.record:
+                        ai_record.add(job_id, "said", self.text)
                 elif block.get("type") == "tool_use" and block.get("name") == "WebSearch":
                     change(job_id, lambda c: c.update(web_searches=c.get("web_searches", 0) + 1))
-                    note_event(job_id, f"Searched the web for: {str((block.get('input') or {}).get('query', ''))[:200]}")
+                    query = str((block.get('input') or {}).get('query', ''))
+                    self.searches.add(block.get("id"))
+                    note_event(job_id, f"Searched the web for: {query[:200]}", record=False)
+                    if self.record:
+                        ai_record.add(job_id, "search", query)
         elif kind == "result":
             self.finished = True
             total = event.get("total_cost_usd") or 0
@@ -607,7 +628,8 @@ def _begin(row: dict) -> dict | None:
             c["full"].update(who=ai_full.agent(c["full"]), who_round=c["full"]["round"])
             c["model"] = ai_full.MODELS[c["full"]["phase"]]
         if think := c.get("think"):
-            think["turned"] = False
+            if think["turned"]:  # recorded, then paused or restarted before the turn ended: it stands
+                ai_think.advance(think)
             c["model"] = ai_think.model(think)
             c["may_write"] = ai_think.writes_report(think)
     content = change(job_id, begin)
@@ -666,6 +688,7 @@ def _run(row: dict) -> None:
         log.exception("OCR for an AI job failed")
         note_event(job_id, f"OCR failed ({type(exc).__name__}); Claude will look at the pages instead.")
     token, run, seen, costs = secrets.token_urlsafe(32), _Run(), {}, {}
+    run.record = not content.get("may_redact")
     conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     finished = False
     try:
@@ -699,6 +722,7 @@ def _run(row: dict) -> None:
                     if content is None:
                         break
                     run, finished = _Run(), False
+                    run.record = not content.get("may_redact")
                     request = _request(row, content, token, seen)
                     conn.sendall((json.dumps(request) + "\n").encode("utf-8"))
                 elif not run.take(job_id, event):

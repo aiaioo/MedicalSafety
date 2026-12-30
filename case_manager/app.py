@@ -3285,6 +3285,17 @@ def _workspace_sections(kind, items_key, load, save):
     return jsonify(clean)
 
 
+def _into_bucket(owner_id, doc_id, name):
+    """Puts a document in the bucket of that name on the workspace's documents page, making the bucket if need be."""
+    sections = storage.get_document_sections(owner_id)
+    bucket = next((s for s in sections if s["name"] == name), None)
+    if bucket is None:
+        bucket = {"id": new_object_id()[:40], "name": name, "documents": []}
+        sections.append(bucket)
+    bucket["documents"].append(doc_id)
+    storage.set_document_sections(owner_id, sections)
+
+
 @app.route("/api/report-sections", methods=["GET", "PUT"])
 def api_report_sections():
     """A workspace's reports-page sections (names, order, and which report
@@ -7673,7 +7684,7 @@ class AiHelpers:
         return {"owner": owner or g.user.id, "editor": g.user.id if owner else None, "cause": cause_id}
 
     @staticmethod
-    def add_paper(user_id, content, pdf, title, description, pmcid):
+    def add_paper(user_id, content, pdf, title, description, pmcid, mark=None):
         """Adds a published article to the cause's documents, as if the user had uploaded it, or gives the one the cause
         already has. (Called while Claude runs: there is no signed-in request here.)"""
         from pypdf import PdfReader
@@ -7686,7 +7697,7 @@ class AiHelpers:
         except Exception as exc:
             raise ai_materials.ToolError("The file received is not a readable PDF. Give the link instead.") from exc
         for d in storage.list_documents(user_id):
-            if target["cause"] in d["cause_ids"] and f"/{pmcid}/" in storage.get_document_description(d["id"]):
+            if target["cause"] in d["cause_ids"] and (mark or f"/{pmcid}/") in storage.get_document_description(d["id"]):
                 return {"id": d["id"], "title": d["title"] or d["id"], "pages": count, "pmcid": pmcid}
         doc_id = new_object_id()
         storage.create_document_streaming(doc_id, "pdf", iter([pdf]), owner_id=target["owner"],
@@ -7694,6 +7705,7 @@ class AiHelpers:
         try:
             storage.set_document_description(doc_id, description[:500])
             storage.log_activity("save", "source", doc_id, user_id, "Paper added by AI")
+            _into_bucket(target["owner"], doc_id, "AI References")
         except Exception:  # it is added and usable: saying otherwise would only have it added again
             app.logger.exception("Could not describe or log a paper added by AI")
         return {"id": doc_id, "title": title, "pages": count, "pmcid": pmcid}

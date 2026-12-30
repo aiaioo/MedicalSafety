@@ -3930,7 +3930,30 @@ def ai_jobs_requeue_interrupted() -> None:
         cur.execute("UPDATE ai_jobs SET state = 'queued', updated_at = now() WHERE state = 'running'")
 
 
+def _ai_record_key(row: dict, number: int) -> str:
+    return f"storage/{row['storage_owner']}/ai/{row['id']}.activity.{number}.json"
+
+
+def ai_record_write(row: dict, number: int, entries: list) -> None:
+    """A piece of the job's record (see ai_record)."""
+    get_storage_backend().write_bytes(_ai_record_key(row, number), json.dumps(entries).encode("utf-8"))
+
+
+def ai_record_read(row: dict, number: int) -> list | None:
+    backend = get_storage_backend()
+    key = _ai_record_key(row, number)
+    return json.loads(backend.read_bytes(key)) if backend.exists(key) else None
+
+
+def ai_record_exists(row: dict) -> bool:
+    return get_storage_backend().exists(_ai_record_key(row, 0))
+
+
 def ai_job_delete(row: dict) -> None:
+    number = 0
+    while get_storage_backend().exists(_ai_record_key(row, number)):
+        get_storage_backend().delete(_ai_record_key(row, number))
+        number += 1
     with _cursor() as cur:
         cur.execute("DELETE FROM ai_jobs WHERE id = %s", (row["id"],))
     get_storage_backend().delete(_ai_job_key(row["storage_owner"], row["id"]))

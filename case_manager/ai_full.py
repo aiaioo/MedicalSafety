@@ -36,7 +36,7 @@ _READERS = {"list_materials", "read_pages", "view_page", "page_overview", "searc
             "read_report", "search_literature", "ask_user", "finish_phase",
             "remember", "forget", "notebook"}
 _ALLEGATIONS = {"list_allegations", "add_allegation", "add_to_allegation", "propose_allegation_update"}
-_WORKER = {"record_pages", "record_finding", "save_paper"} | _ALLEGATIONS
+_WORKER = {"record_pages", "record_finding", "save_paper", "save_reference"} | _ALLEGATIONS
 TOOLS = {"read": _READERS | _WORKER, "question": _READERS | {"ask_question"},
          "answer": _READERS | _WORKER | {"answer_question"}, "check": _READERS | {"check_finding"},
          "report": _READERS | _ALLEGATIONS | {"write_report", "affidavit_certificate"}}
@@ -114,7 +114,8 @@ case, why not.
 - Keep the ledger with record_finding: one claim each, its status (proved: shown by the records; arguable; \
 not_borne_out; cannot_be_tested), what supports and what weighs against it, and citations. Update a finding by its id \
 rather than adding it again.
-- Find the protocols and papers that applied at the time of the events.
+- Find the protocols and papers that applied at the time of the events; save those relied on with save_paper or \
+save_reference.
 - When nothing is outstanding and the ledger is in order, call finish_phase.""",
     "question": _COMMON + """You are the Questioner. You argue for negligence, on the patient's side.
 - From the page records and the ledger, ask (ask_question) what would matter most: omissions, delays, contradictions, \
