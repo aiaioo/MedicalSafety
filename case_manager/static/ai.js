@@ -574,9 +574,9 @@
       'Work out each failure\u2019s probability of causation and that of all of them together. Do not simply add them up: allow for failures that overlap or depend on one another, and count nothing twice.' + '\n\n' +
       'For every figure give the study, the page or table, the patients studied and how they differ from this one. Never make up or guess a figure without saying that it is an assumption. Give ranges, show the arithmetic, and show how the result changes with the doubtful figures. State the assumptions, and give the other side\u2019s best attack on each.' + '\n\n' +
       'Say plainly whether the figures show more than 50%, do not show it, or cannot settle it, and what further evidence or expert opinion would. If it cannot be shown, say whether a material contribution to the harm or the loss of a chance of recovery might still count in law, as a point for a lawyer to check.' + '\n\n' +
-      'Also identify what proofs and evidence, if obtained, would strengthen the probability of the causation to be proven, ' +
-      'what proofs and evidence might weaken it, and what questions in interrogatories or cross-examination might ' +
-      'strengthen the probability of the causation being proven.',
+      'Also identify what proofs and evidence, (or admissions obtained through interrogatories or cross-examination), ' +
+      'if obtained, would strengthen the probability of the causation to be proven, what proofs and evidence or admissions ' +
+      'might weaken it.',
     blackout: 'Black out the personal information in the selected documents: whatever identifies the patient, any of their ' +
       'relatives, and anyone attending or signing for them (names, addresses, phone numbers, email addresses, identity, ' +
       'hospital, registration, insurance and bill numbers, dates of birth, signatures, photographs and barcodes). Leave ' +
