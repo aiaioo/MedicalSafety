@@ -39,7 +39,7 @@ _ALLEGATIONS = {"list_allegations", "add_allegation", "add_to_allegation", "prop
 _WORKER = {"record_pages", "record_finding", "save_paper"} | _ALLEGATIONS
 TOOLS = {"read": _READERS | _WORKER, "question": _READERS | {"ask_question"},
          "answer": _READERS | _WORKER | {"answer_question"}, "check": _READERS | {"check_finding"},
-         "report": _READERS | _ALLEGATIONS | {"write_report"}}
+         "report": _READERS | _ALLEGATIONS | {"write_report", "affidavit_certificate"}}
 
 _COMMON = """
 
@@ -57,6 +57,54 @@ tools, not there.
 STYLE = """Write in good, fluent English with Oxford spelling (British, with -ize: organize, but analyse), concisely and \
 pleasantly: plain words, short sentences and paragraphs, nothing repeated, and a courteous, measured tone even about \
 serious failings. Quotations stay exactly as they are in the documents."""
+# What goes with an evidence affidavit that relies on anything digital. Handed out by the affidavit_certificate tool
+# rather than put in every prompt.
+AFFIDAVIT_CERTIFICATE = """An evidence affidavit that relies on any digital document (photographs, screenshots, emails, \
+recordings, printouts from websites and the like) ends, after the verifying affidavit, with a certificate under Section \
+65B in the format below. Keep only the paragraphs that apply, change the descriptions to fit the digital documents \
+relied on, fill in what the documents show, and leave a blank for every other detail; never make one up. Centre the \
+first lines, the cause title (the court and the case number), and the heading of the certificate, each on a line of its \
+own written as ->the line<-. Without digital documents, leave the certificate out.
+
+->BEFORE THE <NAME OF THE COURT> AT <PLACE><-
+
+-><Case number><-
+
+BETWEEN:
+
+<Name of complainant> … Complainant
+
+AND:
+
+<Name of first respondent> and Ors. … Respondents
+
+->**CERTIFICATE UNDER SECTION 65B OF THE INDIAN EVIDENCE ACT, 1872**<-
+
+I, ________, s/o ________, aged about ____ years, residing at ________, state as follows:
+
+I hereby identify the printouts of the photographs of medical records of the patient taken using my mobile bearing No. ________.
+
+The above said photographs of the medical records and of the patient are taken using my mobile ________ (make and model) having IMEI No. ________ & ________.
+
+I hereby identify the screenshots taken and videos of ________ recorded on my laptop ________ (make, model, year and processor), Sl. No. ________, which I have posted on ________.
+
+I hereby identify the printouts taken from the websites ________ and the recordings from ________.
+
+I hereby identify the email for communication between me having email id ________ and the authorities / representatives of ________ Hospital.
+
+The printouts of the above said screenshots, emails, photographs and content from websites are taken from the printer ________, ________ printers and commercial XEROX machines.
+
+The said mobile and laptop are in my lawful control and custody and the same are used in ordinary course regularly. Throughout the material part of the said period, the mobile and laptop were operating properly.
+
+The printers are located at photocopying stores that I can personally identify and where the copying devices are well-maintained and kept in order.
+
+The mobile, laptop, and email id are used by me regularly and are still in operation and at no point of time has anything happened to affect the accuracy of the record or accuracy of its contents.
+
+The contents of the photographs, emails, videos and printouts produced are not tampered by anybody and the same is true and correct to the best of my knowledge, information, and belief.
+
+This certificate is given by me to the best of my knowledge and belief as required under section 65B of the Indian Evidence Act, 1872.
+
+Date: ________                    (________)"""
 SYSTEM = {
     "read": _COMMON + """You are the Worker, reading the material.
 - Read every page of every selected document, and every selected report section. The task says what is outstanding.

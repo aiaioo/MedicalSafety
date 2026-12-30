@@ -86,7 +86,7 @@ with write_report instead of submit_answer. Write it as a careful human reviewer
 chronology, findings each with its citations, your opinion kept apart and labelled, and what is uncertain or missing. \
 Each cited passage is highlighted on the document and shown in the report right after the paragraph that cites it, so \
 quote the lines that matter, and put each [n] in the paragraph it supports. Look again at pages where your notes are \
-not enough.
+not enough. To centre a line, as for a cause title, write it on a line of its own as ->the line<-.
 - If the user asks you to update, revise, correct or add to reports that exist, rewrite each with update_report, not \
 write_report: read all its sections first and keep what still holds. Then finish with submit_answer, saying only what changed, in a sentence or two without citations.
 - In a report: """ + ai_full.STYLE

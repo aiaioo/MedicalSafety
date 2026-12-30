@@ -1047,6 +1047,15 @@ TOOLS.append(_tool(
     {"report_id": _STR, "title": _STR, "body": _STR, "citations": _CITATIONS}, ["report_id", "body", "citations"]))
 
 
+def affidavit_certificate(job_id, user_id, content, args):
+    return _text(ai_full.AFFIDAVIT_CERTIFICATE)
+
+
+TOOLS.append(_tool(
+    "affidavit_certificate", "Call before writing an evidence affidavit that relies on any digital document "
+    "(photograph, screenshot, email, recording, printout from a website): gives the certificate it must end with.", {}, []))
+
+
 # For a full analysis the report tool differs: one of several, classed, listing the findings it covers.
 _CLASSED = _tool("write_report", "Write one report of the analysis. body: the whole report in Markdown citing [n].",
                  {"title": _STR, "class": {"type": "string", "description": "As the task names them, else one of: "
@@ -1070,7 +1079,7 @@ def _tools_for(job_id: str) -> list:
         names = ai_full.AGENT_TOOLS[ai_full.agent(full)] if ai_jobs.KEEP_AGENTS else ai_full.tools(full)
         names = names if content.get("may_allege") else names - ai_full._ALLEGATIONS
         return [_CLASSED if t["name"] == "write_report" else t for t in TOOLS if t["name"] in names]
-    hidden = _FULL_ONLY if content.get("may_write") else _FULL_ONLY | {"write_report", "update_report"}
+    hidden = _FULL_ONLY if content.get("may_write") else _FULL_ONLY | {"write_report", "update_report", "affidavit_certificate"}
     # what a blacking-out run learns is what must not be kept
     hidden = hidden | ({"remember"} if content.get("may_redact") else {"black_out"})
     if not content.get("may_allege"):
@@ -1078,7 +1087,8 @@ def _tools_for(job_id: str) -> list:
     return [t for t in TOOLS if t["name"] not in hidden]
 
 _HANDLERS = {f.__name__: f for f in (list_materials, read_pages, view_page, read_report, save_note, ask_user,
-                                     submit_answer, write_report, update_report, search_literature, save_paper,
+                                     submit_answer, write_report, update_report, affidavit_certificate,
+                                     search_literature, save_paper,
                                      list_allegations, add_allegation, add_to_allegation,
                                      propose_allegation_update, record_pages, record_finding,
                                      ask_question, answer_question, check_finding, finish_phase,

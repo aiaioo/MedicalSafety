@@ -45,6 +45,9 @@ def heading(text: str, level: int) -> dict:
     return {"type": "heading", "attrs": {"level": level}, "content": _inline(text)}
 
 
+_CENTRED = re.compile(r"^->\s*(.*?)\s*<-$")  # a line to be centred, such as one of a cause title
+
+
 def _cells(line: str) -> list:
     return [c.strip() for c in line.strip().strip("|").split("|")]
 
@@ -58,8 +61,11 @@ def blocks(markdown: str) -> list[tuple[dict, str]]:
         if not line:
             i += 1
             continue
-        head, item = _HEADING.match(line), _ITEM.match(lines[i])
-        if head:
+        head, item, centred = _HEADING.match(line), _ITEM.match(lines[i]), _CENTRED.match(line)
+        if centred:
+            node = {**paragraph(centred.group(1)), "attrs": {"textAlign": "center"}}
+            i += 1
+        elif head:
             node = heading(head.group(2), min(len(head.group(1)), 4))
             i += 1
         elif line.startswith("|") and i + 1 < len(lines) and re.match(r"^\s*\|?[\s:|-]+\|?\s*$", lines[i + 1]):
@@ -88,7 +94,8 @@ def blocks(markdown: str) -> list[tuple[dict, str]]:
         else:
             text = []
             while i < len(lines) and lines[i].strip() and not _HEADING.match(lines[i].strip()) \
-                    and not _ITEM.match(lines[i]) and not lines[i].strip().startswith("|"):
+                    and not _ITEM.match(lines[i]) and not lines[i].strip().startswith("|") \
+                    and not _CENTRED.match(lines[i].strip()):
                 text.append(lines[i].strip())
                 i += 1
             if not text:  # a lone line starting with "|" that isn't a table
