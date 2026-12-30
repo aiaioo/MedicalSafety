@@ -225,16 +225,33 @@
     });
   }
 
+  // How much of the allowance is used, for the warning before anything long is started.
+  function usageWarning(usage, ceiling) {
+    var used = usage && Object.keys(usage.windows).map(function (k) {
+      return (k === 'five_hour' ? '5-hour limit ' : 'weekly limit ') + Math.round(100 * usage.windows[k].used) + '% used';
+    }).join(', ');
+    return (used ? 'At the last reading: ' + used + '. ' : '') + 'It pauses at ' + Math.round(100 * ceiling) +
+      '% and carries on when the limit resets.';
+  }
+
+  function confirmThink(kind, rounds) {
+    $('thinkWho').textContent = (kind === 'review'
+      ? 'A Critic will look for flaws and a Perfectionist will put them right, for '
+      : 'A Proponent and a Critic will argue this out for ') + rounds + ', partly on Opus.';
+    $('thinkUsage').textContent = usageWarning(lastUsage.usage, lastUsage.ceiling);
+    var dialog = $('thinkDialog');
+    dialog.returnValue = '';  // closing with Escape leaves it empty
+    dialog.showModal();
+    return new Promise(function (resolve) {
+      dialog.addEventListener('close', function () { resolve(dialog.returnValue === 'start'); }, { once: true });
+    });
+  }
+
   // A full analysis is long and costly: say what it involves before it starts.
   function confirmFull(cause, documents, all) {
     return call('/ai/api/full-check', { method: 'POST', body: { cause: cause, documents: documents, all: all } }).then(function (need) {
       $('fullSize').textContent = need.pages + (all ? ' pages: nothing is selected, so every document in the cause is read' : ' pages selected') + (need.scans ? ', ' + need.scans + ' of them images' : '') + '.';
-      var used = need.usage && Object.keys(need.usage.windows).map(function (k) {
-        var w = need.usage.windows[k];
-        return (k === 'five_hour' ? '5-hour limit ' : 'weekly limit ') + Math.round(100 * w.used) + '% used';
-      }).join(', ');
-      $('fullUsage').textContent = (used ? 'At the last reading: ' + used + '. ' : '') + 'It pauses at ' +
-        Math.round(100 * need.ceiling) + '% and carries on when the limit resets.';
+      $('fullUsage').textContent = usageWarning(need.usage, need.ceiling);
       var dialog = $('fullDialog');
       dialog.returnValue = '';
       dialog.showModal();
@@ -764,24 +781,6 @@
           } })]));
       }
     }
-    var again = job.think && job.think.can_continue;
-    if (mine && job.state === 'done' && (job.offer_think || again)) {
-      var rounds = (again ? job.think.more_rounds + ' more' : 'up to 10') + ' rounds';
-      var harder = el('button', { type: 'button', 'class': 'btn', text: again ? 'Continue for ' + rounds : 'Think harder with agents',
-                                  onclick: function () {
-        var pair = (again ? job.think.kind : job.offer_think) === 'review'
-          ? 'A Critic will look for flaws and a Perfectionist will put them right, for '
-          : 'A Proponent and a Critic will argue this out for ';
-        if (!window.confirm(pair + rounds + '. It can take hours and use much of your Claude allowance. Start?')) return;
-        harder.disabled = true;
-        problem('');
-        call('/ai/api/job/' + job.id + '/think', { method: 'POST', body: {} }).then(function (made) {
-          goTo = made.id;
-          refresh();
-        }).catch(function (e) { harder.disabled = false; problem(e.message); });
-      } });
-      children.push(el('p', null, [harder]));
-    }
     var follow = null, write = null;
     if (mine && job.state === 'done' && job.answer && !job.reports.length && !written) {
       write = el('button', { type: 'button', 'class': 'btn', text: 'Write a report',
@@ -818,6 +817,22 @@
         if (!form.hidden) more.focus();
       } });
     }
+    var again = job.think && job.think.can_continue, harder = null;
+    if (mine && job.state === 'done' && (job.offer_think || again)) {
+      var rounds = (again ? job.think.more_rounds + ' more' : 'up to 10') + ' rounds';
+      harder = el('button', { type: 'button', 'class': 'btn ai-think', text: again ? 'Continue for ' + rounds : 'Think harder with agents',
+                              onclick: function () {
+        confirmThink(again ? job.think.kind : job.offer_think, rounds).then(function (go) {
+          if (!go) return;
+          harder.disabled = true;
+          problem('');
+          return call('/ai/api/job/' + job.id + '/think', { method: 'POST', body: {} }).then(function (made) {
+            goTo = made.id;
+            refresh();
+          });
+        }).catch(function (e) { harder.disabled = false; problem(e.message); });
+      } });
+    }
     var hold = null;
     var held = job.state === 'paused' && !job.resume_at;
     if (mine && job.full && (held || ['queued', 'running', 'paused'].indexOf(job.state) >= 0)) {
@@ -840,6 +855,7 @@
       wrap,
       write,
       follow,
+      harder,
       hold,
       !mine && !(active && job.can_stop) ? null : el('button', { type: 'button', 'class': 'btn', 'data-c': 'stop', text: active ? 'Stop' : 'Delete', onclick: function () {
         if (!mine && !window.confirm('Stop ' + job.by + '’s analysis? It cannot be carried on afterwards.')) return;
@@ -852,6 +868,7 @@
 
   // A box is rebuilt only when its job has changed, so that a reply being typed and pictures already shown stay.
   var shown = {}, threads = {};
+  var lastUsage = {};  // the latest listing, for the allowance figures in it
   var goTo = null;  // the follow-up or report just asked for, to bring into view
 
   // Each thread (a question, then what was asked from it) reads downwards; the one last added to comes first.
@@ -936,6 +953,7 @@
       if (cause !== $('cause').value) return;
       showJobs(data.jobs);
       showUsage(data.usage, data.ceiling);
+      lastUsage = data;
       showRunning(data.analysis);
       var busy = data.jobs.some(function (j) { return ['queued', 'running', 'paused'].indexOf(j.state) >= 0; });
       // someone else's analysis is looked at now and then, so that the button comes back when it ends

@@ -59,6 +59,8 @@
   #full { background: #e8710a; color: white; border: 0; border-radius: 8px; padding: 10px 22px; font: inherit;
     font-weight: 600; cursor: pointer; }
   #full:hover { background: #c96007; }
+  .ai-job-foot .ai-think { background: #e8710a; color: white; border-color: #e8710a; }
+  .ai-job-foot .ai-think:hover { background: #c96007; }
   #full:disabled { background: #e8710a; opacity: 0.45; cursor: default; }
   .ai-privacy { display: flex; gap: 8px; align-items: flex-start; margin: 12px 0 0; }
   .ai-privacy svg { flex-shrink: 0; margin-top: 1px; }
@@ -116,7 +118,7 @@
   .ai-finding { border-top: 1px solid #eef0f4; padding: 10px 0; margin-top: 8px; }
   .ai-follow { margin-top: 12px; }
   .ai-follow textarea { min-height: 64px; margin-bottom: 8px; }
-  .ai-job-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+  .ai-job-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 </style>
 </head>
 <body>
@@ -221,6 +223,17 @@
     <p>A Worker reads every selected page and keeps a list of findings. A Questioner and a Checker then test them in rounds, for as long as there is something to ask or object to. A Reporter writes up what has held after each round with something new, and the rest at the end. It uses much more of the limit than a question, partly on Opus.</p>
     <p id="fullUsage"></p>
     <p><label><input type="checkbox" id="fullMerged"> Have one Reviewer do the Questioner’s and the Checker’s work: fewer sessions on Opus, but perhaps a less thorough test</label></p>
+    <form method="dialog" class="ai-dialog-actions">
+      <button class="btn" value="cancel">Cancel</button>
+      <button class="ai-primary" value="start">Start</button>
+    </form>
+  </dialog>
+
+  <dialog class="ai-dialog" id="thinkDialog" aria-labelledby="thinkTitle">
+    <h2 id="thinkTitle">Think harder with agents</h2>
+    <p class="ai-limit" role="alert">This might take hours to complete, and uses much of your Claude allowance, so please use with care.</p>
+    <p id="thinkWho"></p>
+    <p id="thinkUsage"></p>
     <form method="dialog" class="ai-dialog-actions">
       <button class="btn" value="cancel">Cancel</button>
       <button class="ai-primary" value="start">Start</button>
