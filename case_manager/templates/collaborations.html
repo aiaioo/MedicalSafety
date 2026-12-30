@@ -33,11 +33,20 @@
     </section>
 
     <form class="collab-invite" id="inviteForm" autocomplete="off">
-      <h3>Invite someone to collaborate</h3>
+      <h3 id="inviteHeading">Invite someone to collaborate</h3>
+      <p class="modal-hint" id="inviteNote" style="display:none"></p>
       <label class="modal-field">Their email address
         <input type="email" id="inviteEmail" required maxlength="254">
       </label>
-      <label class="modal-field">Type the characters you see
+      <div id="behalfFields" style="display:none">
+        <label class="modal-field">To which item
+          <select id="inviteItem"></select>
+        </label>
+        <label class="modal-field">Permission
+          <select id="inviteRole"></select>
+        </label>
+      </div>
+      <label class="modal-field" id="captchaField">Type the characters you see
         <span class="collab-captcha-row">
           <img class="auth-captcha" id="captchaImg" alt="Captcha: distorted letters and digits" width="200" height="70">
           <button type="button" class="btn" id="captchaRefresh" title="Show a different image">&#8635;</button>

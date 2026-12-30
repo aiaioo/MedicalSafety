@@ -21,6 +21,49 @@
   const emptyEl = document.getElementById("collabEmpty");
   let captchaId = "";
   let shareable = {};
+  let workspace = null; // set while working in a collaborator's account
+  const itemEl = document.getElementById("inviteItem");
+  const roleEl = document.getElementById("inviteRole");
+  const sendBtn = document.getElementById("inviteBtn");
+  const ROLE_CHOICES = {viewer: "Can view", creator: "Can view and create", editor: "Can edit"};
+
+  // An admin in a collaborator's account invites on that owner's behalf; anyone else invites to their own.
+  function onBehalf() { return !!(workspace && workspace.items); }
+
+  function showRoles() {
+    const item = onBehalf() && workspace.items[itemEl.value];
+    roleEl.replaceChildren.apply(roleEl, (item ? item.roles : []).map(function (r) {
+      return el("option", {value: r, textContent: ROLE_CHOICES[r]});
+    }));
+  }
+  itemEl.addEventListener("change", showRoles);
+
+  function setUpForm() {
+    const behalf = onBehalf();
+    const note = document.getElementById("inviteNote");
+    document.getElementById("inviteHeading").textContent =
+      behalf ? "Invite someone on " + workspace.owner + "\u2019s behalf" : "Invite someone to collaborate";
+    note.textContent = !workspace ? "" : behalf
+      ? (workspace.items.length ? workspace.owner + " has to approve before anything is shared. To invite to your own account, switch the workspace back to yours first."
+                                : "There is nothing of " + workspace.owner + "\u2019s that you can edit, so there is nothing to invite to. Switch to your own workspace to invite someone to yours.")
+      : "This invites them to collaborate with you, not with " + workspace.owner + ".";
+    note.style.display = note.textContent ? "" : "none";
+    document.getElementById("behalfFields").style.display = behalf ? "" : "none";
+    document.getElementById("captchaField").style.display = behalf ? "none" : "";
+    captchaAnswer.required = !behalf;
+    sendBtn.textContent = behalf ? "Ask the owner" : "Invite to collaborate";
+    sendBtn.disabled = behalf && !workspace.items.length;
+    if (!behalf) return;
+    const chosen = itemEl.value;
+    const groups = KINDS.map(function (kind) {
+      const options = [];
+      workspace.items.forEach(function (o, i) { if (o.kind === kind) options.push(el("option", {value: String(i), textContent: o.title})); });
+      return options.length ? el("optgroup", {label: KIND_LABELS[kind]}, options) : null;
+    }).filter(Boolean);
+    itemEl.replaceChildren.apply(itemEl, groups);
+    if (workspace.items[chosen]) itemEl.value = chosen;
+    showRoles();
+  }
 
   function itemUrl(id, suffix) { return itemUrlBase.replace(/0$/, String(id)) + (suffix || ""); }
 
@@ -65,11 +108,17 @@
   form.addEventListener("submit", async function (ev) {
     ev.preventDefault();
     showError("");
-    const btn = document.getElementById("inviteBtn");
-    btn.disabled = true;
+    const behalf = onBehalf();
+    const item = behalf && workspace.items[itemEl.value];
+    sendBtn.disabled = true;
     try {
-      await api(listUrl, "POST", {email: emailEl.value, captcha_id: captchaId, captcha_answer: captchaAnswer.value});
-      okEl.textContent = "Invitation sent to " + emailEl.value.trim() + ".";
+      if (behalf) {
+        await api("/api/admin-invitations/" + item.kind + "/" + encodeURIComponent(item.id), "POST", {email: emailEl.value, role: roleEl.value});
+        okEl.textContent = "Sent to " + workspace.owner + " for approval.";
+      } else {
+        await api(listUrl, "POST", {email: emailEl.value, captcha_id: captchaId, captcha_answer: captchaAnswer.value});
+        okEl.textContent = "Invitation sent to " + emailEl.value.trim() + ".";
+      }
       okEl.style.display = "";
       errorEl.style.display = "none";
       emailEl.value = "";
@@ -77,8 +126,8 @@
     } catch (e) {
       showError(e.message);
     } finally {
-      btn.disabled = false;
-      loadCaptcha(); // each challenge works once, win or lose
+      sendBtn.disabled = false;
+      if (!behalf) loadCaptcha(); // each challenge works once, win or lose
     }
   });
 
@@ -237,6 +286,8 @@
   async function refresh() {
     const data = await api(listUrl);
     shareable = data.shareable;
+    workspace = data.workspace;
+    setUpForm();
     document.getElementById("approvalList").replaceChildren.apply(document.getElementById("approvalList"), data.approvals.map(renderApproval));
     document.getElementById("approvalSection").style.display = data.approvals.length ? "" : "none";
     // Invitations you've received go in their own section above the invite form.

@@ -3816,7 +3816,7 @@ def api_collaborations():
                 card["shared_with_me"] = storage.list_shared_objects(card["other_id"], g.user.id)
             del card["other_id"]
         return jsonify({"collaborations": cards, "shareable": storage.list_owned_objects(g.user.id),
-                        "approvals": storage.list_invitations_to_approve(g.user.id)})
+                        "approvals": storage.list_invitations_to_approve(g.user.id), "workspace": invite_workspace()})
 
     body = request.get_json(silent=True) or {}
     email = auth.normalize_email(body.get("email"))
@@ -3920,6 +3920,21 @@ def can_invite_for_owner(kind, object_id):
         return False
     owner_id = storage.object_owner(kind, object_id)
     return owner_id is not None and owner_id != g.user.id
+
+
+def invite_workspace():
+    """What the Collaborations page's invite form needs while the user works in a collaborator's account, else None:
+    {"owner", "items"}. `items` is None unless the user is an admin (only they can invite on the owner's behalf), else
+    the owner's objects they can edit."""
+    owner_id = viewing_owner_id()
+    if owner_id is None:
+        return None
+    items = None
+    if g.user.is_admin:
+        items = [{"kind": kind, "id": o["id"], "title": o["title"], "roles": storage.share_roles(kind)}
+                 for kind, objects in storage.list_shared_objects(owner_id, g.user.id).items()
+                 for o in objects if o["role"] == "editor"]
+    return {"owner": storage.user_names([owner_id]).get(owner_id, ""), "items": items}
 
 
 def mail_about_invitation(to_email, subject, message, button, footer, path=None,
