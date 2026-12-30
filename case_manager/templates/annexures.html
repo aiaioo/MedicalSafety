@@ -26,8 +26,8 @@
         </label>
         <button type="button" class="btn ro-hide" id="addBtn">Add</button>
         </div>
-        <a class="btn" id="downloadBtn" style="display: table; margin-top: 6px;" href="{{ url_for('api_report_annexure_export', report_id=report_id) }}">Download annexure as PDF</a>
-        <a class="btn" id="downloadListBtn" style="display: table; margin-top: 6px;" href="{{ url_for('api_report_annexure_list_docx', report_id=report_id) }}">Download LoD as Word</a>
+        <a class="btn" id="downloadBtn" data-progress style="display: table; margin-top: 6px;" href="{{ url_for('api_report_annexure_export', report_id=report_id) }}">Download annexure as PDF</a>
+        <a class="btn" id="downloadListBtn" data-progress style="display: table; margin-top: 6px;" href="{{ url_for('api_report_annexure_list_docx', report_id=report_id) }}">Download LoD as Word</a>
         <label class="annex-toggle ro-hide"><input type="checkbox" id="listOfDocumentsEnabled"> Add a List of Documents (LoD) page at the top</label>
       </div>
       <h3>Annexed documents</h3>
@@ -121,6 +121,7 @@
     </aside>
   </main>
 </div>
+<script src="{{ url_for('static', filename='download-progress.js') }}"></script>
 <script src="{{ url_for('static', filename='sidebar-swipe.js') }}"></script>
 <script src="{{ url_for('static', filename='page-number-palette.js') }}"></script>
 <script src="{{ url_for('static', filename='annexures.js') }}"></script>

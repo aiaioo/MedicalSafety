@@ -43,6 +43,7 @@ import memtrim
 import ai_memory
 import ai_allegations
 import ai_materials
+import download_progress
 import ai_report
 import ai_web
 import voice
@@ -4915,7 +4916,10 @@ class _Turn:
     be called more than once."""
 
     def __init__(self):
-        _heavy_lock.acquire()
+        if not _heavy_lock.acquire(blocking=False):
+            download_progress.current().step("Waiting for another download or job to finish")
+            _heavy_lock.acquire()
+        download_progress.current().step("Preparing the file")
         self._held = True
 
     def release(self):
@@ -5985,7 +5989,14 @@ def _annexure_stream(payload, report=None, links=None, positions=None, turn=None
         turn.release()
         raise
     drawer = _AnnexurePages(plan, payload)
-    draw = _as_this_user(drawer.pdf)
+    pages_drawn = _as_this_user(drawer.pdf)
+    progress = download_progress.current()
+
+    def draw(start, end, **options):
+        progress.step("Adding annexed pages", start, len(plan))
+        drawn = pages_drawn(start, end, **options)
+        progress.step("Adding annexed pages", end, len(plan))
+        return drawn
     parts = lambda: export_stream.in_chunks(_annexure_parts(draw, len(plan), front, report, links, positions, images))
     return _Stream(parts, [obj for obj in (drawer, front, report) if obj is not None], release=turn.release)
 
@@ -5996,7 +6007,12 @@ def _annexure_page_images(payload):
     plan, _ = _annexure_plan(payload)
     drawer = _AnnexurePages(plan, payload)
     draw = _as_this_user(drawer.jpeg)
-    return [(*entry[3], functools.partial(draw, i)) for i, entry in enumerate(plan)], [drawer]
+    progress = download_progress.current()
+
+    def load(i):
+        progress.step("Turning annexed pages into images", i + 1, len(plan))
+        return draw(i)
+    return [(*entry[3], functools.partial(load, i)) for i, entry in enumerate(plan)], [drawer]
 
 
 def _annexure_page_images_whole(payload):
@@ -7482,6 +7498,9 @@ def remember_public_state(resp):
         resp.set_cookie("state", chosen, max_age=365 * 86400, samesite="Lax", path=url_for("case_tracker.home"))
         resp.delete_cookie("court", path=url_for("case_tracker.home"))
     return resp
+
+
+download_progress.init_app(app)  # after the hooks that sign the user in
 
 
 @app.route("/public")

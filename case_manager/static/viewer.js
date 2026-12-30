@@ -2506,13 +2506,13 @@
           return;
         }
       }
-      window.location.href = url;
+      window.downloadWithProgress(url);
     });
   }
   bindAnnotatedDownload("downloadBtn", downloadUrl);
   bindAnnotatedDownload("downloadPagesBtn", downloadPagesUrl);
   document.getElementById("downloadOriginalBtn").addEventListener("click", () => {
-    window.location.href = downloadOriginalUrl;
+    window.downloadWithProgress(downloadOriginalUrl);
   });
 
   document.getElementById("undoBtn").addEventListener("click", () => {

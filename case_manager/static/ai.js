@@ -399,7 +399,7 @@
       var pdf = '/api/report/' + r.id + '/export';
       box.appendChild(el('div', { 'class': 'ai-report' }, [
         el('a', { href: '/reports?report=' + r.id, target: '_blank', text: r.name }),
-        el('span', { 'class': 'ai-muted' }, [el('a', { href: pdf, text: 'PDF',
+        el('span', { 'class': 'ai-muted' }, [el('a', { href: pdf, text: 'PDF', 'data-progress': '',
                                                       title: 'Without the source pages; the report’s own page offers them' })])]));
     });
     return box;

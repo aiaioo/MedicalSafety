@@ -1551,7 +1551,7 @@ import { TableTools, setupTableToolbar, handleTableTab } from "./tableTools.js";
     button.addEventListener("click", async () => {
       try {
         await saveReport();
-        window.location.href = url;
+        window.downloadWithProgress(url);
       } catch (e) {
         setStatus("Save failed: " + e.message, true);
       }

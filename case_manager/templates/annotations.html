@@ -295,6 +295,7 @@ try { localStorage.setItem("lastSourceUrl", location.pathname + location.search)
   }
 })();
 </script>
+<script src="{{ url_for('static', filename='download-progress.js') }}"></script>
 <script src="{{ url_for('static', filename='share-key.js') }}"></script>
 {% if doc_id %}<script>document.getElementById("shareBtn").addEventListener("click", function () { ShareKey.open("source", {{ doc_id | tojson }}); });</script>{% endif %}
 <script src="{{ url_for('static', filename='sidebar-swipe.js') }}"></script>
