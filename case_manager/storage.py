@@ -2920,6 +2920,38 @@ def set_shared_objects(owner_id: int, collaborator_id: int, grants: dict[str, di
                 )
 
 
+def change_access(owner_id: int, collaborator_id: int, changes: dict[str, dict[str, str]]) -> list[tuple]:
+    """Sets the collaborator's direct role on just the objects named ({kind: {object_id: role, or "" for none}}),
+    leaving the rest alone. Only objects `owner_id` owns are touched, and never a role of "owner". Returns what
+    actually changed, as (kind, object_id, old role or "", new role or "")."""
+    done = []
+    with _cursor() as cur:
+        for kind, wanted in changes.items():
+            table, column = _ACCESS_TABLES[kind]
+            for object_id, role in wanted.items():
+                cur.execute(f"SELECT 1 FROM {table} WHERE user_id = %s AND {column} = %s AND role = 'owner'",  # noqa: S608
+                            (owner_id, object_id))
+                if cur.fetchone() is None:
+                    continue
+                cur.execute(f"SELECT role FROM {table} WHERE user_id = %s AND {column} = %s FOR UPDATE",  # noqa: S608
+                            (collaborator_id, object_id))
+                row = cur.fetchone()
+                old = row["role"] if row else ""
+                if old == "owner" or old == role:
+                    continue
+                if role:
+                    cur.execute(
+                        f"INSERT INTO {table} (user_id, {column}, role) VALUES (%s, %s, %s) "  # noqa: S608
+                        f"ON CONFLICT (user_id, {column}) DO UPDATE SET role = EXCLUDED.role WHERE {table}.role <> 'owner'",
+                        (collaborator_id, object_id, role),
+                    )
+                else:
+                    cur.execute(f"DELETE FROM {table} WHERE user_id = %s AND {column} = %s AND role <> 'owner'",  # noqa: S608
+                                (collaborator_id, object_id))
+                done.append((kind, object_id, old, role))
+    return done
+
+
 # ---------------------------------------------------------------------------
 # Admin invitations (db/migrations/075_admin_invitations.sql): a site admin
 # with edit access invites someone to another user's object; the owner

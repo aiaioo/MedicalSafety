@@ -3923,18 +3923,71 @@ def can_invite_for_owner(kind, object_id):
 
 
 def invite_workspace():
-    """What the Collaborations page's invite form needs while the user works in a collaborator's account, else None:
-    {"owner", "items"}. `items` is None unless the user is an admin (only they can invite on the owner's behalf), else
-    the owner's objects they can edit."""
+    """What the Collaborations page needs while the user works in a collaborator's account, else None:
+    {"owner_id", "owner", "items", "collaborators"}. The last two are None unless the user is an admin: the owner's
+    objects they can edit, and the owner's other collaborators with what each can reach among those."""
     owner_id = viewing_owner_id()
     if owner_id is None:
         return None
-    items = None
+    items = collaborators = None
     if g.user.is_admin:
-        items = [{"kind": kind, "id": o["id"], "title": o["title"], "roles": storage.share_roles(kind)}
-                 for kind, objects in storage.list_shared_objects(owner_id, g.user.id).items()
-                 for o in objects if o["role"] == "editor"]
-    return {"owner": storage.user_names([owner_id]).get(owner_id, ""), "items": items}
+        items = editable_items_of(owner_id)
+        editable = {(i["kind"], i["id"]) for i in items}
+        collaborators = [
+            {"id": c["other_id"], "email": c["email"],
+             "shared": {kind: [o for o in objects if (kind, o["id"]) in editable]
+                        for kind, objects in storage.list_shared_objects(owner_id, c["other_id"]).items()}}
+            for c in storage.list_collaborations(owner_id)
+            if c["status"] == "confirmed" and c["other_id"] != g.user.id
+        ]
+    return {"owner_id": owner_id, "owner": storage.user_names([owner_id]).get(owner_id, ""), "items": items,
+            "collaborators": collaborators}
+
+
+def editable_items_of(owner_id):
+    """The owner's objects the user can edit: [{"kind", "id", "title", "roles"}]."""
+    return [{"kind": kind, "id": o["id"], "title": o["title"], "roles": storage.share_roles(kind)}
+            for kind, objects in storage.list_shared_objects(owner_id, g.user.id).items()
+            for o in objects if o["role"] == "editor"]
+
+
+@app.route("/api/workspace/<int:owner_id>/collaborator/<int:user_id>/access", methods=["PUT"])
+def api_workspace_access(owner_id, user_id):
+    """An admin changes what one of the owner's collaborators can do with the owner's objects the admin can edit:
+    {"cause": {"<id>": "viewer" | "creator" | "editor" | "" (none)}, ...}, naming only what changes. It applies at
+    once; the owner is emailed."""
+    if not g.user.is_admin or not any(a["id"] == owner_id for a in collaborator_accounts()):
+        raise DocumentError("Only an admin can change another owner's collaborations", 403)
+    collaboration = storage.find_collaboration(owner_id, user_id)
+    if user_id == g.user.id or collaboration is None or collaboration["status"] != "confirmed":
+        raise DocumentError("No such collaborator", 404)
+    body = request.get_json(silent=True) or {}
+    titles = {(i["kind"], i["id"]): i["title"] for i in editable_items_of(owner_id)}
+    changes = {}
+    for kind, wanted in body.items():
+        if kind not in storage.SHARE_KINDS or not isinstance(wanted, dict):
+            raise DocumentError("Invalid access list", 400)
+        for object_id, role in wanted.items():
+            if (kind, object_id) not in titles:
+                raise DocumentError("You can only change access to items you can edit", 403)
+            if role != "" and role not in storage.share_roles(kind):
+                raise DocumentError("Invalid role for this kind of object", 400)
+        changes[kind] = wanted
+    done = storage.change_access(owner_id, user_id, changes)
+    if done:
+        names = {"": "no access", "viewer": "view", "creator": "view and create", "editor": "edit"}
+        listed = "; ".join(f"the {ACCESS_LABELS[kind]} \u201c{titles[kind, object_id]}\u201d: {names[old]} \u2192 {names[new]}"
+                           for kind, object_id, old, new in done)
+        _, site_name, _ = mailer.site_for_host(request.host)
+        mail_about_invitation(
+            storage.user_email(owner_id), f"An admin changed access to your items on {site_name}",
+            f"{g.user.email} (an admin) changed what {storage.user_email(user_id)} can do with your items: {listed}.",
+            "Review your collaborators", "These changes are already in effect. You can undo them on your "
+            "Collaborations page.", bucket="change", limit=APPROVAL_MAILS_PER_HOUR,
+        )
+    return jsonify({"changed": len(done)})
+
+
 
 
 def mail_about_invitation(to_email, subject, message, button, footer, path=None,

@@ -58,7 +58,13 @@
       <button type="submit" class="btn" id="inviteBtn">Invite to collaborate</button>
     </form>
 
-    <h2>Collaborators</h2>
+    <section id="ownerSection" style="display:none; margin-bottom: 32px">
+      <h2 id="ownerHeading"></h2>
+      <p class="modal-hint" id="ownerNote"></p>
+      <div class="collab-list" id="ownerList"></div>
+    </section>
+
+    <h2 id="mineHeading">Collaborators</h2>
     <p class="empty" id="collabEmpty" style="display:none">No collaborators yet. Invite someone above.</p>
     <div class="collab-list" id="collabList"></div>
   </main>

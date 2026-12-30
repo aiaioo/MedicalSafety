@@ -154,14 +154,15 @@
     return box;
   }
 
-  function editor(card, onDone) {
+  // Selects for the user's own objects (`items`, saved whole), or an owner's (`onlyChanged`, saving what was altered).
+  function editor(card, items, saveUrl, onlyChanged, onDone) {
     const wrap = el("div", {className: "collab-access"});
     const selects = {}; // kind -> [{id, select}]
     const byKind = {};
     KINDS.forEach(function (kind) {
       byKind[kind] = {};
       (card.shared_by_me[kind] || []).forEach(function (o) { byKind[kind][o.id] = o; });
-      const objs = shareable[kind] || [];
+      const objs = items[kind] || [];
       if (!objs.length) return;
       wrap.appendChild(el("h4", {textContent: KIND_LABELS[kind]}));
       selects[kind] = [];
@@ -175,7 +176,7 @@
         ].filter(Boolean));
         const cur = byKind[kind][o.id];
         sel.value = (cur && cur.direct) || "";
-        selects[kind].push({id: o.id, select: sel});
+        selects[kind].push({id: o.id, select: sel, was: sel.value});
         const row = el("div", {className: "collab-edit-row"}, [el("span", {className: "title", textContent: o.title, title: o.title}), sel]);
         if (cur && cur.role !== cur.direct) {
           row.insertBefore(el("span", {className: "collab-role", textContent: "inherits: " + roleLabel(cur.role)}), sel);
@@ -192,11 +193,13 @@
       const body = {};
       Object.keys(selects).forEach(function (kind) {
         body[kind] = {};
-        selects[kind].forEach(function (s) { if (s.select.value) body[kind][s.id] = s.select.value; });
+        selects[kind].forEach(function (s) {
+          if (onlyChanged ? s.select.value !== s.was : s.select.value) body[kind][s.id] = s.select.value;
+        });
       });
       save.disabled = true;
       try {
-        await api(itemUrl(card.id, "/access"), "PUT", body);
+        await api(saveUrl, "PUT", body);
         onDone(true);
       } catch (e) {
         err.textContent = e.message; err.style.display = ""; save.disabled = false;
@@ -248,7 +251,8 @@
       const edit = el("button", {className: "btn", type: "button", textContent: "Edit access"});
       edit.addEventListener("click", function () {
         actions.style.display = "none";
-        body.replaceChildren(editor(card, function (saved) { if (saved) refresh(); else { actions.style.display = ""; show(); } }));
+        body.replaceChildren(editor(card, shareable, itemUrl(card.id, "/access"), false,
+          function (saved) { if (saved) refresh(); else { actions.style.display = ""; show(); } }));
       });
       actions.appendChild(edit);
     }
@@ -260,6 +264,40 @@
     btn.disabled = true;
     try { await api(url, method); await refresh(); }
     catch (e) { showError(e.message); btn.disabled = false; }
+  }
+
+  // One of the owner's collaborators, as an admin in the owner's account sees them.
+  function renderOwnerCard(person) {
+    const byKind = {};
+    workspace.items.forEach(function (o) { (byKind[o.kind] = byKind[o.kind] || []).push(o); });
+    const body = el("div");
+    const actions = el("div", {className: "collab-actions"});
+    const show = function () { body.replaceChildren(accessList("Can reach, of what you can edit", person.shared)); };
+    show();
+    const edit = el("button", {className: "btn", type: "button", textContent: "Edit access"});
+    edit.addEventListener("click", function () {
+      actions.style.display = "none";
+      body.replaceChildren(editor({shared_by_me: person.shared}, byKind,
+        "/api/workspace/" + workspace.owner_id + "/collaborator/" + person.id + "/access", true,
+        function (saved) { if (saved) refresh(); else { actions.style.display = ""; show(); } }));
+    });
+    actions.appendChild(edit);
+    return el("div", {className: "collab-card"}, [
+      el("div", {className: "collab-card-head"}, [el("span", {className: "collab-email", textContent: person.email})]),
+      body, actions,
+    ]);
+  }
+
+  function showOwnerSection() {
+    const people = workspace && workspace.collaborators;
+    document.getElementById("ownerSection").style.display = people ? "" : "none";
+    document.getElementById("mineHeading").textContent = people ? "Your own collaborators" : "Collaborators";
+    if (!people) return;
+    document.getElementById("ownerHeading").textContent = workspace.owner + "\u2019s collaborators";
+    document.getElementById("ownerNote").textContent = people.length
+      ? "Changes you save here apply at once, and " + workspace.owner + " is emailed about them."
+      : workspace.owner + " has no other collaborators.";
+    document.getElementById("ownerList").replaceChildren.apply(document.getElementById("ownerList"), people.map(renderOwnerCard));
   }
 
   // An admin's invitation on the user's behalf, to approve or decline.
@@ -288,6 +326,7 @@
     shareable = data.shareable;
     workspace = data.workspace;
     setUpForm();
+    showOwnerSection();
     document.getElementById("approvalList").replaceChildren.apply(document.getElementById("approvalList"), data.approvals.map(renderApproval));
     document.getElementById("approvalSection").style.display = data.approvals.length ? "" : "none";
     // Invitations you've received go in their own section above the invite form.
