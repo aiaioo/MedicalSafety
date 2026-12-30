@@ -410,6 +410,11 @@ def _public(citations: list) -> list:
     return [{k: c.get(k) for k in ("n", "doc_id", "title", "page", "quote", "checked")} for c in citations]
 
 
+def _linked(report: dict) -> dict:
+    """A report an answer or analysis links to, saying whether it has since been deleted."""
+    return {"id": report["id"], "name": report["name"], "deleted": not storage.report_exists(report["id"])}
+
+
 def _full_summary(content: dict) -> dict:
     full = content["full"]
     return {"sessions": content["attempts"], "phase": full["phase"],
@@ -419,7 +424,7 @@ def _full_summary(content: dict) -> dict:
             "findings": [{**{k: f[k] for k in ("id", "claim", "status", "detail", "check", "checks", "reply")},
                           "citations": _public(f["citations"])} for f in content["findings"]],
             "questions": content["questions"],
-            "reports": [{"id": r["id"], "name": r["name"] + (" (out of date)" if r.get("flagged") else "")}
+            "reports": [_linked({"id": r["id"], "name": r["name"] + (" (out of date)" if r.get("flagged") else "")})
                         for r in content["reports_made"]],
             "can_wrap_up": ai_full.can_wrap_up(content),
             "team": content["team"], "tokens": content.get("tokens"), "notebook": content.get("notebook", []),
@@ -446,7 +451,8 @@ def _summary(row: dict, content: dict) -> dict:
             "can_stop": _may_stop(row, content),
             "by": storage.user_names([row["user_id"]]).get(row["user_id"], "a collaborator") if theirs else None,
             "cause": content["scope"].get("title"), "model": content["model"],
-            "report": content.get("report") or next(reversed(content.get("updated", {}).values()), None),
+            "reports": [_linked(r) for r in (content.get("report"), *content.get("updated", {}).values()) if r],
+            "wrote_report": bool(content.get("report")),
             "proposals": [{"title": p["title"], "state": p["state"], "changes": [
                 {"label": c["label"], "old": c.get("old_shown", c["old"]), "new": c.get("new_shown", c["new"])}
                 for c in p["changes"]]} for p in ([] if theirs else content.get("proposals", []))], "allegations_changed": bool(content.get("allegations_changed")),

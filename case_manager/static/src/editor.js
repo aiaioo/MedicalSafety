@@ -1717,7 +1717,26 @@ import { TableTools, setupTableToolbar, handleTableTab } from "./tableTools.js";
   // Annexure references show the annexure's current numbering, so refetch it
   // on load, after a save (the saved snippets decide which documents are
   // annexed) and whenever the user comes back from the Annexures page.
+  // One request at a time: coming back to the tab fires several events at once. A call made while one is under way
+  // has it asked once more afterwards, as what it brings may already be out of date.
+  let refsLoading = false;
+  let refsWanted = false;
   async function refreshSnippetRefs() {
+    if (refsLoading) {
+      refsWanted = true;
+      return;
+    }
+    refsLoading = true;
+    try {
+      do {
+        refsWanted = false;
+        await loadSnippetRefs();
+      } while (refsWanted);
+    } finally {
+      refsLoading = false;
+    }
+  }
+  async function loadSnippetRefs() {
     const asked = savedRefKeys; // as of this request; a later save may add more
     try {
       const res = await fetch(`${reportUrl}/annexure/refs`);

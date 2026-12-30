@@ -610,7 +610,7 @@ def prepare_analysis(args: dict) -> dict:
     changes = []
     if ai_jobs.wants_redaction(question):
         changes.append("it may black out information in the documents")
-    if ai_jobs.speaks_of_allegations(question):
+    if ai_jobs.wants_allegations(question):
         changes.append("it may add to or change the allegations")
     why = (["a full agentic analysis is long and uses much of the Claude allowance"] if full else []) + changes
     out["cause"] = _causes({"all_causes": True})[0].get(out["cause_id"], "")

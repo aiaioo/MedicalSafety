@@ -46,6 +46,7 @@ from urllib.parse import urlsplit
 import encryptor
 import psycopg2
 import psycopg2.errors
+import psycopg2.extensions
 import psycopg2.extras
 import split_plan
 from psycopg2.pool import ThreadedConnectionPool
@@ -68,6 +69,15 @@ class StorageError(Exception):
 # ---------------------------------------------------------------------------
 
 _pool: ThreadedConnectionPool | None = None
+# Kept open while idle. A new connection works out the plans of the access views afresh, which takes tens of
+# milliseconds; one in use has much of that to hand.
+_POOL_KEPT, _POOL_MOST = 4, 10
+
+
+class _Connection(psycopg2.extensions.connection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.prepared = set()  # names of the statements this session has prepared (they outlast a rollback)
 
 
 def _get_pool() -> ThreadedConnectionPool:
@@ -75,7 +85,7 @@ def _get_pool() -> ThreadedConnectionPool:
     if _pool is None:
         dsn = os.environ.get("DATABASE_URL", "postgresql:///case_manager")
         try:
-            _pool = ThreadedConnectionPool(1, 10, dsn)
+            _pool = ThreadedConnectionPool(_POOL_KEPT, _POOL_MOST, dsn, connection_factory=_Connection)
         except psycopg2.OperationalError as exc:
             raise StorageError(f"Could not connect to the database ({dsn}): {exc}") from exc
     return _pool
@@ -261,6 +271,19 @@ def list_documents(user_id: int) -> list[dict]:
          "snippet_count": r["snippet_count"], "annotated": r["annotated"]}
         for r in rows
     ]
+
+
+def page_counts(document_ids) -> dict[str, int]:
+    """{id: number of pages} of those that have been counted."""
+    with _cursor() as cur:
+        cur.execute("SELECT id, page_count FROM documents WHERE id = ANY(%s) AND page_count IS NOT NULL",
+                    (list(document_ids),))
+        return {r["id"]: r["page_count"] for r in cur.fetchall()}
+
+
+def set_page_count(document_id: str, count: int) -> None:
+    with _cursor() as cur:
+        cur.execute("UPDATE documents SET page_count = %s WHERE id = %s", (count, document_id))
 
 
 def set_document_text_kind(document_id: str, kind: str, rev: int) -> None:
@@ -2327,6 +2350,14 @@ def get_allegation(allegation_id: str) -> dict | None:
     return _assemble_allegations([allegation_row], evidence_rows, to_prove_rows, case_rows)[0]
 
 
+def allegation_saved_by_hand(allegation_id: str) -> bool:
+    """Whether a person has ever saved a change to the allegation, going by the activity log (AI's own saves are marked)."""
+    with _cursor() as cur:
+        cur.execute("SELECT 1 FROM cause_activity WHERE resource_kind = 'allegation' AND resource_id = %s "
+                    "AND action = 'save' AND detail NOT LIKE 'Changed by AI%%' LIMIT 1", (allegation_id,))
+        return cur.fetchone() is not None
+
+
 def save_allegation(allegation_id: str, data: dict, actor_id: int | None = None) -> None:
     """Creates or overwrites an allegation; evidence and "to prove" items not
     saved before are recorded as added by `actor_id`, the others keep their creator."""
@@ -2580,8 +2611,14 @@ def get_role(user_id: int, kind: str, object_id: str) -> str | None:
     that object (including when it doesn't exist). Counts access inherited
     from parent objects -- see db/migrations/016_inherited_access.sql."""
     table, column = _ACCESS_TABLES[kind]
+    name = f"role_of_{kind}"
     with _cursor() as cur:
-        cur.execute(f"SELECT role FROM eff_{table} WHERE user_id = %s AND {column} = %s", (user_id, object_id))  # noqa: S608
+        # Prepared, with one plan for all values: planning a query on these views of views takes many times as long
+        # as running it. The plan is kept, not the answer.
+        if name not in cur.connection.prepared:
+            cur.execute(f"PREPARE {name} AS SELECT role FROM eff_{table} WHERE user_id = $1 AND {column} = $2")  # noqa: S608
+            cur.connection.prepared.add(name)
+        cur.execute(f"SET LOCAL plan_cache_mode = force_generic_plan; EXECUTE {name}(%s, %s)", (user_id, object_id))  # noqa: S608
         row = cur.fetchone()
     return row["role"] if row else None
 

@@ -1,6 +1,7 @@
 """The allegations tools of the AI workspace. Claude can read a cause's allegations, add new ones, and add evidence
-(which is how a report is linked), and points to prove, to those there. To rewrite what is there it can only propose:
-the user then chooses to overwrite, to keep the old one and have a new one made, or neither. Nothing is removed.
+(which is how a report is linked), and points to prove, to those there. An allegation it added that no person has since
+touched it may also rewrite, and take links and items out of. To rewrite any other it can only propose: the user then
+chooses to overwrite, to keep the old one and have a new one made, or neither, and nothing is removed.
 What it adds is marked as the AI's. These tools are offered only when the user's own words speak of allegations."""
 
 from __future__ import annotations
@@ -40,6 +41,13 @@ def _reports(user_id: int, content: dict) -> list[dict]:
             if _cause(content) in r["cause_ids"] or cases & set(r["case_ids"])]
 
 
+def _untouched(allegation: dict) -> bool:
+    """Added by AI, with nothing in it that is a person's, and never saved by one."""
+    items = (i for kind in ("inculpatory", "exculpatory", "to_prove") for i in allegation[kind])
+    return bool(allegation.get("by_ai")) and all(i.get("by_ai") for i in items) \
+        and not storage.allegation_saved_by_hand(allegation["id"])
+
+
 def listing(user_id: int, content: dict) -> str:
     names = {r["id"]: r["name"] for r in _reports(user_id, content)}
     out = []
@@ -47,7 +55,8 @@ def listing(user_id: int, content: dict) -> str:
         if _role(user_id, a) is None:
             continue
         item = {"allegation_id": a["id"], "title": a["title"], "description": a["description"],
-                "may_add_to_it": _role(user_id, a) in ("owner", "editor")}
+                "may_add_to_it": _role(user_id, a) in ("owner", "editor"),
+                "changes_made_at_once": _role(user_id, a) in ("owner", "editor") and _untouched(a)}
         for kind in ("inculpatory", "exculpatory"):
             item[kind] = [{"evidence_id": e["id"], "text": e["text"], "report": names.get(e["report_id"])}
                           for e in a[kind]]
@@ -148,11 +157,23 @@ _LIMITS = {"title": 500, "description": 10_000, "text": 10_000, "summary": 10_00
 
 
 def propose(job_id: str, user_id: int, content: dict, args: dict) -> str:
+    with lock:  # an allegation changed at once is read, checked and saved as one step
+        return _propose(job_id, user_id, content, args)
+
+
+def _propose(job_id: str, user_id: int, content: dict, args: dict) -> str:
     data = storage.get_allegation(str(args.get("allegation_id", "")))
     if data is None or data["cause_id"] != _cause(content) or _role(user_id, data) is None:
         raise Refused("No such allegation in this cause; see list_allegations.")
     reports = {r["id"]: r["name"] for r in _reports(user_id, content)}
     changes = []
+    at_once = _role(user_id, data) in ("owner", "editor") and _untouched(data)
+
+    def remove(where, item, label):
+        if not at_once:
+            raise Refused("Nothing can be removed from this allegation: a person made or has edited it, or the user "
+                          "may not change it. Say so in your answer.")
+        changes.append({"where": where, "item": item, "field": "remove", "old": "", "new": "", "label": label})
 
     def change(where, item, field, old, new, label, shown=None):
         new = str(new).strip()[:_LIMITS.get(field, 100)]
@@ -168,10 +189,22 @@ def propose(job_id: str, user_id: int, content: dict, args: dict) -> str:
         if given.get("evidence_id") not in evidence:
             raise Refused(f"No evidence {given.get('evidence_id')!r} in that allegation.")
         kind, item = evidence[given["evidence_id"]]
+        if given.get("remove") is True:
+            remove(kind, item["id"], f"Removed evidence ({kind})")
+            continue
         if given.get("text") is not None:
             change(kind, item["id"], "text", item["text"], given["text"], f"Evidence ({kind})")
         report = str(given.get("report_id") or "")
-        if report:
+        if report == "none":
+            if item["report_id"]:  # a link with no words of its own is the whole item
+                if not item["text"]:
+                    remove(kind, item["id"], f"Removed a report link ({kind})")
+                elif not at_once:
+                    remove(kind, item["id"], "")  # refuses
+                else:
+                    changes.append({"where": kind, "item": item["id"], "field": "report_id", "old": item["report_id"],
+                                    "new": "", "label": f"Report unlinked: {item['text'][:80]}"})
+        elif report:
             if report not in reports:
                 raise Refused(f"There is no report {report} of this cause to link.")
             change(kind, item["id"], "report_id", item["report_id"], report, f"Report linked to: {item['text'][:80]}",
@@ -181,11 +214,21 @@ def propose(job_id: str, user_id: int, content: dict, args: dict) -> str:
         item = points.get(given.get("to_prove_id"))
         if item is None:
             raise Refused(f"No point to prove {given.get('to_prove_id')!r} in that allegation.")
+        if given.get("remove") is True:
+            remove("to_prove", item["id"], f"Removed the point to prove: {item['title'][:60]}")
+            continue
         for field, label in (("title", "To prove"), ("summary", f"To prove, {item['title'][:60]}")):
             if given.get(field) is not None:
                 change("to_prove", item["id"], field, item[field], given[field], label)
     if not changes:
         return "Nothing there would change."
+    if at_once:
+        _apply(data, changes)
+        data["updated_at"] = datetime.now(timezone.utc).isoformat()
+        storage.save_allegation(data["id"], data, actor_id=user_id)
+        labels = "; ".join(c["label"] for c in changes)
+        _changed(job_id, user_id, data["id"], f"Changed the allegation {data['title'][:120]}: {labels}"[:500])
+        return "Done: the allegation is changed. Say what you changed in your answer."
     proposal = {"allegation_id": data["id"], "title": data["title"], "changes": changes, "state": "pending"}
     ai_jobs.change(job_id, lambda c: c.setdefault("proposals", []).append(proposal))
     ai_jobs.note_event(job_id, f"Proposed changes to the allegation: {data['title'][:200]}. They wait for your choice.")
@@ -195,6 +238,11 @@ def propose(job_id: str, user_id: int, content: dict, args: dict) -> str:
 
 def _apply(data: dict, changes: list) -> None:
     for c in changes:
+        if c["field"] == "remove":
+            data[c["where"]] = [i for i in data[c["where"]] if i["id"] != c["item"]]
+            for point in data["to_prove"]:
+                point["evidence_ids"] = [e for e in point["evidence_ids"] if e != c["item"]]
+            continue
         if c["where"] == "allegation":
             data[c["field"]], data["ai_edited"] = c["new"], True
             continue

@@ -383,10 +383,19 @@
   var DOING = { read: 'the Worker is reading', question: 'the Questioner is asking', answer: 'the Worker is answering',
                 check: 'the Checker is testing the findings', report: 'the Reporter is writing' };
 
+  // In place of the link to a report that has gone.
+  function deletedReport(r) {
+    return el('span', {}, [el('s', { text: r.name }), ' \u2014 this report was deleted by the user']);
+  }
+
   // The reports of a finished (or writing) analysis, in the order made; each name says its class.
   function reportList(reports) {
     var box = el('div', { 'class': 'ai-reports' });
     reports.forEach(function (r) {
+      if (r.deleted) {
+        box.appendChild(el('div', { 'class': 'ai-report ai-muted' }, [deletedReport(r)]));
+        return;
+      }
       var pdf = '/api/report/' + r.id + '/export';
       box.appendChild(el('div', { 'class': 'ai-report' }, [
         el('a', { href: '/reports?report=' + r.id, target: '_blank', text: r.name }),
@@ -684,17 +693,24 @@
             .then(function () { taken(job.id, 'reply'); refresh(); }).catch(function (e) { problem(e.message); });
         } })]));
     }
-    // A report says it all: its link is enough, without the summary and sources here too.
+    // A report says it all: its link is enough, without the summary and sources here too. After an update, a note of a
+    // sentence or two on what changed is shown.
     var written = job.full && job.full.reports.length;
-    if (job.answer && !job.report && !written) {
+    if (job.answer && !job.reports.length && !written) {
       var sources = job.answer.citations.length ? citations(job) : null;
       children.push(markdown(job.answer.text, sources && sources.show));
       if (sources) children.push(sources.node);
+    } else if (job.answer && !job.wrote_report && !written && job.answer.text.length <= 600) {
+      children.push(markdown(job.answer.text));
     }
-    if (job.report) {
-      children.push(el('p', null, [el('a', { 'class': 'btn', href: '/reports?report=' + job.report.id, target: '_blank',
-                                              text: 'Open the report: ' + job.report.name })]));
-    }
+    job.reports.forEach(function (r) {
+      if (r.deleted) {
+        children.push(el('p', { 'class': 'ai-muted' }, [deletedReport(r)]));
+        return;
+      }
+      children.push(el('p', null, [el('a', { 'class': 'btn', href: '/reports?report=' + r.id, target: '_blank',
+                                              text: 'Open the report: ' + r.name })]));
+    });
     (job.proposals || []).forEach(function (p, i) {
       var rows = [el('strong', { text: 'Proposed change to the allegation: ' + p.title })];
       p.changes.forEach(function (c) {
@@ -724,7 +740,7 @@
                                              text: 'Open the allegations' })]));
     }
     var follow = null, write = null;
-    if (mine && job.state === 'done' && job.answer && !job.report && !written) {
+    if (mine && job.state === 'done' && job.answer && !job.reports.length && !written) {
       write = el('button', { type: 'button', 'class': 'btn', text: 'Write a report',
                              title: 'A report on this and the questions before it, quoting the documents and highlighting what it quotes',
                              onclick: function () {

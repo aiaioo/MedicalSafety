@@ -88,12 +88,17 @@ Each cited passage is highlighted on the document and shown in the report right 
 quote the lines that matter, and put each [n] in the paragraph it supports. Look again at pages where your notes are \
 not enough.
 - If the user asks you to update, revise, correct or add to reports that exist, rewrite each with update_report, not \
-write_report: read all its sections first and keep what still holds. Then finish with submit_answer, saying what changed."""
-# Added, and the tools offered, only when the user's own words speak of allegations, a plaint or an affidavit.
+write_report: read all its sections first and keep what still holds. Then finish with submit_answer, saying only what changed, in a sentence or two without citations.
+- In a report: """ + ai_full.STYLE
+# Added, and the tools offered, only when the user's own words speak of allegations, reports, an analysis, a plaint or an
+# affidavit.
 SYSTEM_ALLEGATIONS = """
-- The user speaks of allegations, a plaint or an affidavit. Call list_allegations to see those of this cause. Change them only as far as the user \
+- The user speaks of allegations, reports, an analysis, a plaint or an affidavit. Call list_allegations to see those of \
+this cause. Keep them and the reports in step: where a report you write or update replaces one they link to, or says \
+otherwise than they do, change the link or the allegation to match. Beyond that, change them only as far as the user \
 asks: add_allegation for a new one, add_to_allegation for evidence, points to prove and links to reports, and \
-propose_allegation_update to reword what is there (the user then chooses; nothing changes before that). Add an allegation \
+propose_allegation_update to reword, relink or remove what is there (done at once on an allegation AI added that no \
+person has touched; otherwise the user chooses, and nothing changes before that). Add an allegation \
 you found yourself only where evidence supports it. Do not repeat \
 what is there, keep evidence for and against apart, say in each item what it rests on (document and page), and do this \
 before you finish. In your answer, say what you added. A report you write gets its id once saved, and you link it \
@@ -126,6 +131,11 @@ REPORT_REQUEST = "Write a report on the analyses above, with references to the d
 
 def speaks_of_allegations(text: str) -> bool:
     return bool(re.search(r"\b(allegations?|plaints?|affidavits?)\b", text, re.IGNORECASE))
+
+
+def wants_allegations(text: str) -> bool:
+    """Whether to offer the allegations tools: asked of reports and analyses too, so that the two can be kept in step."""
+    return speaks_of_allegations(text) or wants_report(text)
 
 
 def wants_report(text: str) -> bool:
@@ -242,7 +252,7 @@ def create(user_id: int, storage_owner: str, question: str, scope: dict, documen
         "blackouts": blackouts, "history": list(history)[-MAX_HISTORY:], "events": [], "notes": list(notes)[-MAX_NOTES:],
         "read": {}, "clarifications": [], "asking": None, "answer": None,
         "attempts": 0, "cost": 0.0, "target": target, "may_write": not full and wants_report(question),
-        "report": None, "may_allege": speaks_of_allegations(question),
+        "report": None, "may_allege": wants_allegations(question),
         "may_redact": not full and wants_redaction(question), "thread": thread, "auto": auto,
         "earlier": list(earlier), "report_names": list(report_names), **(full or {})})
     record_run(job_id)
@@ -270,7 +280,7 @@ def answer_question(job_id: str, text: str) -> bool:
             c["clarifications"].append({"question": c["asking"]["question"], "answer": text})
             c["asking"] = None
             c["may_write"] = not c.get("full") and (bool(c.get("may_write")) or wants_report(text))
-            c["may_allege"] = bool(c.get("may_allege")) or speaks_of_allegations(text)
+            c["may_allege"] = bool(c.get("may_allege")) or wants_allegations(text)
             c["may_redact"] = not c.get("full") and (bool(c.get("may_redact")) or wants_redaction(text))
         change(job_id, edit)
         storage.ai_job_set_state(job_id, "queued")

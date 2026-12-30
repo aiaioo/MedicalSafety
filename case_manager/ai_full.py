@@ -53,6 +53,10 @@ Keep the team's working notebook (notebook): leads still to follow, doubts, what
 to you, since you may be cut off. Mark an entry done once it is dealt with. Findings and page records go in their own \
 tools, not there.
 """
+# How a report is to be written, whoever writes it.
+STYLE = """Write in good, fluent English with Oxford spelling (British, with -ize: organize, but analyse), concisely and \
+pleasantly: plain words, short sentences and paragraphs, nothing repeated, and a courteous, measured tone even about \
+serious failings. Quotations stay exactly as they are in the documents."""
 SYSTEM = {
     "read": _COMMON + """You are the Worker, reading the material.
 - Read every page of every selected document, and every selected report section. The task says what is outstanding.
@@ -95,6 +99,7 @@ examined, and what records to ask for.
 wait. A report that states a finding which has since changed, or become disputed, is out of date: rewrite it whole, \
 with its id in "replaces" and all the findings it covered, rather than adding another report.
 - An index is made automatically; don't write one.
+- """ + STYLE + """
 - Then call finish_phase with a short summary of the outcome.""",
 }
 

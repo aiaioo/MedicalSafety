@@ -774,12 +774,18 @@ def _conclude(job_id: str, user_id: int, content: dict, summary: str) -> None:
                                               reports_made=made + c["reports_made"]))
 
 
+SHORT_ANSWER = 600  # what is shown beside the links of updated reports
+
+
 def submit_answer(job_id, user_id, content, args):
     if content.get("report"):  # its summary is the answer: don't write over it
         return _text("A report is already saved, and its summary is the answer. End your turn.")
     answer = str(args.get("answer", "")).strip()
     if not answer:
         raise ToolError("Give the answer.")
+    if content.get("updated") and len(answer) > SHORT_ANSWER:
+        raise ToolError(f"The reports hold the detail. Say what changed in a sentence or two, under {SHORT_ANSWER} "
+                        "characters, with no citations.")
     citations = _checked(user_id, content, args)
     ai_jobs.change(job_id, lambda c: c.update(answer={"text": answer[:100_000], "citations": citations}))
     return _text("Saved. End your turn.")
@@ -809,7 +815,7 @@ def write_report(job_id, user_id, content, args):
     report = writer(user_id, content, _bare(title)[:180], body[:150_000], citations)
     ai_jobs.change(job_id, lambda c: c.update(answer={"text": summary[:20_000], "citations": citations},
                                               report=report))
-    then = " Make any change to the allegations the user asked for, then end" if content.get("may_allege") else " End"
+    then = " Make any change to the allegations that the user asked for, or that keeps them in step with the report, then end" if content.get("may_allege") else " End"
     return _text(f"The report is saved, with report_id {report['id']}.{then} your turn.")
 
 
@@ -981,11 +987,15 @@ TOOLS = [
     _tool("add_to_allegation", "Add evidence (with a report_id, this links a report) or points to prove to an allegation "
                                "that is there. Nothing already in it is changed.",
           {"allegation_id": _STR, **_ALLEGATION_ITEMS}, ["allegation_id"]),
-    _tool("propose_allegation_update", "Propose new wording for what is already in an allegation, or a report to link to "
-                                       "evidence already there. Nothing changes unless the user agrees.",
+    _tool("propose_allegation_update", "Change what is already in an allegation: new wording, the report linked to "
+                                       "evidence (report_id \"none\" to unlink), or remove an evidence item or point "
+                                       "to prove. Where list_allegations says changes_made_at_once, it is done; else it "
+                                       "waits for the user to agree, and nothing can be removed.",
           {"allegation_id": _STR, "title": _STR, "description": _STR,
-           "evidence": _objects({"evidence_id": _STR, "text": _STR, "report_id": _STR}, ["evidence_id"]),
-           "to_prove": _objects({"to_prove_id": _STR, "title": _STR, "summary": _STR}, ["to_prove_id"])},
+           "evidence": _objects({"evidence_id": _STR, "text": _STR, "report_id": _STR, "remove": {"type": "boolean"}},
+                                ["evidence_id"]),
+           "to_prove": _objects({"to_prove_id": _STR, "title": _STR, "summary": _STR, "remove": {"type": "boolean"}},
+                                ["to_prove_id"])},
           ["allegation_id"]),
     _tool("save_note", "Keep what you learnt from some pages; notes survive a restart of your session.",
           {"doc_id": _STR, "pages": _STR, "note": _STR}, ["doc_id", "pages", "note"]),

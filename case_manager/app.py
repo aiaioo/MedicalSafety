@@ -1936,8 +1936,9 @@ def annexure_ref_data(report_id):
     payload = _annexure_payload(report_id, storage.get_annexure(report_id))
     dn, pn = payload["docNumbers"], payload["pageNumbers"]
     refs, positions, shown, numbered, meta = {}, {}, 0, 0, {}
+    counts = _page_counts(payload["documents"])
     for d in payload["documents"]:
-        pages = list(annexure_selected_pages(d, _page_count(d["id"], d["type"])[0]))
+        pages = list(annexure_selected_pages(d, counts[d["id"]]))
         if not pages:
             continue
         number_docs = dn["enabled"]
@@ -3492,14 +3493,34 @@ def api_account_password():
 
 
 def _page_count(doc_id, raw_type):
-    """(number of pages, normalized type) without loading the whole document."""
-    f, norm_type = _open_pdf(doc_id, raw_type)
+    """(number of pages, normalized type) of a document the user may view."""
+    norm_type = _check_pdf_access(doc_id, raw_type)
+    return _page_counts([{"id": doc_id, "type": norm_type}])[doc_id], norm_type
+
+
+def _page_counts(docs):
+    """{id: number of pages} of these {"id", "type"} documents, each counted once and remembered. Access is not
+    checked: give only documents the user may view, such as those of an _annexure_payload."""
+    counts = storage.page_counts([d["id"] for d in docs])
+    for d in docs:
+        if d["id"] not in counts:
+            counts[d["id"]] = _count_pages(d["id"], d["type"])
+            storage.set_page_count(d["id"], counts[d["id"]])
+    return counts
+
+
+def _count_pages(doc_id, raw_type):
+    """The number of pages, without loading the whole document."""
+    try:
+        f = storage.open_document_pdf(doc_id)
+    except storage.StorageError as exc:
+        raise DocumentError(str(exc), 500) from exc
     try:
         import pypdfium2 as pdfium
         with _pdfium_lock:
             doc = pdfium.PdfDocument(f)
             try:
-                return len(doc), norm_type
+                return len(doc)
             finally:
                 doc.close()
     except DocumentError:
@@ -3508,9 +3529,9 @@ def _page_count(doc_id, raw_type):
         app.logger.warning("PDFium could not read %s; falling back to PyMuPDF", doc_id, exc_info=True)
     finally:
         f.close()
-    pdf_bytes, norm_type = _get_pdf_bytes(doc_id, raw_type)
+    pdf_bytes, _ = _get_pdf_bytes(doc_id, raw_type)
     with fitz.open(stream=pdf_bytes, filetype="pdf") as d:
-        return d.page_count, norm_type
+        return d.page_count
 
 
 @app.route("/annotations")
@@ -6074,8 +6095,9 @@ def _annexure_list_rows(payload):
     dn, pn = payload["docNumbers"], payload["pageNumbers"]
     rows = []
     shown = 0  # annexure pages laid out so far, across documents
+    counts = _page_counts(payload["documents"])
     for d in payload["documents"]:
-        count = len(annexure_selected_pages(d, _page_count(d["id"], d["type"])[0]))
+        count = len(annexure_selected_pages(d, counts[d["id"]]))
         if count:
             text = (d["description"] or d["title"]).strip()
             rows.append((f"{doc_number_label(dn, len(rows))} - {text}" if dn["enabled"] else text,
