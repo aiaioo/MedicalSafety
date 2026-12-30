@@ -17,6 +17,7 @@ from PIL import Image, ImageDraw
 
 import ai_allegations
 import ai_full
+import ai_think
 import ai_jobs
 import ai_literature
 import ai_memory
@@ -787,7 +788,8 @@ def submit_answer(job_id, user_id, content, args):
         raise ToolError(f"The reports hold the detail. Say what changed in a sentence or two, under {SHORT_ANSWER} "
                         "characters, with no citations.")
     citations = _checked(user_id, content, args)
-    ai_jobs.change(job_id, lambda c: c.update(answer={"text": answer[:100_000], "citations": citations}))
+    ai_jobs.change(job_id, lambda c: c.update(answer={"text": answer[:100_000], "citations": citations},
+                                              **_offer(content, args)))
     return _text("Saved. End your turn.")
 
 
@@ -814,7 +816,7 @@ def write_report(job_id, user_id, content, args):
     ai_jobs.note_event(job_id, "Writing the report and highlighting the quoted passages…")
     report = writer(user_id, content, _bare(title)[:180], body[:150_000], citations)
     ai_jobs.change(job_id, lambda c: c.update(answer={"text": summary[:20_000], "citations": citations},
-                                              report=report))
+                                              report=report, **_offer(content, args)))
     then = " Make any change to the allegations that the user asked for, or that keeps them in step with the report, then end" if content.get("may_allege") else " End"
     return _text(f"The report is saved, with report_id {report['id']}.{then} your turn.")
 
@@ -1040,11 +1042,37 @@ TOOLS = [
 ]
 
 
+_STRONGER = {"type": "boolean", "description": "true if the user is evidently after a stronger argument for their side"}
+for _t in TOOLS:
+    if _t["name"] in ("submit_answer", "write_report"):
+        _t["inputSchema"]["properties"]["stronger_argument"] = _STRONGER
+
+
 TOOLS.append(_tool(
     "update_report", "Rewrite a selected report that AI wrote, when the user asks to update, revise or add to it. body: "
     "the whole report as it should now read, in Markdown citing [n]; what you leave out is lost. Once per report; then "
     "finish with submit_answer, saying what changed. title: only to rename it.",
     {"report_id": _STR, "title": _STR, "body": _STR, "citations": _CITATIONS}, ["report_id", "body", "citations"]))
+
+
+def record_turn(job_id, user_id, content, args):
+    said = {}
+    ai_jobs.change(job_id, lambda c: said.update(problem=ai_think.record(c["think"], args)))
+    if said["problem"]:
+        raise ToolError(said["problem"])
+    ai_jobs.note_event(job_id, f"{ai_think.title(content['think'])} has had its say.")
+    return _text("Recorded. End your turn.")
+
+
+TOOLS.append(_tool(
+    "record_turn", "Record your turn, then end it.",
+    {"text": _STR, "dropped": _STR, "find": {"type": "array", "items": _STR}, "new_objections": {"type": "boolean"}},
+    ["text"]))
+
+
+def _offer(content: dict, args: dict) -> dict:
+    """Whether to offer "think harder" with this answer."""
+    return {"offer_think": True} if args.get("stronger_argument") is True and not content.get("think") else {}
 
 
 def affidavit_certificate(job_id, user_id, content, args):
@@ -1079,7 +1107,11 @@ def _tools_for(job_id: str) -> list:
         names = ai_full.AGENT_TOOLS[ai_full.agent(full)] if ai_jobs.KEEP_AGENTS else ai_full.tools(full)
         names = names if content.get("may_allege") else names - ai_full._ALLEGATIONS
         return [_CLASSED if t["name"] == "write_report" else t for t in TOOLS if t["name"] in names]
+    if content.get("think"):
+        names = ai_think.tools(content["think"])
+        return [t for t in TOOLS if t["name"] in names]
     hidden = _FULL_ONLY if content.get("may_write") else _FULL_ONLY | {"write_report", "update_report", "affidavit_certificate"}
+    hidden = hidden | {"record_turn"}
     # what a blacking-out run learns is what must not be kept
     hidden = hidden | ({"remember"} if content.get("may_redact") else {"black_out"})
     if not content.get("may_allege"):
@@ -1087,7 +1119,7 @@ def _tools_for(job_id: str) -> list:
     return [t for t in TOOLS if t["name"] not in hidden]
 
 _HANDLERS = {f.__name__: f for f in (list_materials, read_pages, view_page, read_report, save_note, ask_user,
-                                     submit_answer, write_report, update_report, affidavit_certificate,
+                                     submit_answer, write_report, update_report, affidavit_certificate, record_turn,
                                      search_literature, save_paper,
                                      list_allegations, add_allegation, add_to_allegation,
                                      propose_allegation_update, record_pages, record_finding,
@@ -1118,7 +1150,9 @@ def _call(job_id: str, name: str, args: dict) -> tuple[list, bool]:
         if content.get("may_redact") and name == "remember":
             return _text("Not available while blacking out: keep nothing of what you see."), True
         if content.get("full") and name not in ai_full.allowed(content) \
-                or not content.get("full") and name in _FULL_ONLY:
+                or not content.get("full") and name in _FULL_ONLY \
+                or content.get("think") and name not in ai_think.tools(content["think"]) \
+                or not content.get("think") and name == "record_turn":
             return _text("Not available in this part. If you have finished, end your turn."), True
         result = _HANDLERS[name](job_id, row["user_id"], content, args or {})
         if content.get("full") and name in ("record_finding", "check_finding"):

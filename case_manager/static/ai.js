@@ -549,6 +549,12 @@
       'provided that what is suspected (such as the possible omission of a necessary procedure) would, if proof that ' +
       'it happened were obtained, be a deviation from protocols or any other serious lapse or abuse. Word each of these no more strongly than the evidence allows ' +
       '(for example, \u201cthe records indicate\u201d or \u201cmay have contributed\u201d).',
+    causation: 'Write a separate report analysing the probability of causation. This is a civil case, so causation need only be shown on the balance of probabilities: that it is more likely than not (above 50%) that the failures caused the harm.' + '\n\n' +
+      'Set out the harm, and each issue of care that could have caused it: departures from protocols or from accepted best practice in the literature, and failures of omission or commission. Say how firmly the records prove each one.' + '\n\n' +
+      'Then make a formal Bayesian calculation. For patients like this one (symptoms, history, comorbidities and age group), take from published studies the risk of the harm with proper care and the risk with each failure (or the relative risk, odds ratio or likelihood ratio). Allow for every other possible cause, including the patient\u2019s own illness. The rate at which such patients suffer the harm is not enough by itself: what matters is how much each failure raised it. For a single failure, the probability that it caused the harm is about (RR \u2212 1) / RR, so it exceeds 50% only if the failure more than doubled the risk; say what that assumes.' + '\n\n' +
+      'Work out each failure\u2019s probability of causation and that of all of them together. Do not simply add them up: allow for failures that overlap or depend on one another, and count nothing twice.' + '\n\n' +
+      'For every figure give the study, the page or table, the patients studied and how they differ from this one. Never make up or guess a figure without saying that it is an assumption. Give ranges, show the arithmetic, and show how the result changes with the doubtful figures. State the assumptions, and give the other side\u2019s best attack on each.' + '\n\n' +
+      'Say plainly whether the figures show more than 50%, do not show it, or cannot settle it, and what further evidence or expert opinion would. If it cannot be shown, say whether a material contribution to the harm or the loss of a chance of recovery might still count in law, as a point for a lawyer to check.',
     blackout: 'Black out the personal information in the selected documents: whatever identifies the patient, any of their ' +
       'relatives, and anyone attending or signing for them (names, addresses, phone numbers, email addresses, identity, ' +
       'hospital, registration, insurance and bill numbers, dates of birth, signatures, photographs and barcodes). Leave ' +
@@ -745,6 +751,32 @@
     if (job.allegations_changed || (job.proposals || []).length) {
       children.push(el('p', null, [el('a', { 'class': 'btn', href: '/allegations', target: '_blank',
                                              text: 'Open the allegations' })]));
+    }
+    if (job.think && ['queued', 'running', 'paused'].indexOf(job.state) >= 0) {
+      children.push(el('p', { 'class': 'ai-muted', text: 'Thinking harder: ' + job.think.title + '.' }));
+      if (mine && job.think.can_finish && !job.think.finishing) {
+        children.push(el('p', null, [el('button', { type: 'button', 'class': 'btn', text: 'Give me the result now',
+          title: 'Writes up the case as it stands after the turn now under way', onclick: function () {
+            call('/ai/api/job/' + job.id + '/think-finish', { method: 'POST', body: {} })
+              .then(refresh).catch(function (e) { problem(e.message); });
+          } })]));
+      }
+    }
+    var again = job.think && job.think.can_continue;
+    if (mine && job.state === 'done' && (job.offer_think || again)) {
+      var rounds = (again ? job.think.more_rounds + ' more' : 'up to 10') + ' rounds';
+      var harder = el('button', { type: 'button', 'class': 'btn', text: again ? 'Continue for ' + rounds : 'Think harder with agents',
+                                  onclick: function () {
+        if (!window.confirm('A Proponent and a Critic will argue this out for ' + rounds + '. It can take ' +
+                            'hours and use much of your Claude allowance. Start?')) return;
+        harder.disabled = true;
+        problem('');
+        call('/ai/api/job/' + job.id + '/think', { method: 'POST', body: {} }).then(function (made) {
+          goTo = made.id;
+          refresh();
+        }).catch(function (e) { harder.disabled = false; problem(e.message); });
+      } });
+      children.push(el('p', null, [harder]));
     }
     var follow = null, write = null;
     if (mine && job.state === 'done' && job.answer && !job.reports.length && !written) {

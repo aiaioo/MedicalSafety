@@ -55,8 +55,9 @@ tools, not there.
 """
 # How a report is to be written, whoever writes it.
 STYLE = """Write in good, fluent English with Oxford spelling (British, with -ize: organize, but analyse), concisely and \
-pleasantly: plain words, short sentences and paragraphs, nothing repeated, and a courteous, measured tone even about \
-serious failings. Quotations stay exactly as they are in the documents."""
+pleasantly, in a fluid style that a person can read easily: plain words, short whole sentences that lead naturally from \
+one to the next (not clipped notes or strings of abbreviations), short paragraphs, nothing repeated, and a courteous, \
+measured tone even about serious failings. Quotations stay exactly as they are in the documents."""
 # What goes with an evidence affidavit that relies on anything digital. Handed out by the affidavit_certificate tool
 # rather than put in every prompt.
 AFFIDAVIT_CERTIFICATE = """An evidence affidavit that relies on any digital document (photographs, screenshots, emails, \

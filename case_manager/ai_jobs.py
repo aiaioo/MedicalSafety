@@ -20,6 +20,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 import ai_full
+import ai_think
 import ai_memory
 import key_manager
 import ocr_job
@@ -245,15 +246,16 @@ def expected_end(row: dict, content: dict) -> datetime:
 def create(user_id: int, storage_owner: str, question: str, scope: dict, documents: list, reports: list,
            model: str, ocr: list, blackouts: dict, history: list = (), notes: list = (),
            target: dict | None = None, thread: str | None = None, full: dict | None = None, auto: bool = False,
-           earlier: list = (), report_names: list = ()) -> str:
+           earlier: list = (), report_names: list = (), think: dict | None = None) -> str:
     job_id = secrets.token_hex(16)
     storage.ai_job_create(job_id, user_id, storage_owner, {
         "question": question, "scope": scope, "ocr": ocr, "documents": documents, "reports": reports, "model": model,
         "blackouts": blackouts, "history": list(history)[-MAX_HISTORY:], "events": [], "notes": list(notes)[-MAX_NOTES:],
         "read": {}, "clarifications": [], "asking": None, "answer": None,
-        "attempts": 0, "cost": 0.0, "target": target, "may_write": not full and wants_report(question),
-        "report": None, "may_allege": wants_allegations(question),
-        "may_redact": not full and wants_redaction(question), "thread": thread, "auto": auto,
+        "attempts": 0, "cost": 0.0, "target": target, "may_write": not (full or think) and wants_report(question),
+        "report": None, "may_allege": not think and wants_allegations(question),
+        "may_redact": not (full or think) and wants_redaction(question), "thread": thread, "auto": auto,
+        **({"think": think} if think else {}),
         "earlier": list(earlier), "report_names": list(report_names), **(full or {})})
     record_run(job_id)
     _wake.set()
@@ -442,6 +444,8 @@ def _hang_up(conn: socket.socket) -> None:
 def _prompt(content: dict) -> str:
     if content.get("full"):
         return ai_full.prompt(content)
+    if content.get("think"):
+        return ai_think.prompt(content)
     parts = []
     if content.get("history"):
         parts.append("This is a follow-up. The earlier questions on the same material, your answers, and the quotes they "
@@ -601,15 +605,19 @@ def _begin(row: dict) -> dict | None:
             c["full"].update(opened=[], session_pages=0, ended=False, began=time.time(), context=0, session_context=0)
             c["full"].update(who=ai_full.agent(c["full"]), who_round=c["full"]["round"])
             c["model"] = ai_full.MODELS[c["full"]["phase"]]
+        if think := c.get("think"):
+            think["turned"] = False
+            c["model"] = ai_think.model(think)
     content = change(job_id, begin)
     full = content.get("full")
     if not storage.is_ai_user(row["user_id"]) or (full and not storage.is_agent_user(row["user_id"])):
         note_event(job_id, "Your account is no longer enabled for AI features.")
-    elif not full and content["attempts"] > MAX_ATTEMPTS:
+    elif not full and content["attempts"] > (ai_think.MAX_SESSIONS if content.get("think") else MAX_ATTEMPTS):
         note_event(job_id, "Given up: this job has been restarted too many times.")
     else:
         note_event(job_id, f"{ai_full.agent(full)}, session {content['attempts']}."
-                   if full else "Started." if content["attempts"] == 1 else "Carrying on.")
+                   if full else f"{ai_think.title(content['think'])} ({content['model'].title()})."
+                   if content.get("think") else "Started." if content["attempts"] == 1 else "Carrying on.")
         record_run(job_id)
         return content
     storage.ai_job_set_state(job_id, "failed", only_from=("running",))
@@ -620,7 +628,8 @@ def _begin(row: dict) -> dict | None:
 def _request(row: dict, content: dict, token: str, seen: dict) -> dict:
     """What the runner is sent. `seen`: {agent: (page records it has had, the size of its context)}, of those running."""
     full = content.get("full")
-    system = SYSTEM + (ai_full.system_for(full) if full else "") \
+    think = content.get("think")
+    system = SYSTEM + (ai_full.system_for(full) if full else "") + (ai_think.SYSTEM[think["step"]] if think else "") \
         + (SYSTEM_REPORT if content.get("may_write") else "") \
         + (SYSTEM_REDACT if content.get("may_redact") else "") \
         + (SYSTEM_ALLEGATIONS if content.get("may_allege")
@@ -725,6 +734,8 @@ def _finish(job_id: str, run: _Run) -> None:
     if content["answer"]:
         note_event(job_id, "Answered.")
         state, resume_at = "done", None
+    elif content.get("think"):
+        state, resume_at = _after_turn(job_id, run)
     elif content["asking"]:
         note_event(job_id, "Waiting for your reply.")
         state, resume_at = "waiting", None
@@ -744,6 +755,26 @@ def _finish(job_id: str, run: _Run) -> None:
     if state == "failed":
         _tidy_reports(job_id)
     record_run(job_id)
+
+
+def _after_turn(job_id: str, run: _Run) -> tuple:
+    """A turn of "think harder" ended without the answer: who is next."""
+    kept = {}
+
+    def move(c):
+        think = c["think"]
+        if think["turned"]:
+            ai_think.advance(think)
+        elif not run.resume_at:  # cut off by a usage limit, it is simply taken again
+            kept["gone"] = not ai_think.stalled(think)
+    change(job_id, move)
+    if run.resume_at:
+        note_event(job_id, "Paused: the Claude usage limit is used up, or nearly.")
+        return "paused", run.resume_at
+    if kept.get("gone") or run.fatal:
+        note_event(job_id, run.error or "Stopped: two turns in a row recorded nothing.")
+        return "failed", None
+    return "queued", None
 
 
 def _after_session(job_id: str, run: _Run) -> str:

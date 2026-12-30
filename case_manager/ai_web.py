@@ -10,6 +10,7 @@ from flask import Blueprint, Response, g, jsonify, render_template, request
 
 import ai_allegations
 import ai_full
+import ai_think
 import ai_jobs
 import ai_materials
 import ai_memory
@@ -373,12 +374,31 @@ def api_follow_up(job_id):
     return _follow(job_id, _question(request.get_json(silent=True) or {}))
 
 
+@bp.route("/api/job/<job_id>/think", methods=["POST"])
+def api_think(job_id):
+    """Starts "think harder" on an answer; on the result of one, carries it on for more rounds."""
+    if not storage.is_agent_user(g.user.id):
+        raise Refused("Agents aren't enabled for your account.", 403)
+    return _follow(job_id, None, think=True)
+
+
+@bp.route("/api/job/<job_id>/think-finish", methods=["POST"])
+def api_think_finish(job_id):
+    """Has the result written up after the turn now under way."""
+    content = storage.ai_job_content(_own_job(job_id))
+    if not content.get("think"):
+        raise Refused("Nothing to finish.", 409)
+    ai_jobs.change(job_id, lambda c: c["think"].update(finish=True))
+    ai_jobs.note_event(job_id, "You asked for the result: it is written up after this turn.")
+    return jsonify({"ok": True})
+
+
 @bp.route("/api/job/<job_id>/report", methods=["POST"])
 def api_report(job_id):
     return _follow(job_id, _question({"question": ai_jobs.REPORT_REQUEST}))
 
 
-def _follow(job_id: str, question: str):
+def _follow(job_id: str, question: str | None, think: bool = False):
     """Another question on the same material, by someone who may still see all of it. Claude is given the earlier
     exchange and its notes, so nothing may have been blacked out since they were made."""
     row = _own_job(job_id)
@@ -394,15 +414,23 @@ def _follow(job_id: str, question: str):
     # compared as they come back from the job's file
     if json.loads(json.dumps(blackouts)) != content.get("blackouts", {}):
         raise Refused("What is blacked out in these documents has changed. Ask it as a new question.", 409)
+    model = content.get("think", {}).get("model", content["model"])
+    if think:
+        asked = content.get("think", {}).get("question", content["question"])
+        before = content.get("think")
+        if before and before["case"]:
+            question, think = f"Think harder, continued: {asked}", ai_think.carry_on(before)
+        else:
+            question, think = f"Think harder: {asked}", ai_think.new(model, asked)
     history = content.get("history", []) + [ai_jobs.exchange(content)]
     earlier = _earlier_findings(content["scope"]["id"], documents, reports, blackouts,
                                 skip=[h["question"] for h in history if h.get("findings")])
     new_id = ai_jobs.create(g.user.id, row["storage_owner"], question, content["scope"], documents, reports,
-                            content["model"], [], blackouts,
+                            model, [], blackouts,
                             history, content["notes"], earlier=earlier, report_names=_report_names(reports),
                             target=_app.report_target(content["scope"]["id"]),
                             thread=content.get("thread") or (None if content.get("history") else row["id"]),
-                            auto=content.get("auto", False))
+                            auto=content.get("auto", False), think=think or None)
     return jsonify({"id": new_id}), 201
 
 
@@ -453,6 +481,12 @@ def _summary(row: dict, content: dict) -> dict:
             "cause": content["scope"].get("title"), "model": content["model"],
             "reports": [_linked(r) for r in (content.get("report"), *content.get("updated", {}).values()) if r],
             "wrote_report": bool(content.get("report")),
+            "offer_think": bool(content.get("offer_think")) and storage.is_agent_user(g.user.id),
+            "think": {"title": ai_think.title(content["think"]), "finishing": content["think"]["finish"],
+                      "can_finish": bool(content["think"]["case"]) and content["think"]["step"] != "write",
+                      "can_continue": bool(content["think"]["case"]) and storage.is_agent_user(g.user.id),
+                      "more_rounds": ai_think.MAX_ROUNDS}
+            if content.get("think") else None,
             "proposals": [{"title": p["title"], "state": p["state"], "changes": [
                 {"label": c["label"], "old": c.get("old_shown", c["old"]), "new": c.get("new_shown", c["new"])}
                 for c in p["changes"]]} for p in ([] if theirs else content.get("proposals", []))], "allegations_changed": bool(content.get("allegations_changed")),
