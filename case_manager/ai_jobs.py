@@ -251,7 +251,8 @@ def expected_end(row: dict, content: dict) -> datetime:
 def create(user_id: int, storage_owner: str, question: str, scope: dict, documents: list, reports: list,
            model: str, ocr: list, blackouts: dict, history: list = (), notes: list = (),
            target: dict | None = None, thread: str | None = None, full: dict | None = None, auto: bool = False,
-           earlier: list = (), report_names: list = (), think: dict | None = None) -> str:
+           earlier: list = (), report_names: list = (), think: dict | None = None, removed: list = (),
+           replacements: list = ()) -> str:
     job_id = secrets.token_hex(16)
     storage.ai_job_create(job_id, user_id, storage_owner, {
         "question": question, "scope": scope, "ocr": ocr, "documents": documents, "reports": reports, "model": model,
@@ -260,7 +261,8 @@ def create(user_id: int, storage_owner: str, question: str, scope: dict, documen
         "attempts": 0, "cost": 0.0, "target": target, "may_write": not (full or think) and wants_report(question),
         "report": None, "may_allege": not think and wants_allegations(question),
         "may_redact": not (full or think) and wants_redaction(question), "thread": thread, "auto": auto,
-        **({"think": think} if think else {}),
+        **({"think": think} if think else {}), **({"removed": list(removed)} if removed else {}),
+        **({"replacements": list(replacements)} if replacements else {}),
         "earlier": list(earlier), "report_names": list(report_names), **(full or {})})
     record_run(job_id)
     _wake.set()
@@ -275,6 +277,33 @@ def exchange(content: dict) -> dict:
     return {**found, "question": content["question"], "clarifications": content["clarifications"],
             "answer": content["answer"]["text"][:12_000],
             "quotes": [{k: c[k] for k in ("n", "doc_id", "page", "quote")} for c in content["answer"]["citations"]]}
+
+
+def without_deleted(value: list, deleted: list) -> list:
+    """Earlier exchanges or notes with each deleted document's id replaced by its title, so that nothing taken from it
+    can be mistaken for a page that can be cited."""
+    text = json.dumps(value, ensure_ascii=False)
+    for doc in deleted:
+        text = text.replace(doc["id"], json.dumps(f"deleted document: {doc['title']}", ensure_ascii=False)[1:-1])
+    return json.loads(text)
+
+
+def removed_note(content: dict) -> str:
+    """What Claude is told about documents deleted since the earlier answers, or ""."""
+    if not content.get("removed"):
+        return ""
+    note = ("\n\nThese documents have been deleted since the earlier answers: " + "; ".join(content["removed"]) + ". "
+            "Still use what the earlier answers and notes found in them, but never cite them or their pages. Cite only "
+            "documents that are still in the material. What no document there bears out, state in plain words without "
+            "a [n] marker, saying that it rests on a document no longer held.")
+    if content.get("replacements"):
+        note += ("\nThese are now in the material and may replace or stand in for them: "
+                 + "; ".join(f"{d['id']}: {d['title']}" for d in content["replacements"]) + ". Before writing, look in "
+                 "them for what the earlier answers took from the deleted ones (search_pages, then open the pages). "
+                 "Where one has it, cite its page, copying the words from that page, not from the old quote. Where one "
+                 "differs from the old finding, follow the document and say so. Some may be unrelated. In your answer, "
+                 "say which replaced which and what you could not find again.")
+    return note
 
 
 def answer_question(job_id: str, text: str) -> bool:
@@ -450,7 +479,8 @@ def _prompt(content: dict) -> str:
     if content.get("full"):
         return ai_full.prompt(content)
     if content.get("think"):
-        return ai_think.prompt(content, earlier_findings(content["earlier"]) if content.get("earlier") else "")
+        return ai_think.prompt(content, earlier_findings(content["earlier"]) if content.get("earlier") else "") \
+            + removed_note(content)
     parts = []
     if content.get("history"):
         parts.append("This is a follow-up. The earlier questions on the same material, your answers, and the quotes they "
@@ -472,7 +502,7 @@ def _prompt(content: dict) -> str:
     if content["notes"]:
         parts.append("Your notes from earlier sessions on this question (carry on from them):\n" + "\n".join(
             f"- [{n['doc_id']} pp. {n['pages']}] {n['note']}" for n in content["notes"]))
-    return "\n\n".join(parts)
+    return "\n\n".join(parts) + removed_note(content)
 
 
 def earlier_findings(findings: list) -> str:

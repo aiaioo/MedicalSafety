@@ -273,6 +273,13 @@ def list_documents(user_id: int) -> list[dict]:
     ]
 
 
+def added_since(document_ids, when: datetime) -> set[str]:
+    """Those of these documents that were added after `when`."""
+    with _cursor() as cur:
+        cur.execute("SELECT id FROM documents WHERE id = ANY(%s) AND created_at > %s", (list(document_ids), when))
+        return {r["id"] for r in cur.fetchall()}
+
+
 def page_counts(document_ids) -> dict[str, int]:
     """{id: number of pages} of those that have been counted."""
     with _cursor() as cur:

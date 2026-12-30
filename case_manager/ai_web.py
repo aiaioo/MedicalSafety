@@ -401,6 +401,26 @@ def api_report(job_id):
     return _follow(job_id, _question({"question": ai_jobs.REPORT_REQUEST}))
 
 
+MAX_REPLACEMENTS = 30
+
+
+def _replacements(row: dict, content: dict, deleted: list, documents: list) -> list:
+    """Documents that may stand in for deleted ones: the cause's (and the user's to open) that bear the title of one,
+    or were added since the thread's first question, and aren't in the material already. Same titles come first."""
+    if not deleted:
+        return []
+    first = storage.ai_job_row(content.get("thread") or row["id"]) or row
+    have = {d["id"] for d in documents}
+    others = [d for d in _material("source", storage.list_documents(g.user.id), content["scope"]["id"])
+              if d["id"] not in have]
+    newer = storage.added_since([d["id"] for d in others], first["created_at"])
+    titles = {d["title"].strip().casefold() for d in deleted}
+    same = [d for d in others if (d["title"] or "").strip().casefold() in titles]
+    found = same + [d for d in others if d["id"] in newer and d not in same]
+    return [{"id": d["id"], "title": d["title"] or d["id"], "pages": _app.page_count(d["id"])}
+            for d in found[:MAX_REPLACEMENTS]]
+
+
 def _follow(job_id: str, question: str | None, think: bool = False):
     """Another question on the same material, by someone who may still see all of it. Claude is given the earlier
     exchange and its notes, so nothing may have been blacked out since they were made."""
@@ -409,14 +429,22 @@ def _follow(job_id: str, question: str | None, think: bool = False):
     if row["state"] != "done" or not content["answer"]:
         raise Refused("Only an answered question can be followed up.", 409)
     _cause(content["scope"]["id"])  # a page left open may be of a workspace the user has since left
-    documents, reports = content["documents"], content["reports"]
+    # What has been deleted since drops out of the material: the earlier findings are carried over in words, and no page
+    # of it can be cited. What still exists must be open to the user as before.
+    deleted = [d for d in content["documents"] if not storage.document_exists(d["id"])]
+    gone = {d["id"] for d in deleted}
+    documents = [d for d in content["documents"] if d["id"] not in gone]
+    reports = [r for r in content["reports"] if storage.report_exists(r["id"])]
     if not storage.can_open_all(g.user.id, "source", [d["id"] for d in documents]) \
             or not storage.can_open_all(g.user.id, "report", [r["id"] for r in reports]):
         raise Refused("You can no longer open everything this question used. Ask it as a new question.", 409)
     blackouts = _blackouts(documents)
     # compared as they come back from the job's file
-    if json.loads(json.dumps(blackouts)) != content.get("blackouts", {}):
+    if json.loads(json.dumps(blackouts)) != {k: v for k, v in content.get("blackouts", {}).items() if k not in gone}:
         raise Refused("What is blacked out in these documents has changed. Ask it as a new question.", 409)
+    replacements = _replacements(row, content, deleted, documents)
+    documents = documents + replacements
+    blackouts = _blackouts(documents)
     # an analysis's own model is only that of its last session
     model = "sonnet" if content.get("full") else content.get("think", {}).get("model", content["model"])
     if think:
@@ -430,7 +458,9 @@ def _follow(job_id: str, question: str | None, think: bool = False):
                     if storage.report_exists(i) and storage.can_open_all(g.user.id, "report", [i])]
             reports = [r for r in reports if r["id"] not in made] + [{"id": i, "sections": None} for i in made]
             question, think = f"Think harder: {asked}", ai_think.new(model, asked, ai_think.kind_for(content), made)
-    history = content.get("history", []) + [ai_jobs.exchange(content)]
+    history = ai_jobs.without_deleted(content.get("history", []) + [ai_jobs.exchange(content)], deleted)
+    notes = ai_jobs.without_deleted(content["notes"], deleted)
+    removed = list(dict.fromkeys(content.get("removed", []) + [d["title"] for d in deleted]))
     earlier = _earlier_findings(content["scope"]["id"], documents, reports, blackouts,
                                 skip=[h["question"] for h in history if h.get("findings")])
     with ai_jobs.slot:
@@ -438,10 +468,15 @@ def _follow(job_id: str, question: str | None, think: bool = False):
             _one_at_a_time()
         new_id = ai_jobs.create(g.user.id, row["storage_owner"], question, content["scope"], documents, reports,
                                 model, [], blackouts,
-                                history, content["notes"], earlier=earlier, report_names=_report_names(reports),
+                                history, notes, earlier=earlier, report_names=_report_names(reports), removed=removed,
+                                replacements=[{"id": d["id"], "title": d["title"]} for d in replacements],
                                 target=_app.report_target(content["scope"]["id"]),
                                 thread=content.get("thread") or (None if content.get("history") else row["id"]),
                                 auto=content.get("auto", False), think=think or None)
+    if deleted:
+        ai_jobs.note_event(new_id, f"Deleted since the earlier answer, so not cited: {', '.join(d['title'] for d in deleted)}"[:600])
+    if replacements:
+        ai_jobs.note_event(new_id, f"Looking for replacements among: {', '.join(d['title'] for d in replacements)}"[:600])
     return jsonify({"id": new_id}), 201
 
 
