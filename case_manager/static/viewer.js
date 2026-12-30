@@ -1215,7 +1215,10 @@
       }
       if (!controller.drawing) return;
       if (mode === "rect" || mode === "snippet" || mode === "text" || mode === "blackout") finishRect();
-      else if (mode === "freehand") finishFreehand();
+      else if (mode === "freehand") {
+        finishFreehand(); // takes the stroke off the controller before it first waits
+        if (snippetsStale) showSnippets();
+      }
     });
     canvas.addEventListener("dblclick", (e) => {
       if (!canEdit || mode !== null) return;
@@ -1235,6 +1238,7 @@
       controller.currentStroke = null;
       controller.drawing = false;
       redraw();
+      if (snippetsStale) showSnippets();
     });
 
     canvas.addEventListener("contextmenu", (e) => {
@@ -2674,8 +2678,19 @@
       const sidebarRect = snippetListEl.parentElement.getBoundingClientRect();
       const groupRect = matched.getBoundingClientRect();
       const inView = groupRect.top >= sidebarRect.top && groupRect.bottom <= sidebarRect.bottom;
-      if (!inView) matched.scrollIntoView({ block: "start", behavior: "smooth" });
+      // the sidebar alone: scrollIntoView would move whatever else around it can scroll, the document included
+      if (!inView) snippetListEl.parentElement.scrollBy({ top: groupRect.top - sidebarRect.top, behavior: "smooth" });
     }
+  }
+
+  // Not while a freehand stroke is being drawn: redrawing the list then can shift the page under the pen. A save of
+  // the stroke before often finishes during the next one; its snippets are shown when that one ends.
+  let snippetsStale = false;
+  function showSnippets() {
+    snippetsStale = [...mounted.values()].some((c) => c.currentStroke);
+    if (snippetsStale) return;
+    renderSnippetSidebar();
+    updateAnnotatedPagesBtn();
   }
 
   async function loadAllSnippets() {
@@ -2685,8 +2700,7 @@
       // Cache-buster: a snippet's PNG is rewritten in place when its page's annotations change.
       const bust = Date.now();
       for (const s of allSnippets) s.url += (s.url.includes("?") ? "&" : "?") + "v=" + bust;
-      renderSnippetSidebar();
-      updateAnnotatedPagesBtn();
+      showSnippets();
     } catch (e) {
       console.error(e);
       setStatus("Failed to load snippets: " + e.message, true);

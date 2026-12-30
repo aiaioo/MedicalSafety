@@ -1447,3 +1447,12 @@ input[type="checkbox"].switch:focus-visible { outline: 2px solid #2266dd; outlin
 .annexed-controls .insert-annexed:not(:disabled) {
   background: #eafaf0; color: #146c37; font-weight: 600; padding: 2px 8px; border-radius: 4px;
 }
+
+/* The annotator's messages float over the corner: in the toolbar, one coming or going could wrap it onto another line
+   and move the page, even in the middle of a stroke. */
+#app[data-doc] #statusMsg {
+  position: fixed; left: 12px; bottom: 12px; z-index: 40; max-width: min(420px, calc(100vw - 24px)); padding: 6px 12px;
+  background: white; border: 1px solid #cfd4e0; border-radius: 6px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+  pointer-events: none;
+}
+#app[data-doc] #statusMsg:empty { display: none; }
