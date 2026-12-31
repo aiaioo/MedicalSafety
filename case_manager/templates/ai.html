@@ -20,12 +20,12 @@
   .ai select:focus-visible, .ai textarea:focus-visible, .ai button:focus-visible { outline: 2px solid #2266dd; outline-offset: 1px; }
   .ai .ai-ok { animation: ai-ok 1.5s ease-out; }
   @keyframes ai-ok { 0%, 60% { outline: 3px solid #1d9a4a; outline-offset: 1px; } 100% { outline: 3px solid transparent; outline-offset: 1px; } }
-  .ai-templates { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
-  .ai-cause { display: flex; align-items: baseline; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+  .ai-templates { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  .ai-cause { margin-left: auto; min-width: 0; text-align: right; font-size: 13px; overflow-wrap: anywhere; }
   .ai-pick { border-top: 1px solid #eef0f4; margin-top: 14px; padding-top: 10px; }
   .ai-pick > summary { cursor: pointer; }
   .ai-pick > summary h2 { display: inline; margin: 0 8px 0 4px; }
-  .ai-pick > .ai-cause { margin: 12px 0; }
+  .ai-pick > .ai-columns { margin-top: 12px; }
   .ai-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
   @media (max-width: 640px) { .ai-columns { grid-template-columns: 1fr; } }
   .ai-list { border: 1px solid #e6e8ee; border-radius: 10px; overflow: hidden; }
@@ -135,20 +135,21 @@
   <section class="ai-card">
     <div class="ai-head">
       <h2><label for="question">Your question</label></h2>
-      <div class="ai-templates" role="group" aria-label="Prompt templates">
-        <span class="ai-muted">Templates:</span>
-        <button type="button" class="btn" data-template="complainant" title="Questions the complainant should be ready for">Cross-examination of complainant</button>
-        <button type="button" class="btn" data-template="respondents" title="Questions the respondents should be ready for">Cross-examination of respondents</button>
-        <button type="button" class="btn" data-template="gaps" title="What is pleaded but not proved, and what is missing">Evidence gaps</button>
-        <button type="button" class="btn" data-template="information" title="What is still unknown, and how to get the other side to reveal it">Information gaps</button>
-        <button type="button" class="btn" data-template="disproven" title="Allegations answered by the evidence or by what protocols allow">Disproven allegations</button>
-        <button type="button" class="btn" data-template="advisor" title="A short list of the findings for an expert doctor to confirm, as a report">Questions for medical advisor</button>
-        <button type="button" class="btn" data-template="affidavit" title="A draft evidence affidavit of the findings, with a verifying affidavit, as a report">Evidence Affidavit</button>
-        <button type="button" class="btn" data-template="causation" title="A Bayesian estimate of whether the failures more likely than not caused the harm, as a report">Causation probability</button>
-        <button type="button" class="btn" data-template="blackout" title="Then press Ask Claude. Claude sees the pages as they are in order to black them out.">Black out personal information</button>
-        <button type="button" class="btn" data-template="negligence" data-agent title="Then press Full agentic analysis" hidden>Negligence analysis</button>
-        <button type="button" class="btn" data-template="defence" data-agent title="Then press Full agentic analysis" hidden>Negligence defence</button>
-      </div>
+      <span class="ai-cause"><span class="ai-muted">Cause</span> <strong id="causeTitle"></strong></span>
+    </div>
+    <div class="ai-templates" role="group" aria-label="Prompt templates">
+      <span class="ai-muted">Templates:</span>
+      <button type="button" class="btn" data-template="complainant" title="Questions the complainant should be ready for">Cross-examination of complainant</button>
+      <button type="button" class="btn" data-template="respondents" title="Questions the respondents should be ready for">Cross-examination of respondents</button>
+      <button type="button" class="btn" data-template="gaps" title="What is pleaded but not proved, and what is missing">Evidence gaps</button>
+      <button type="button" class="btn" data-template="information" title="What is still unknown, and how to get the other side to reveal it">Information gaps</button>
+      <button type="button" class="btn" data-template="disproven" title="Allegations answered by the evidence or by what protocols allow">Disproven allegations</button>
+      <button type="button" class="btn" data-template="advisor" title="A short list of the findings for an expert doctor to confirm, as a report">Questions for medical advisor</button>
+      <button type="button" class="btn" data-template="affidavit" title="A draft evidence affidavit of the findings, with a verifying affidavit, as a report">Evidence Affidavit</button>
+      <button type="button" class="btn" data-template="causation" title="A Bayesian estimate of whether the failures more likely than not caused the harm, as a report">Causation probability</button>
+      <button type="button" class="btn" data-template="blackout" title="Then press Ask Claude. Claude sees the pages as they are in order to black them out.">Black out personal information</button>
+      <button type="button" class="btn" data-template="negligence" data-agent title="Then press Full agentic analysis" hidden>Negligence analysis</button>
+      <button type="button" class="btn" data-template="defence" data-agent title="Then press Full agentic analysis" hidden>Negligence defence</button>
     </div>
     <textarea id="question" maxlength="8000" placeholder="For example: was there a delay in treatment, and what do the records show?"></textarea>
     <p class="ai-error" id="askProblem" role="alert" hidden></p>
@@ -163,13 +164,9 @@
     </div>
     <p class="ai-running" id="running" role="status" hidden></p>
     <div class="ai-usage" id="usage" hidden></div>
-    <p class="ai-muted ai-privacy">
-      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>
-      <span>The pages Claude reads are sent to Anthropic, and its search words to PubMed and web search.{% if voice_enabled %} If you use the microphone, what you say, and what is read to you, is sent to Google Gemini.{% endif %} Blacked-out information will not be visible to the AI vendor.</span>
-    </p>
     <details class="ai-pick" open>
       <summary><h2>Information to use</h2> <span class="ai-muted" id="chosen" aria-live="polite"></span></summary>
-      <div class="ai-cause"><span class="ai-muted">Cause</span> <strong id="causeTitle"></strong><input type="hidden" id="cause"></div>
+      <input type="hidden" id="cause">
       <div class="ai-columns">
         <div class="ai-list"><div class="ai-list-head"><h3>Documents</h3><label><input type="checkbox" id="documentsAll" aria-label="Select all documents"> Select all</label></div>
           <input type="search" class="ai-search" id="documentsSearch" placeholder="Search documents by name" aria-label="Search documents by name" autocomplete="off">
@@ -178,8 +175,11 @@
           <input type="search" class="ai-search" id="reportsSearch" placeholder="Search reports by name" aria-label="Search reports by name" autocomplete="off">
           <div class="ai-items" id="reports"></div></div>
       </div>
-      <details class="ai-part" id="memory" hidden><summary id="memoryTitle"></summary><div id="memoryList"></div></details>
     </details>
+    <p class="ai-muted ai-privacy">
+      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>
+      <span>The pages Claude reads are sent to Anthropic, and its search words to PubMed and web search.{% if voice_enabled %} If you use the microphone, what you say, and what is read to you, is sent to Google Gemini.{% endif %} Blacked-out information will not be visible to the AI vendor.</span>
+    </p>
   </section>
 
   {% if voice_enabled %}
@@ -238,6 +238,8 @@
   </dialog>
 
   <div id="jobs"></div>
+
+  <details class="ai-card ai-part" id="memory" hidden><summary id="memoryTitle"></summary><div id="memoryList"></div></details>
 </main>
 <script src="{{ url_for('static', filename='download-progress.js') }}"></script>
 <script src="{{ url_for('static', filename='ai.js') }}"></script>
