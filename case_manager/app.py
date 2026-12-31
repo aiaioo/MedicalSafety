@@ -3925,13 +3925,14 @@ def can_invite_for_owner(kind, object_id):
 def invite_workspace():
     """What the Collaborations page needs while the user works in a collaborator's account, else None:
     {"owner_id", "owner", "items", "collaborators"}. The last two are None unless the user is an admin: the owner's
-    objects they can edit, and the owner's other collaborators with what each can reach among those."""
+    objects they can share (see shareable_items_of), and the owner's other collaborators with what each can reach
+    among those."""
     owner_id = viewing_owner_id()
     if owner_id is None:
         return None
     items = collaborators = None
     if g.user.is_admin:
-        items = editable_items_of(owner_id)
+        items = shareable_items_of(owner_id)
         editable = {(i["kind"], i["id"]) for i in items}
         collaborators = [
             {"id": c["other_id"], "email": c["email"],
@@ -3944,16 +3945,26 @@ def invite_workspace():
             "collaborators": collaborators}
 
 
-def editable_items_of(owner_id):
-    """The owner's objects the user can edit: [{"kind", "id", "title", "roles"}]."""
-    return [{"kind": kind, "id": o["id"], "title": o["title"], "roles": storage.share_roles(kind)}
+def admin_grantable_roles(kind, role):
+    """The roles an admin holding `role` on another owner's object may give others on it -- never more than their
+    own: all of them with edit access; view, or view and create, on a cause they can only view and create in."""
+    if role == "editor":
+        return storage.share_roles(kind)
+    if role == "creator" and kind == "cause":
+        return ("viewer", "creator")
+    return ()
+
+
+def shareable_items_of(owner_id):
+    """The owner's objects the user, as an admin, can share: [{"kind", "id", "title", "roles"}]."""
+    return [{"kind": kind, "id": o["id"], "title": o["title"], "roles": admin_grantable_roles(kind, o["role"])}
             for kind, objects in storage.list_shared_objects(owner_id, g.user.id).items()
-            for o in objects if o["role"] == "editor"]
+            for o in objects if admin_grantable_roles(kind, o["role"])]
 
 
 @app.route("/api/workspace/<int:owner_id>/collaborator/<int:user_id>/access", methods=["PUT"])
 def api_workspace_access(owner_id, user_id):
-    """An admin changes what one of the owner's collaborators can do with the owner's objects the admin can edit:
+    """An admin changes what one of the owner's collaborators can do with the owner's objects the admin can share:
     {"cause": {"<id>": "viewer" | "creator" | "editor" | "" (none)}, ...}, naming only what changes. It applies at
     once; the owner is emailed."""
     if not g.user.is_admin or not any(a["id"] == owner_id for a in collaborator_accounts()):
@@ -3962,21 +3973,27 @@ def api_workspace_access(owner_id, user_id):
     if user_id == g.user.id or collaboration is None or collaboration["status"] != "confirmed":
         raise DocumentError("No such collaborator", 404)
     body = request.get_json(silent=True) or {}
-    titles = {(i["kind"], i["id"]): i["title"] for i in editable_items_of(owner_id)}
+    items = {(i["kind"], i["id"]): i for i in shareable_items_of(owner_id)}
+    held = {(kind, o["id"]): o["direct"] for kind, objects in storage.list_shared_objects(owner_id, user_id).items()
+            for o in objects}
     changes = {}
     for kind, wanted in body.items():
         if kind not in storage.SHARE_KINDS or not isinstance(wanted, dict):
             raise DocumentError("Invalid access list", 400)
         for object_id, role in wanted.items():
-            if (kind, object_id) not in titles:
-                raise DocumentError("You can only change access to items you can edit", 403)
+            item = items.get((kind, object_id))
+            if item is None:
+                raise DocumentError("You can only change access to items you can share", 403)
             if role != "" and role not in storage.share_roles(kind):
                 raise DocumentError("Invalid role for this kind of object", 400)
+            current = held.get((kind, object_id))
+            if any(r and r not in item["roles"] for r in (role, current)):  # nor take away more than they could give
+                raise DocumentError("You can't give or change more access than you have yourself", 403)
         changes[kind] = wanted
     done = storage.change_access(owner_id, user_id, changes)
     if done:
         names = {"": "no access", "viewer": "view", "creator": "view and create", "editor": "edit"}
-        listed = "; ".join(f"the {ACCESS_LABELS[kind]} \u201c{titles[kind, object_id]}\u201d: {names[old]} \u2192 {names[new]}"
+        listed = "; ".join(f"the {ACCESS_LABELS[kind]} \u201c{items[kind, object_id]['title']}\u201d: {names[old]} \u2192 {names[new]}"
                            for kind, object_id, old, new in done)
         _, site_name, _ = mailer.site_for_host(request.host)
         mail_about_invitation(
@@ -4001,17 +4018,24 @@ def mail_about_invitation(to_email, subject, message, button, footer, path=None,
 @app.route("/api/admin-invitations/<kind>/<object_id>", methods=["GET", "POST"])
 def api_admin_invitations(kind, object_id):
     kind = key_kind(kind)
-    require_key_manager(kind, object_id)  # edit access
-    if not can_invite_for_owner(kind, object_id):
-        raise DocumentError("Only an admin with edit access can invite people on the owner's behalf", 403)
+    # A cause the admin can only view and create in can be shared that far; anything else takes edit access.
+    roles = ()
+    if g.user.is_admin and kind == "cause" and storage.get_role(g.user.id, kind, object_id) == "creator":
+        roles = admin_grantable_roles(kind, "creator")
+    else:
+        require_key_manager(kind, object_id)  # edit access
+        if can_invite_for_owner(kind, object_id):
+            roles = storage.share_roles(kind)
+    if not roles:
+        raise DocumentError("Only an admin with access to share this can invite people on the owner's behalf", 403)
     if request.method == "GET":
         return jsonify({"invitations": storage.list_invitations_made(g.user.id, kind, object_id),
-                        "roles": storage.share_roles(kind)})
+                        "roles": roles})
 
     body = request.get_json(silent=True) or {}
     email = auth.normalize_email(body.get("email"))
     role = body.get("role")
-    if role not in storage.share_roles(kind):
+    if role not in roles:
         raise DocumentError("Invalid role for this kind of object", 400)
     if not auth.EMAIL_RE.match(email) or len(email) > auth.EMAIL_MAX_CHARS:
         raise DocumentError("Please enter a valid email address.", 400)

@@ -45,7 +45,7 @@
       behalf ? "Invite someone on " + workspace.owner + "\u2019s behalf" : "Invite someone to collaborate";
     note.textContent = !workspace ? "" : behalf
       ? (workspace.items.length ? workspace.owner + " has to approve before anything is shared. To invite to your own account, switch the workspace back to yours first."
-                                : "There is nothing of " + workspace.owner + "\u2019s that you can edit, so there is nothing to invite to. Switch to your own workspace to invite someone to yours.")
+                                : "There is nothing of " + workspace.owner + "\u2019s that you can share, so there is nothing to invite to. Switch to your own workspace to invite someone to yours.")
       : "This invites them to collaborate with you, not with " + workspace.owner + ".";
     note.style.display = note.textContent ? "" : "none";
     document.getElementById("behalfFields").style.display = behalf ? "" : "none";
@@ -168,13 +168,12 @@
       selects[kind] = [];
       objs.forEach(function (o) {
         // "View and create" only applies to a cause: it's what things are created under.
-        const sel = el("select", {}, [
-          el("option", {value: "", textContent: "No access"}),
-          el("option", {value: "viewer", textContent: "Can view"}),
-          kind === "cause" ? el("option", {value: "creator", textContent: "Can view and create"}) : null,
-          el("option", {value: "editor", textContent: "Can edit"}),
-        ].filter(Boolean));
         const cur = byKind[kind][o.id];
+        // An owner's item lists the roles an admin may give; access above those can't be changed by them.
+        const roles = o.roles || (kind === "cause" ? ["viewer", "creator", "editor"] : ["viewer", "editor"]);
+        const locked = !!(cur && cur.direct && roles.indexOf(cur.direct) < 0);
+        const sel = el("select", {disabled: locked}, [el("option", {value: "", textContent: "No access"})].concat(
+          (locked ? [cur.direct] : roles).map(function (r) { return el("option", {value: r, textContent: ROLE_CHOICES[r]}); })));
         sel.value = (cur && cur.direct) || "";
         selects[kind].push({id: o.id, select: sel, was: sel.value});
         const row = el("div", {className: "collab-edit-row"}, [el("span", {className: "title", textContent: o.title, title: o.title}), sel]);
@@ -272,7 +271,7 @@
     workspace.items.forEach(function (o) { (byKind[o.kind] = byKind[o.kind] || []).push(o); });
     const body = el("div");
     const actions = el("div", {className: "collab-actions"});
-    const show = function () { body.replaceChildren(accessList("Can reach, of what you can edit", person.shared)); };
+    const show = function () { body.replaceChildren(accessList("Can reach, of what you can share", person.shared)); };
     show();
     const edit = el("button", {className: "btn", type: "button", textContent: "Edit access"});
     edit.addEventListener("click", function () {
