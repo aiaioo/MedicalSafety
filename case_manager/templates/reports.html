@@ -70,7 +70,7 @@
         <button type="button" id="copyDocBtn" {{ 'disabled' if not report_id or not can_create }}>Make a copy</button>
         <hr>
         <button type="button" id="uploadSourceMenuBtn"{{ ' hidden' if owner_view and not can_create }}>Upload document&hellip;</button>
-        <input type="file" id="uploadSourceInput" accept=".pdf" hidden>
+        <input type="file" id="uploadSourceInput" accept=".pdf,.docx,.xlsx,.xlsm,.xls" hidden>
         <hr>
         <button type="button" id="pageSetupBtn" {{ 'disabled' if not report_id }}>Page setup&hellip;</button>
         <button type="button" id="caseSetupBtn" style="display:none">Templates&hellip;</button>

@@ -15,10 +15,10 @@
   }
 
   // Uploads files one after another, counting them off beside the buttons, into the section named (null: General),
-  // then reloads the page to show them. Files that are not PDFs, or fail, are listed at the end.
+  // then reloads the page to show them. Files of other kinds, or that fail, are listed at the end.
   async function uploadFiles(files, sectionId) {
-    const pdfs = files.filter((f) => /\.pdf$/i.test(f.name));
-    const problems = files.filter((f) => !pdfs.includes(f)).map((f) => `${f.name}: skipped, as it is not a PDF`);
+    const pdfs = files.filter((f) => /\.(pdf|docx|xlsx|xlsm|xls)$/i.test(f.name));
+    const problems = files.filter((f) => !pdfs.includes(f)).map((f) => `${f.name}: skipped, as it is not a PDF, Word (.docx) or Excel file`);
     // Neither way of adding documents is open meanwhile: the reload at the end would cut it off.
     const buttons = [uploadSubmit, document.getElementById("imagesOpen")];
     let uploaded = 0;

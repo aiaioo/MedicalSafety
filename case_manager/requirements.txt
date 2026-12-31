@@ -5,6 +5,9 @@ pypdfium2>=5.0
 # Reads a big PDF lazily and writes it out as a stream (the annotated-PDF download); see app.py _stream_pikepdf.
 pikepdf>=9.0
 python-docx>=1.1
+# Excel uploads, converted to PDF (office_convert.py): .xlsx/.xlsm and .xls.
+openpyxl>=3.1
+xlrd>=2.0
 
 # Image captcha on the sign-up form (see auth.py). Pulls in Pillow.
 captcha>=0.7

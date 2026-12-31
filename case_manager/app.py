@@ -40,6 +40,7 @@ import os_support_notice
 import restart_notice
 import mailer
 import memlog
+import office_convert
 import memtrim
 import ai_memory
 import ai_allegations
@@ -293,7 +294,8 @@ hearing_alerts.start(lambda: case_tracker_viewer)  # emails when a hearing's rec
 restart_notice.start()  # emails the administrators when server updates are waiting for a restart (a no-op without POSTMARK_TOKEN)
 os_support_notice.start()  # emails the administrators well before the server's Linux release stops being supported
 
-UPLOAD_EXTENSIONS = {".pdf": "pdf"}
+# Word and Excel files are converted to PDF as they come in (see office_convert.py).
+UPLOAD_EXTENSIONS = {".pdf": "pdf", **{ext: "pdf" for ext in office_convert.EXTENSIONS}}
 
 
 class DocumentError(Exception):
@@ -4325,6 +4327,22 @@ def _check_pdf_stream(f):
         raise DocumentError("PDF has no pages", 400)
 
 
+_office_lock = threading.Lock()  # one conversion at a time: each can take a few hundred MB
+
+
+def _office_to_pdf(chunks, ext):
+    """The PDF for an uploaded Word or Excel file, as an iterator of pieces; the file is piped to the converter as it
+    arrives (see office_convert.convert)."""
+    if not _office_lock.acquire(blocking=False):
+        raise DocumentError("Another Word or Excel file is being converted. Try again in a minute.", 503)
+    try:
+        yield from office_convert.convert(chunks, ext)
+    except office_convert.ConversionError as exc:
+        raise DocumentError(str(exc), 400) from exc
+    finally:
+        _office_lock.release()
+
+
 @app.route("/api/documents/upload", methods=["POST"])
 def api_upload_document():
     # Deliberately not request.files: that would hold the whole upload in memory. The body is read
@@ -4336,10 +4354,17 @@ def api_upload_document():
     ext = Path(filename).suffix.lower()
     norm_type = UPLOAD_EXTENSIONS.get(ext)
     if norm_type is None:
-        raise DocumentError(f"Unsupported file type {ext!r}. Upload a .pdf file.", 400)
+        if ext == ".doc":
+            raise DocumentError("Old-style .doc files can't be converted. Save it as .docx or PDF and upload that.", 400)
+        raise DocumentError(f"Unsupported file type {ext!r}. Upload a PDF, Word (.docx) or Excel (.xlsx, .xls) file.", 400)
 
     title = Path(filename).stem.strip()[:200]
     doc_id = new_object_id()
+    converted = ext in office_convert.EXTENSIONS
+    if converted:
+        # Stored as the PDF made from it; the Word or Excel file itself is not kept.
+        chunks = _office_to_pdf(chunks, ext)
+        ext = ".pdf"
 
     link = default_cause_link()
     owner_id, editor_id = g.user.id, None
@@ -4350,6 +4375,9 @@ def api_upload_document():
         doc_id, ext.lstrip("."), chunks, owner_id=owner_id, link=link, validate=_check_pdf_stream, editor_id=editor_id,
         title=title,
     )
+    if converted:
+        storage.set_document_description(
+            doc_id, f"Converted from {Path(filename).name}. Layout can differ from the original."[:500])
 
     return jsonify({"id": doc_id, "type": norm_type, "filename": f"{doc_id}{ext}"})
 
