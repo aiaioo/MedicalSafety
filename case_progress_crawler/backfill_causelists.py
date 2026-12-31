@@ -20,7 +20,7 @@ import time
 from datetime import date, timedelta
 
 import progress_storage as storage
-from courts import ejagriti, log, make_session
+from courts import ejagriti, log
 from courts.consumer import EJagritiConsumer
 
 STATE_ID = "consumer-backfill"
@@ -38,7 +38,7 @@ def fetch(session_box, commission_id, day):
             log(f"  retry {attempt + 1}/{RETRIES} in {wait}s: {commission_id} {day}: {e}")
             time.sleep(wait)
             session_box[0].close()
-            session_box[0] = make_session(ejagriti.USER_AGENT)
+            session_box[0] = ejagriti.new_session()
     raise RuntimeError(f"gave up on {commission_id} {day}")
 
 
@@ -92,7 +92,7 @@ def main():
     state = storage.load_state(STATE_ID)
     seen = state["seen"]
     ranges = load_ranges(seen, commissions)
-    session_box = [make_session(ejagriti.USER_AGENT)]
+    session_box = [ejagriti.new_session()]
     failures = saved = 0
     log(f"{len(commissions)} commissions, back to {args.start}, forward to {args.end}")
     for c in commissions:

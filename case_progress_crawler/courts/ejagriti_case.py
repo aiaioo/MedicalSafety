@@ -28,8 +28,8 @@ from functools import lru_cache
 
 import progress_storage as storage
 
-from . import log, make_session
-from .ejagriti import API_BASE, REQUEST_DELAY, TIMEOUT, USER_AGENT
+from . import log
+from .ejagriti import API_BASE, REQUEST_DELAY, TIMEOUT, new_session
 from .medical import CLASSIFIER_VERSION, classify
 
 ORDER_KINDS = {1: "daily_order", 2: "judgement"}  # orderTypeId -> file name part
@@ -230,7 +230,7 @@ class StoragePersister(CaseDetailsPersister):
 class ConsumerCaseDownloader:
     def __init__(self, persister, session=None):
         self.persister = persister
-        self.session = session or make_session(USER_AGENT)
+        self.session = session or new_session()
 
     def _request(self, method, path, **kwargs):
         return self.session.request(method, f"{API_BASE}{path}", timeout=TIMEOUT, **kwargs)

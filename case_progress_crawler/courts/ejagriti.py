@@ -18,6 +18,8 @@ from . import log, make_session
 
 API_URL = "https://e-jagriti.gov.in/services/master/master/v2/getCommissionDetailsByStateId"
 USER_AGENT = "Mozilla/5.0 (compatible; case-progress-crawler)"
+# The portal answers 403 to a request for its data that has no Referer (since 30 December 2026).
+REFERER = "https://e-jagriti.gov.in/"
 TIMEOUT = 60
 # Seconds each job waits between requests. The portal was tried at 1 to 5 requests a second (cause lists, December 2026)
 # with no errors or slowing; at 0.25 the daily crawl and a backfill running side by side stay under 5 together.
@@ -39,9 +41,16 @@ def states():
     return json.loads(STATES_FILE.read_text(encoding="utf-8"))["states"]
 
 
+def new_session():
+    """A requests session for the portal's services."""
+    session = make_session(USER_AGENT)
+    session.headers["Referer"] = REFERER
+    return session
+
+
 def fetch_commissions(state_id):
     """All commissions of a state, as the portal returns them."""
-    session = make_session(USER_AGENT)
+    session = new_session()
     try:
         resp = session.get(API_URL, params={"stateId": state_id}, timeout=TIMEOUT)
         resp.raise_for_status()

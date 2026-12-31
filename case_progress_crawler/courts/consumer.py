@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta
 
 import progress_storage as storage
 
-from . import Court, log, make_session
+from . import Court, log
 from . import ejagriti
 from .ejagriti_case import ConsumerCaseDownloader, StoragePersister, tracked_cases
 from .medical import FILTER_VERSION, keep_medical
@@ -87,7 +87,7 @@ class EJagritiConsumer(Court):
         return True
 
     def download(self, dry_run=False, back_days=None):
-        session = make_session(ejagriti.USER_AGENT)
+        session = ejagriti.new_session()
         failures = saved = 0
         try:
             commissions = self.commissions()
