@@ -16,7 +16,7 @@ import { Link } from "@tiptap/extension-link";
 import { setupLinkAndImage } from "./linkImage.js";
 import { Fragment, Slice } from "@tiptap/pm/model";
 import { dropPoint } from "@tiptap/pm/transform";
-import { ResizableImage, SnippetRef, SnippetRefGroups, setSelectedImageAlign, isImageSelected, setSnippetRefs, snippetSource, refKey } from "./resizableImage.js";
+import { ResizableImage, SnippetRef, SnippetRefGroups, setSelectedImageAlign, isImageSelected, setSnippetRefs, snippetSource, refKey, reportAnchor, rememberReportPage } from "./resizableImage.js";
 import {
   OrderedList,
   ListItem,
@@ -1016,22 +1016,38 @@ import { TableTools, setupTableToolbar, handleTableTab } from "./tableTools.js";
     });
   }
 
-  // Returning from a cited page (?rpage=N): scroll back to that report page. Images
-  // loading re-flow the pagination, so retry for a moment unless the user scrolls.
+  // Returning from a cited page, by the Back button (the place is in this history entry) or the document's
+  // "<< Last report" link (?rpage=N&roff=Y): scroll back to where the reader was. Images loading re-flow
+  // the pagination, so retry for a moment unless the user scrolls.
   function restoreReportPage() {
-    const n = parseInt(new URLSearchParams(location.search).get("rpage"), 10);
-    if (!n || n < 2) return;
+    const params = new URLSearchParams(location.search);
+    const pos = history.state?.reportPos ||
+      { page: parseInt(params.get("rpage"), 10), y: parseInt(params.get("roff"), 10) };
+    const hasY = Number.isFinite(pos.y);
+    if (!pos.page || (pos.page < 2 && !hasY)) return;
     const box = document.querySelector(".editor-container");
     let moved = false;
     const stop = () => { moved = true; };
     ["wheel", "touchstart", "keydown", "mousedown"].forEach((ev) => box.addEventListener(ev, stop, { once: true, passive: true }));
     const go = () => {
       if (moved) return;
-      const brk = Array.from(document.querySelectorAll(".page-break")).find((b) => parseInt(b.dataset.page, 10) === n);
-      if (brk) brk.scrollIntoView({ block: "start" }); // works whether the container or the window scrolls
+      const { el } = reportAnchor(pos.page);
+      if (!el) return;
+      if (!hasY) return el.scrollIntoView({ block: "start" });
+      // Whichever of the container and the window scrolls takes up the difference.
+      let delta = el.getBoundingClientRect().top - pos.y;
+      const before = box.scrollTop;
+      box.scrollTop += delta;
+      delta -= box.scrollTop - before;
+      if (Math.abs(delta) >= 1) window.scrollBy(0, delta);
     };
     [0, 300, 800, 1600, 3000].forEach((ms) => setTimeout(go, ms));
   }
+
+  // Any link from the report to a document: references and the snippet panel's page links.
+  document.addEventListener("click", (e) => {
+    if (e.target.closest?.('a[href^="/annotations?"]')) rememberReportPage();
+  }, true);
 
   editor.view.dom.setAttribute("data-placeholder", "Start writing your document. Click a snippet on the right to insert it here.");
 
@@ -2058,7 +2074,7 @@ import { TableTools, setupTableToolbar, handleTableTab } from "./tableTools.js";
         const label = s.annotated ? "Annotation" : "Snippet";
         const card = document.createElement("div");
         card.className = "snippet-card";
-        const annotationUrl = `/annotations?doc=${encodeURIComponent(source_doc)}&type=${encodeURIComponent(source_type)}&page=${encodeURIComponent(s.page)}`;
+        const annotationUrl = `/annotations?doc=${encodeURIComponent(source_doc)}&type=${encodeURIComponent(source_type)}&page=${encodeURIComponent(s.page)}&snippet=${encodeURIComponent(s.id)}`;
         card.innerHTML = `
           <img src="${s.url}" alt="${label} from page ${s.page}">
           <div class="snippet-actions">

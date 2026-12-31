@@ -34,10 +34,13 @@ let annexureUrl = "";
 const views = new Set();
 const refListeners = new Set();
 
-// The source document id and page a snippet image's src points at, or null.
+// The source document id and page a snippet image's src points at, or null. `snippet` is the
+// snippet's own id, null for a whole annexed page (p3_page.png).
 export function snippetSource(src) {
-  const m = /\/media\/snippets\/([^/]+)\/p(\d+)_[^/]*$/.exec((src || "").split("?")[0]);
-  return m ? { docId: m[1], page: parseInt(m[2], 10) } : null;
+  const m = /\/media\/snippets\/([^/]+)\/p(\d+)_([^/]*)$/.exec((src || "").split("?")[0]);
+  if (!m) return null;
+  const id = /^([0-9a-f]{12})\.png$/.exec(m[3]);
+  return { docId: m[1], page: parseInt(m[2], 10), snippet: id ? id[1] : null };
 }
 
 // `next` is {texts: {docId: {page: text}}, meta: {docId: {label, order, pages: {page: {pos, number}}}}}.
@@ -61,36 +64,50 @@ function refText(source) {
 }
 
 // Where a reference points: the document's annotation page, at that page. Null if unknown.
-function pageUrl(docId, page) {
+// `snippet` (one id, or several joined by commas) is what the viewer centres and highlights there.
+export function pageUrl(docId, page, snippet) {
   const type = refMeta[docId] && refMeta[docId].type;
   if (!type) return null;
-  return `/annotations?doc=${encodeURIComponent(docId)}&type=${encodeURIComponent(type)}&page=${page}`;
+  return `/annotations?doc=${encodeURIComponent(docId)}&type=${encodeURIComponent(type)}&page=${page}${snippet ? `&snippet=${snippet}` : ""}`;
 }
 
-// Before leaving the report for a cited page, remember which report page is
-// at the top of the view, so the document's "<< Last report" link returns there.
-function rememberReportPage() {
-  try {
+// The report page at the top of the view, and the element that marks where it starts.
+export function reportAnchor(page) {
+  const breaks = Array.from(document.querySelectorAll(".page-break"));
+  if (page === undefined) {
     const box = document.querySelector(".editor-container");
-    let page = 1;
-    if (box) {
-      // The top of what is visible: the container's own top if it scrolls inside the page, else the
-      // window's (a container that grows with the report is scrolled by the window, so its top is far above).
-      const top = Math.max(box.getBoundingClientRect().top, 0) + 60;
-      document.querySelectorAll(".page-break").forEach((b) => {
-        if (b.getBoundingClientRect().top <= top + 1) page = Math.max(page, parseInt(b.dataset.page, 10) || 1);
-      });
-    }
+    // The top of what is visible: the container's own top if it scrolls inside the page, else the
+    // window's (a container that grows with the report is scrolled by the window, so its top is far above).
+    const top = Math.max(box ? box.getBoundingClientRect().top : 0, 0) + 60;
+    page = 1;
+    breaks.forEach((b) => {
+      if (b.getBoundingClientRect().top <= top + 1) page = Math.max(page, parseInt(b.dataset.page, 10) || 1);
+    });
+  }
+  const el = page > 1 ? breaks.find((b) => parseInt(b.dataset.page, 10) === page) : document.querySelector(".tiptap-content");
+  return { page, el };
+}
+
+// Before leaving the report for a cited page, remember where the view is: in this history entry, for the
+// browser's Back button, and in the URL that the document's "<< Last report" link returns to.
+export function rememberReportPage() {
+  try {
+    const { page, el } = reportAnchor();
+    if (!el) return;
+    const y = Math.round(el.getBoundingClientRect().top);
+    history.replaceState({ ...history.state, reportPos: { page, y } }, "");
     const params = new URLSearchParams(location.search);
     params.set("rpage", String(page));
+    params.set("roff", String(y));
     localStorage.setItem("lastReportUrl", location.pathname + "?" + params.toString());
   } catch (e) { /* storage unavailable */ }
 }
 
 // Marks a reference element so a click on it opens the page it cites.
-function markRef(el, docId, page) {
+function markRef(el, { docId, page, snippet }) {
   el.dataset.refDoc = docId;
   el.dataset.refPage = String(page);
+  el.dataset.refSnippet = snippet || "";
   el.title = "Open this page of the document";
   el.classList.add("snippet-ref-clickable");
 }
@@ -193,7 +210,9 @@ function mergedRefWidget(run) {
       const a = document.createElement("a");
       a.textContent = text;
       a.className = "snippet-ref-link";
-      a.href = pageUrl(key.docId, key.page) || annexureUrl || "#";
+      // Everything this run cites on that page is highlighted there.
+      const cited = run.refs.map((r) => r.source).filter((s) => s.docId === key.docId && s.page === key.page && s.snippet);
+      a.href = pageUrl(key.docId, key.page, [...new Set(cited.map((s) => s.snippet))].join(",")) || annexureUrl || "#";
       a.addEventListener("click", rememberReportPage);
       a.title = "Open this page of the document";
       dom.appendChild(a);
@@ -230,7 +249,7 @@ export const SnippetRefGroups = Node.create({
               // In an editable report a click on the image selects it (resize, align,
               // delete, drag); only viewers get the image as a link.
               if (el.tagName === "IMG" && view.editable) return false;
-              const url = pageUrl(el.dataset.refDoc, el.dataset.refPage);
+              const url = pageUrl(el.dataset.refDoc, el.dataset.refPage, el.dataset.refSnippet);
               if (!url) return false;
               event.preventDefault();
               rememberReportPage();
@@ -286,6 +305,7 @@ function applyWrapperAttrs(wrapper, img, attrs) {
   if (source && style !== "reference") {
     img.dataset.refDoc = source.docId;
     img.dataset.refPage = String(source.page);
+    img.dataset.refSnippet = source.snippet || "";
     img.title = "Open this page of the document";
   } else {
     delete img.dataset.refDoc;
@@ -298,7 +318,7 @@ function applyWrapperAttrs(wrapper, img, attrs) {
     caption.style.display = text ? "" : "none";
     caption.textContent = text;
     caption.classList.toggle("missing", text === MISSING_REF);
-    if (text && text !== MISSING_REF && text !== PENDING_REF) markRef(caption, source.docId, source.page);
+    if (text && text !== MISSING_REF && text !== PENDING_REF) markRef(caption, source);
     else caption.classList.remove("snippet-ref-clickable");
   }
 
@@ -526,7 +546,7 @@ export const SnippetRef = Node.create({
         const text = source ? refText(source) : MISSING_REF;
         dom.textContent = text;
         dom.classList.toggle("missing", text === MISSING_REF);
-        if (text !== MISSING_REF && text !== PENDING_REF) markRef(dom, source.docId, source.page);
+        if (text !== MISSING_REF && text !== PENDING_REF) markRef(dom, source);
         else dom.classList.remove("snippet-ref-clickable");
       };
       render();

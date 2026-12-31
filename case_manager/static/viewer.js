@@ -2573,6 +2573,36 @@
     }
   });
 
+  // ---- arriving from a report's link: ?snippet=id[,id] is centred on screen and highlighted ----
+  function showCited() {
+    const ids = (new URLSearchParams(location.search).get("snippet") || "").split(",");
+    const cited = allSnippets.filter((s) => ids.includes(s.id) && mounted.has(s.page));
+    if (!cited.length) return; // none named, or since deleted: the page itself is already shown
+    cited.sort((a, b) => a.page - b.page || a.rect.y - b.rect.y);
+    const marks = cited.map((s) => {
+      const sheet = mounted.get(s.page).wrap.querySelector(".page-sheet");
+      const mark = document.createElement("div");
+      mark.className = "cited-mark";
+      Object.assign(mark.style, { left: s.rect.x * 100 + "%", top: s.rect.y * 100 + "%", width: s.rect.w * 100 + "%", height: s.rect.h * 100 + "%" });
+      sheet.insertBefore(mark, sheet.querySelector("canvas"));
+      return mark;
+    });
+    setCurrentPage(cited[0].page);
+    let moved = false;
+    const stop = () => { moved = true; };
+    ["wheel", "touchstart", "keydown", "pointerdown"].forEach((ev) => window.addEventListener(ev, stop, { once: true, capture: true, passive: true }));
+    const centre = () => {
+      if (moved || !marks[0].isConnected) return;
+      const tall = marks[0].getBoundingClientRect().height > container.clientHeight;
+      marks[0].scrollIntoView({ block: tall ? "start" : "center", inline: "nearest" });
+    };
+    centre();
+    setTimeout(centre, 400); // the toolbar can still grow as things load, resizing the viewer
+    // The highlight goes at the next click or key press, so it is not in the way of working on the page.
+    const clear = () => marks.forEach((m) => m.remove());
+    ["pointerdown", "keydown"].forEach((ev) => window.addEventListener(ev, clear, { once: true, capture: true }));
+  }
+
   // ---- snippets ----
   async function createSnippet(controller, rect) {
     setStatus("Extracting snippet…");
@@ -2732,6 +2762,7 @@
   (async () => {
     await Promise.all([loadInfo(), loadAllAnnotations()]);
     applyMode();
-    loadAllSnippets();
+    await loadAllSnippets();
+    showCited();
   })();
 })();

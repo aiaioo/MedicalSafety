@@ -145,6 +145,12 @@ a.tag:hover { background: #d7deec; }
 .zoom-group { display: inline-flex; align-items: center; gap: 2px; }
 .toolbar .zoom-group button { padding: 6px 10px; min-width: 32px; }
 .toolbar #zoomResetBtn { min-width: 56px; font-variant-numeric: tabular-nums; }
+/* What a report's link pointed to: pulses a few times, and stays until the next click. */
+.cited-mark {
+  position: absolute; pointer-events: none; box-sizing: border-box; border-radius: 3px;
+  border: 3px solid #f59e0b; background: rgba(250, 204, 21, 0.22); animation: cited-pulse 0.8s ease-in-out 3;
+}
+@keyframes cited-pulse { 50% { box-shadow: 0 0 0 9px rgba(245, 158, 11, 0.45); background: rgba(250, 204, 21, 0.4); } }
 .page-wrap img { display: block; user-select: none; width: 100%; height: 100%; }
 .page-wrap canvas {
   position: absolute; top: 0; left: 0; touch-action: none; cursor: default;
