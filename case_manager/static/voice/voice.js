@@ -499,7 +499,7 @@
     log({ who: "run", text: made.question || "Full agentic analysis", job_id: jobId });
     flush();
     watch(jobId);
-    view().AiHooks?.refresh();
+    view().AiHooks?.refresh(jobId);
     return { job_id: jobId, state: "queued" };
   }
 

@@ -278,9 +278,10 @@
         return call('/ai/api/jobs', { method: 'POST', body: {
           full: true, sessions: limits.sessions, merged: limits.merged, cause: cause, question: $('question').value,
           documents: picked.documents, reports: picked.reports, ocr: ocr
-        } }).then(function () {
+        } }).then(function (made) {
           $('question').value = '';
           showButtons();
+          goTo = made.id;
           refresh();
         });
       });
@@ -298,8 +299,9 @@
       return call('/ai/api/jobs', { method: 'POST', body: {
         cause: cause, question: question, model: $('model').value,
         documents: picked.documents, reports: picked.reports, ocr: ocr
-      } }).then(function () {
+      } }).then(function (made) {
         $('question').value = '';
+        goTo = made.id;
         refresh();
       });
     }).catch(function (e) { askProblem(e.message); }).then(function () { asking = false; showButtons(); });
@@ -875,7 +877,7 @@
   // A box is rebuilt only when its job has changed, so that a reply being typed and pictures already shown stay.
   var shown = {}, threads = {};
   var lastUsage = {};  // the latest listing, for the allowance figures in it
-  var goTo = null;  // the follow-up or report just asked for, to bring into view
+  var goTo = null;  // the question, follow-up or report just asked for, to bring into view
 
   // Newest first throughout: the thread last added to comes first, and within a thread (a question and what was asked
   // from it) the latest run is on top, the question it began with at the bottom.
@@ -970,7 +972,8 @@
 
   $('memory').addEventListener('toggle', function () { if ($('memory').open) loadMemory(); });
 
-  window.AiHooks = { refresh: refresh };  // the voice assistant's, when it has started something
+  // The voice assistant's, when it has started something (`started` is its job, to bring into view) or heard of news
+  window.AiHooks = { refresh: function (started) { if (started) goTo = started; refresh(); } };
 
   ['documents', 'reports'].forEach(function (kind) {
     $(kind + 'All').addEventListener('change', function () {
