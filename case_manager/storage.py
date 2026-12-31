@@ -37,6 +37,7 @@ import io
 import json
 import os
 import secrets
+import string
 import uuid
 from collections.abc import Collection
 from datetime import datetime, timezone
@@ -3153,7 +3154,8 @@ def create_key(owner_id: int, kind: str, object_id: str, permission: str) -> dic
     """Adds an active 32-character key to the object; the caller has already
     checked that `owner_id` owns it."""
     table, column = _KEY_TABLES[kind]
-    key = secrets.token_urlsafe(24)  # 24 bytes -> exactly 32 URL-safe characters
+    # Letters and digits only, so that a double click selects the whole key wherever it has been pasted.
+    key = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(32))
     with _cursor() as cur:
         cur.execute(
             f"INSERT INTO {table} (owner_id, {column}, key, permission) VALUES (%s, %s, %s, %s) "  # noqa: S608 (fixed names)

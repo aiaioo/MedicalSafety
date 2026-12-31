@@ -160,11 +160,13 @@
       del.disabled = true;
       api(itemUrl(current.kind, k.id), "DELETE").then(refresh).catch(function (e) { showError(e.message); del.disabled = false; });
     });
+    const link = new URL(k.url, window.location.href).href;
+    const both = link + "\nKey:\n" + k.key; // for posting: the key has a line to itself
     const row = el("div", {className: "key-row" + (k.active ? "" : " inactive")}, [
       el("span", {className: "collab-role", textContent: PERMISSION_LABELS[k.permission] || "Can view"}),
       el("code", {className: "key-value", textContent: k.key}),
       el("a", {className: "key-link", href: k.url, textContent: "link", title: k.url}),
-      el("span", {className: "collab-actions"}, [copier("Copy link", new URL(k.url, window.location.href).href), copier("Copy key", k.key), del]),
+      el("span", {className: "collab-actions"}, [copier("Copy link", link), copier("Copy key", k.key), copier("Copy both", both), del]),
     ]);
     if (canPickReports(k.permission)) row.appendChild(keyReportsEditor(k));
     return row;
