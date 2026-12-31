@@ -986,14 +986,6 @@
   ['documents', 'reports'].forEach(function (kind) {
     $(kind + 'Search').addEventListener('input', function () { search(kind); countChosen(); });
   });
-  $('cause').addEventListener('change', function () {
-    $('documentsSearch').value = $('reportsSearch').value = '';
-    problem('');
-    goTo = null;
-    showJobs([]);
-    loadMaterials();
-    refresh();
-  });
   $('privacyDialog').showModal();
   $('question').addEventListener('input', showButtons);
   showButtons();  // the browser may have restored what was typed
@@ -1003,11 +995,15 @@
   });
   $('full').addEventListener('click', fullAnalysis);
   call('/ai/api/causes').then(function (data) {
-    data.causes.forEach(function (c) { $('cause').appendChild(el('option', { value: c.id, text: c.title })); });
-    if (data.causes.some(function (c) { return c.id === data.default; })) $('cause').value = data.default;
-    // ?cause=&job= opens one question (the voice assistant's way here)
+    // The cause is the one picked in the title bar elsewhere; there is no choosing it here. A link to one question
+    // (?cause=&job=, the voice assistant's way here) shows that question's cause.
     var wanted = new URLSearchParams(location.search);
-    if (data.causes.some(function (c) { return c.id === wanted.get('cause'); })) $('cause').value = wanted.get('cause');
+    var find = function (id) { return data.causes.filter(function (c) { return c.id === id; })[0]; };
+    var cause = find(wanted.get('cause')) || find(data.default) || data.causes[0];
+    if (cause) {
+      $('cause').value = cause.id;
+      $('causeTitle').textContent = cause.title;
+    }
     goTo = wanted.get('job');
     $('full').hidden = !data.agent;
     document.querySelectorAll('[data-template][data-agent]').forEach(function (b) { b.hidden = !data.agent; });

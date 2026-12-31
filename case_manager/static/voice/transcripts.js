@@ -90,7 +90,6 @@
     markRuns();
   }
 
-  cause.addEventListener("change", load);
   new MutationObserver(markRuns).observe(jobs, { childList: true, subtree: true });
   let tries = 0;
   const first = setInterval(() => { if (cause.value || ++tries > 40) { clearInterval(first); load(); } }, 250);
