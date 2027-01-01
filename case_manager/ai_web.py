@@ -3,6 +3,7 @@ Claude that answers a question reads the case (only from this machine, with the 
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 
@@ -157,9 +158,18 @@ def api_jobs():
     cause_id = _cause(cause)["id"] if cause else None
     jobs = visible_jobs(cause_id) if cause_id else []
     threads = _threads(jobs)
-    return jsonify({"jobs": [{**_summary(row, content), "thread": threads[row["id"]]} for row, content in jobs],
+    # "have" is "id:version,...", what the page already holds, so that only what is new to it is sent again
+    have = dict(item.partition(":")[::2] for item in request.args.get("have", "").split(",") if item)
+    listed = [_unless_held({**_summary(row, content), "thread": threads[row["id"]]}, have) for row, content in jobs]
+    return jsonify({"jobs": listed,
                     "usage": storage.ai_usage(), "ceiling": ai_jobs.USAGE_CEILING,
                     "analysis": _running_analysis()})
+
+
+def _unless_held(job: dict, have: dict) -> dict:
+    """The job marked with a version of all it says, or only {"id", "same"} if the page has that version."""
+    version = hashlib.sha256(json.dumps(job, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+    return {"id": job["id"], "same": True} if have.get(job["id"]) == version else {**job, "v": version}
 
 
 def visible_jobs(cause_id: str) -> list:

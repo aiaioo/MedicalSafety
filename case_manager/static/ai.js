@@ -5,6 +5,7 @@
   var materials = { documents: [], reports: [] };
   var timer = null;
   var pollProblem = '';  // what the last failed look at the jobs put up, to be taken down once one succeeds
+  var held = {};  // {job id: the job as last sent}: the server says "same" rather than send one of these again
 
   function el(tag, attrs, children) {
     var node = document.createElement(tag);
@@ -963,8 +964,13 @@
   function refresh() {
     clearTimeout(timer);
     var cause = $('cause').value;
-    call('/ai/api/jobs' + (cause ? '?cause=' + encodeURIComponent(cause) : '')).then(function (data) {
+    var sent = held;  // what this request says is held, which a "same" in its answer refers to
+    var have = Object.keys(sent).map(function (id) { return id + ':' + sent[id].v; }).join(',');
+    call('/ai/api/jobs' + (cause ? '?cause=' + encodeURIComponent(cause) + '&have=' + have : '')).then(function (data) {
       if (cause !== $('cause').value) return;
+      data.jobs = data.jobs.map(function (j) { return j.same ? sent[j.id] : j; });
+      held = {};
+      data.jobs.forEach(function (j) { held[j.id] = j; });
       if (pollProblem && $('problem').textContent === pollProblem) problem('');
       pollProblem = '';
       showJobs(data.jobs);
