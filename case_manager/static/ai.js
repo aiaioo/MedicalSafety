@@ -26,9 +26,13 @@
       options.body = JSON.stringify(options.body);
       options.headers = { 'Content-Type': 'application/json' };
     }
-    return fetch(url, options).then(function (r) {
+    // `unsure`: the server may have had the request all the same
+    var lost = function (message) { var e = new Error(message); e.unsure = true; throw e; };
+    return fetch(url, options).catch(function () {
+      lost('The server could not be reached: check your internet connection.');
+    }).then(function (r) {
       return r.text().catch(function () {  // the answer was cut off part way, as when the computer sleeps
-        throw new Error('The connection to the server was lost.');
+        lost('The connection to the server was lost.');
       }).then(function (text) {
         var data = null;
         try { data = JSON.parse(text); } catch (e) { /* not JSON */ }
@@ -52,6 +56,63 @@
   function askProblem(message) {
     $('askProblem').textContent = message || '';
     $('askProblem').hidden = !message;
+  }
+
+  // -- not losing what was typed -------------------------------------------------------------------------------------
+
+  // Each box's text is kept in this tab (sessionStorage: it outlasts a reload or signing in again, not the tab) until
+  // the server has taken it. `key` says which box: 'question:<cause>', 'more:<job>', 'note:<job>' or 'reply:<job>'.
+  var failures = {};  // {key: why its last send failed}, as a job's box is built again whenever the job changes
+
+  function draft(key) {
+    try { return sessionStorage.getItem('ai-draft:' + key) || ''; } catch (e) { return ''; }
+  }
+
+  function keep(key, text) {
+    try {
+      if (text) sessionStorage.setItem('ai-draft:' + key, text);
+      else sessionStorage.removeItem('ai-draft:' + key);
+    } catch (e) { /* no room, or storage is off: the text is still in the box */ }
+  }
+
+  function unsent(error) {
+    return error.message.replace(/\.?$/, '.') + ' What you typed has been kept.' +
+      (error.unsure ? ' Before sending it again, check that it is not already listed below.' : '');
+  }
+
+  // A job's box to type in, with the place just above its button where a failure to send is said.
+  function writing(key, area) {
+    area.value = draft(key);
+    area.setAttribute('data-draft', key);
+    area.addEventListener('input', function () { keep(key, area.value); });
+    var said = el('p', { 'class': 'ai-error', role: 'alert', 'data-failure': key, text: failures[key] || '' });
+    said.hidden = !failures[key];
+    return said;
+  }
+
+  function fail(key, message) {
+    failures[key] = message;
+    document.querySelectorAll('[data-failure="' + key + '"]').forEach(function (p) {
+      p.textContent = message;
+      p.hidden = !message;
+    });
+  }
+
+  // Sends what is in the box: it is emptied, and its copy dropped, only once the server has taken it.
+  function submit(key, area, button, url, body) {
+    var sent = area.value;
+    keep(key, sent);
+    fail(key, '');
+    button.disabled = true;
+    return call(url, { method: 'POST', body: body }).then(function (made) {
+      if (draft(key) === sent) keep(key, '');
+      document.querySelectorAll('[data-draft="' + key + '"]').forEach(function (a) { if (a.value === sent) a.value = ''; });
+      if (area.value === sent) area.value = '';
+      return made;
+    }).catch(function (e) {
+      fail(key, unsent(e));
+      throw e;
+    }).finally(function () { button.disabled = false; });
   }
 
   // -- choosing ------------------------------------------------------------------------------------------------------
@@ -275,6 +336,7 @@
     var picked = chosen(), cause = $('cause').value;
     var none = !picked.documents.length && !picked.reports.length;
     askProblem('');
+    keep('question:' + cause, $('question').value);
     starting = true;
     showRunning();
     confirmFull(cause, picked.documents, none).then(function (limits) {
@@ -286,18 +348,20 @@
           documents: picked.documents, reports: picked.reports, ocr: ocr
         } }).then(function (made) {
           $('question').value = '';
+          keep('question:' + cause, '');
           showButtons();
           goTo = made.id;
           refresh();
         });
       });
-    }).catch(function (e) { askProblem(e.message); }).then(function () { starting = false; showRunning(); });
+    }).catch(function (e) { askProblem(unsent(e)); }).then(function () { starting = false; showRunning(); });
   }
 
   function ask() {
     var picked = chosen(), cause = $('cause').value, question = $('question').value;
     askProblem('');
     if (!question.trim()) return askProblem('Write a question.');
+    keep('question:' + cause, question);
     asking = true;
     showButtons();
     agreeToOcr(cause, picked.documents).then(function (ocr) {
@@ -307,10 +371,11 @@
         documents: picked.documents, reports: picked.reports, ocr: ocr
       } }).then(function (made) {
         $('question').value = '';
+        keep('question:' + cause, '');
         goTo = made.id;
         refresh();
       });
-    }).catch(function (e) { askProblem(e.message); }).then(function () { asking = false; showButtons(); });
+    }).catch(function (e) { askProblem(unsent(e)); }).then(function () { asking = false; showButtons(); });
   }
 
   // -- answers -------------------------------------------------------------------------------------------------------
@@ -722,19 +787,19 @@
       job.full.team.forEach(function (t) { children.push(el('div', { 'class': 'ai-exchange', text: 'You told the team: ' + t })); });
       var note = el('textarea', { maxlength: '4000', 'data-k': 'note', 'aria-label': 'Tell the team something',
                                   placeholder: 'Tell the team something; it is taken up from the next session' });
-      children.push(el('div', { 'class': 'ai-follow' }, [note,
+      children.push(el('div', { 'class': 'ai-follow' }, [note, writing('note:' + job.id, note),
         el('button', { type: 'button', 'class': 'btn', 'data-c': 'send', text: 'Send', onclick: function () {
           if (!note.value.trim()) return;
-          call('/ai/api/job/' + job.id + '/note', { method: 'POST', body: { text: note.value } })
-            .then(function () { note.value = ''; taken(job.id, 'send'); refresh(); }).catch(function (e) { problem(e.message); });
+          submit('note:' + job.id, note, this, '/ai/api/job/' + job.id + '/note', { text: note.value })
+            .then(function () { taken(job.id, 'send'); refresh(); }).catch(function () {});
         } })]));
     }
     if (job.state === 'waiting' && job.asking && mine) {
       var reply = el('textarea', { maxlength: '4000', 'data-k': 'reply', 'aria-label': 'Your reply' });
-      children.push(el('div', { 'class': 'ai-ask' }, [markdown(job.asking.question), reply,
+      children.push(el('div', { 'class': 'ai-ask' }, [markdown(job.asking.question), reply, writing('reply:' + job.id, reply),
         el('button', { type: 'button', 'class': 'ai-primary', text: 'Reply', onclick: function () {
-          call('/ai/api/job/' + job.id + '/reply', { method: 'POST', body: { text: reply.value } })
-            .then(function () { taken(job.id, 'reply'); refresh(); }).catch(function (e) { problem(e.message); });
+          submit('reply:' + job.id, reply, this, '/ai/api/job/' + job.id + '/reply', { text: reply.value })
+            .then(function () { taken(job.id, 'reply'); refresh(); }).catch(function () {});
         } })]));
     }
     // A report says it all: its link is enough, without the summary and sources here too. After an update, a note of a
@@ -811,18 +876,15 @@
                                   placeholder: 'Ask more about this answer, using the same material' });
       var send = el('button', { type: 'button', 'class': 'ai-primary', text: 'Ask', onclick: function () {
         if (!more.value.trim()) return;
-        send.disabled = true;
         problem('');
-        call('/ai/api/job/' + job.id + '/follow-up', { method: 'POST', body: { question: more.value } }).then(function (made) {
+        submit('more:' + job.id, more, send, '/ai/api/job/' + job.id + '/follow-up', { question: more.value }).then(function (made) {
           goTo = made.id;
-          more.value = '';
           form.hidden = true;
           refresh();
-        }).catch(function (e) { complaint.textContent = e.message; }).then(function () { send.disabled = false; });
+        }).catch(function () {});
       } });
-      var complaint = el('p', { 'class': 'ai-muted', role: 'alert' });
-      var form = el('div', { 'class': 'ai-follow' }, [more, send, complaint]);
-      form.hidden = true;
+      var form = el('div', { 'class': 'ai-follow' }, [more, writing('more:' + job.id, more), send]);
+      form.hidden = !more.value;  // open if something typed here was never sent
       children.push(form);
       follow = el('button', { type: 'button', 'class': 'btn', text: 'Ask a follow-up', onclick: function () {
         form.hidden = !form.hidden;
@@ -1009,7 +1071,10 @@
     $(kind + 'Search').addEventListener('input', function () { search(kind); countChosen(); });
   });
   $('privacyDialog').showModal();
-  $('question').addEventListener('input', showButtons);
+  $('question').addEventListener('input', function () {
+    if ($('cause').value) keep('question:' + $('cause').value, this.value);
+    showButtons();
+  });
   showButtons();  // the browser may have restored what was typed
   $('ask').addEventListener('click', ask);
   document.querySelectorAll('[data-template]').forEach(function (b) {
@@ -1025,6 +1090,7 @@
     if (cause) {
       $('cause').value = cause.id;
       $('causeTitle').textContent = cause.title;
+      if (!$('question').value) $('question').value = draft('question:' + cause.id);
     }
     goTo = wanted.get('job');
     $('full').hidden = !data.agent;
