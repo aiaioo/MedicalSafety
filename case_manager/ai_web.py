@@ -606,6 +606,8 @@ def api_stop(job_id):
 @bp.route("/api/job/<job_id>/<any(pause, resume):action>", methods=["POST"])
 def api_pause(job_id, action):
     row = _own_job(job_id)
+    if action == "resume" and row["state"] == "failed":
+        return _resume_failed(row)
     with ai_jobs.slot:
         if action == "resume" and any(storage.ai_job_content(row).get(k) for k in ("full", "think")):
             _one_at_a_time()
@@ -640,6 +642,30 @@ def api_note(job_id):
     if not text or len(text) > MAX_REPLY_CHARS or len(content["team"]) >= 30:
         raise Refused(f"Write a note (up to {MAX_REPLY_CHARS} characters, 30 notes in all).")
     ai_jobs.change(job_id, lambda c: c["team"].append(text))
+    return jsonify({"ok": True})
+
+
+def _resume_failed(row: dict):
+    """A failed full analysis carries on with what it had read and found, so, as for a follow-up, its material must be
+    as it was: nothing deleted, closed to the user or blacked out differently."""
+    content = storage.ai_job_content(row)
+    if not content.get("full") or content["answer"]:
+        raise Refused("That can't be done now.", 409)
+    _agent_only()
+    _cause(content["scope"]["id"])
+    documents, reports = content["documents"], content["reports"]
+    if not all(storage.document_exists(d["id"]) for d in documents) \
+            or not all(storage.report_exists(r["id"]) for r in reports) \
+            or not storage.can_open_all(g.user.id, "source", [d["id"] for d in documents]) \
+            or not storage.can_open_all(g.user.id, "report", [r["id"] for r in reports]):
+        raise Refused("Some of what this analysis used has been deleted or can't be opened. Start a new one.", 409)
+    # compared as they come back from the job's file
+    if json.loads(json.dumps(_blackouts(documents))) != content.get("blackouts", {}):
+        raise Refused("What is blacked out in these documents has changed. Start a new analysis.", 409)
+    with ai_jobs.slot:
+        _one_at_a_time()
+        if not ai_jobs.resume_failed(row["id"]):
+            raise Refused("That can't be done now.", 409)
     return jsonify({"ok": True})
 
 

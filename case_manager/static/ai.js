@@ -840,7 +840,7 @@
       } });
     }
     var hold = null;
-    var held = job.state === 'paused' && !job.resume_at;
+    var held = job.state === 'paused' && !job.resume_at || job.state === 'failed' && !!job.full;
     if (mine && (job.full || job.think) && (held || ['queued', 'running', 'paused'].indexOf(job.state) >= 0)) {
       hold = el('button', { type: 'button', 'class': 'btn', 'data-c': 'hold', text: held ? 'Resume' : 'Pause', onclick: function () {
         call('/ai/api/job/' + job.id + (held ? '/resume' : '/pause'), { method: 'POST' })

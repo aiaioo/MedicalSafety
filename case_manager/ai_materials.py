@@ -31,6 +31,7 @@ OVERVIEW_PAGES, OVERVIEW_WIDTH = 6, 320
 MAX_MATCHES = 80
 MAX_FETCHES = 15
 CHARS_PER_READ = 60_000
+REPORT_PART_CHARS = 20_000  # a longer report section is read in parts: too much at once can't be shown to Claude
 
 
 class ToolError(Exception):
@@ -476,11 +477,30 @@ def read_report(job_id, user_id, content, args):
     if not isinstance(index, int) or not 0 <= index < len(sections) \
             or (chosen["sections"] is not None and index not in chosen["sections"]):
         raise ToolError("No such selected section; see list_materials.")
-    if content.get("full") and len(sections[index]["text"]) <= CHARS_PER_READ:
-        ai_jobs.change(job_id, lambda c: ai_full.section_read(c, chosen["id"], index))
+    parts = _parts(sections[index]["text"], REPORT_PART_CHARS)
+    part = args.get("part", 1)
+    if not isinstance(part, int) or not 1 <= part <= len(parts):
+        raise ToolError(f"That section has parts 1 to {len(parts)}.")
+    if content.get("full"):
+        ai_jobs.change(job_id, lambda c: ai_full.part_read(c, chosen["id"], index, part, len(parts)))
     _count(job_id, "reports", chosen["id"])
-    ai_jobs.note_event(job_id, f"Read the report {report['name']}: {sections[index]['title']}.")
-    return _text(sections[index]["text"][:CHARS_PER_READ])
+    ai_jobs.note_event(job_id, f"Read the report {report['name']}: {sections[index]['title']}"
+                               + (f", part {part} of {len(parts)}." if len(parts) > 1 else "."))
+    text = parts[part - 1]
+    if len(parts) > 1:
+        text = (f"[Part {part} of {len(parts)} of this section. Call read_report with part for each of the others: "
+                f"the section counts as read once all have been.]\n\n{text}")
+    return _text(text)
+
+
+def _parts(text: str, size: int) -> list[str]:
+    """`text` cut into pieces of at most `size` characters, at line ends where there are any."""
+    parts = []
+    while len(text) > size:
+        cut = text.rfind("\n", size // 2, size) + 1 or size
+        parts.append(text[:cut])
+        text = text[cut:]
+    return parts + [text]
 
 
 def save_note(job_id, user_id, content, args):
@@ -1011,8 +1031,9 @@ TOOLS = [
     _tool("fetch_page", "The words of a web page or PDF on a government, PubMed Central, WHO, NICE, doi.org or Indian "
                         "legal site. The address leaves this server: put nothing identifying anyone in it.",
           {"url": _STR, "start": _INT}, ["url"]),
-    _tool("read_report", "The text of one section of a selected report.",
-          {"report_id": _STR, "section": _INT}, ["report_id", "section"]),
+    _tool("read_report", "The text of one section of a selected report. A long section comes in parts: give part "
+                         "(from 1) for the later ones.",
+          {"report_id": _STR, "section": _INT, "part": _INT}, ["report_id", "section"]),
     _tool("search_literature", "Search PubMed for papers, reviews and guidelines; gives abstracts and links. The words "
                                "leave this server: never include anything that identifies a patient, doctor or hospital.",
           {"query": _STR}, ["query"]),

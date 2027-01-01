@@ -464,6 +464,24 @@ def resume(job_id: str) -> bool:
     return moved
 
 
+def resume_failed(job_id: str) -> bool:
+    """Takes up a full analysis that failed, from what the job holds."""
+    def edit(c):
+        c["full"].update(stalls=0)
+        c["asking"] = None
+    with _lock:
+        row = storage.ai_job_row(job_id)
+        if row is None or row["state"] != "failed":
+            return False
+        change(job_id, edit)
+        moved = storage.ai_job_set_state(job_id, "queued", only_from=("failed",))
+    if moved:
+        note_event(job_id, "Resumed by you after it failed.")
+        record_run(job_id)
+        _wake.set()
+    return moved
+
+
 def job_for_token(token: str) -> str | None:
     return _tokens.get(token)
 

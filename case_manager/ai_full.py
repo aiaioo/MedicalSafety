@@ -267,7 +267,15 @@ def unread(content: dict) -> str:
     for report_id, section, _level in content["full"]["sections"]:
         if (report_id, section) not in done:
             reports.setdefault(report_id, []).append(section)
-    lines += [f"- report {r}: sections {', '.join(map(str, s))}" for r, s in reports.items()]
+    parts = content["full"].get("parts_read", {})
+
+    def named(report_id: str, section: int) -> str:
+        seen = parts.get(f"{report_id}:{section}")
+        if not seen:
+            return str(section)
+        return f"{section} (parts still to read: {_ranges([n for n in range(1, seen['of'] + 1) if n not in seen['done']])})"
+
+    lines += [f"- report {r}: sections {', '.join(named(r, n) for n in s)}" for r, s in reports.items()]
     return "\n".join(lines)
 
 
@@ -451,6 +459,19 @@ def next_step(content: dict) -> tuple[str, int, list | None]:
     return phase, number, None
 
 
+def part_read(content: dict, report_id: str, section: int, part: int, of: int) -> None:
+    """One part of a section has been read; the section has been once all of its parts have."""
+    kept = content["full"].setdefault("parts_read", {})
+    key = f"{report_id}:{section}"
+    seen = kept.get(key)
+    if not seen or seen["of"] != of:  # the report has been edited since
+        seen = kept[key] = {"of": of, "done": []}
+    if part not in seen["done"]:
+        seen["done"].append(part)
+    if len(seen["done"]) == of:
+        section_read(content, report_id, section)
+
+
 def section_read(content: dict, report_id: str, section: int) -> None:
     """A section's text includes its subsections, so reading it covers them."""
     mine = [(s, level) for r, s, level in content["full"]["sections"] if r == report_id]
@@ -590,7 +611,8 @@ def start_session(full: dict) -> None:
 def progressed(content: dict) -> bool:
     """Notes where the analysis has got to; whether that is further than at the last session's end."""
     full = content["full"]
-    mark = [sum(len(v) for v in content["pages_done"].values()), len(content["sections_done"]), content["changes"],
+    mark = [sum(len(v) for v in content["pages_done"].values()), 
+            len(content["sections_done"]) + sum(len(p["done"]) for p in full.get("parts_read", {}).values()), content["changes"],
             full["phase"], full["round"], len(content["reports_made"])]
     moved = mark != full["mark"] and mark != [0, 0, 0, "read", 0, 0]
     full["mark"] = mark
