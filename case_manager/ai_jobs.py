@@ -252,14 +252,14 @@ def create(user_id: int, storage_owner: str, question: str, scope: dict, documen
            model: str, ocr: list, blackouts: dict, history: list = (), notes: list = (),
            target: dict | None = None, thread: str | None = None, full: dict | None = None, auto: bool = False,
            earlier: list = (), report_names: list = (), think: dict | None = None, removed: list = (),
-           replacements: list = ()) -> str:
+           replacements: list = (), shared: bool = True) -> str:
     job_id = secrets.token_hex(16)
     storage.ai_job_create(job_id, user_id, storage_owner, {
         "question": question, "scope": scope, "ocr": ocr, "documents": documents, "reports": reports, "model": model,
         "blackouts": blackouts, "history": list(history)[-MAX_HISTORY:], "events": [], "notes": list(notes)[-MAX_NOTES:],
         "read": {}, "clarifications": [], "asking": None, "answer": None,
         "attempts": 0, "cost": 0.0, "target": target, "may_write": not (full or think) and wants_report(question),
-        "report": None, "may_allege": not think and wants_allegations(question),
+        "report": None, "may_allege": not think and wants_allegations(question), "shared": shared,
         "may_redact": not (full or think) and wants_redaction(question), "thread": thread, "auto": auto,
         **({"think": think} if think else {}), **({"removed": list(removed)} if removed else {}),
         **({"replacements": list(replacements)} if replacements else {}),

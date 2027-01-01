@@ -127,8 +127,13 @@
     button.disabled = true;
     return call(url, { method: 'POST', body: body }).then(function (made) {
       if (draft(key) === sent) keep(key, '');
-      document.querySelectorAll('[data-draft="' + key + '"]').forEach(function (a) { if (a.value === sent) a.value = ''; });
-      if (area.value === sent) area.value = '';
+      var boxes = Array.prototype.slice.call(document.querySelectorAll('[data-draft="' + key + '"]'));
+      if (boxes.indexOf(area) < 0) boxes.push(area);
+      boxes.forEach(function (a) {
+        if (a.value !== sent) return;
+        a.value = '';
+        a.dispatchEvent(new Event('input'));  // for what watches the box
+      });
       return made;
     }).catch(function (e) {
       fail(key, unsent(e));
@@ -774,8 +779,8 @@
 
   function jobBox(job) {
     var active = ['queued', 'running', 'waiting', 'paused'].indexOf(job.state) >= 0;
-    var mine = !job.by;  // else someone else's analysis of this cause, to read (and, for its owner, stop)
-    var about = [job.by ? 'Run by ' + job.by : null, job.cause, job.full ? 'Sonnet and Opus' : job.model === 'opus' ? 'Opus' : 'Sonnet', new Date(job.created_at).toLocaleString(),
+    var mine = !job.by;  // else someone else's, of this cause, to read (and, an analysis, for its owner to stop)
+    var about = [job.by ? (job.full ? 'Run by ' : 'Asked by ') + job.by : null, job.cause, job.full ? 'Sonnet and Opus' : job.model === 'opus' ? 'Opus' : 'Sonnet', new Date(job.created_at).toLocaleString(),
                  job.auto && !job.full ? job.pages_read + ' of ' + job.pages_total + ' pages in the cause read, as Claude chose'
                    : job.pages_read + ' of ' + job.pages_total + ' selected pages read',
                  job.full ? null : activity(job),
@@ -806,7 +811,7 @@
     job.clarifications.forEach(function (c) {
       children.push(el('div', { 'class': 'ai-exchange' }, [
         el('div', { 'class': 'ai-muted', text: 'Claude asked: ' + c.question.replace(/\*\*/g, '') }),
-        el('div', { text: 'You replied: ' + c.answer })]));
+        el('div', { text: (mine ? 'You replied: ' : 'They replied: ') + c.answer })]));
     });
     if (job.full) analysis(job).forEach(function (part) { children.push(part); });
     if (job.full && active && mine) {
@@ -886,6 +891,7 @@
       }
     }
     var follow = null, write = null;
+    var unasked = function () { return false; };  // is there a follow-up typed and not yet asked?
     if (mine && job.state === 'done' && job.answer && !job.reports.length && !written) {
       write = el('button', { type: 'button', 'class': 'btn', text: 'Write a report',
                              title: 'A report on this and the questions before it, quoting the documents and highlighting what it quotes',
@@ -917,6 +923,14 @@
         form.hidden = !form.hidden;
         if (!form.hidden) more.focus();
       } });
+      unasked = function () { return !form.hidden && !!more.value.trim(); };
+      // Once something is typed the box is not to be closed by this button, which is easily pressed in place of "Ask"
+      var guard = function () {
+        follow.disabled = unasked();
+        follow.classList.toggle('disabled', follow.disabled);  // greyed, as style.css does for .btn.disabled
+      };
+      more.addEventListener('input', guard);
+      guard();
     }
     var again = job.think && job.think.can_continue, harder = null;
     if (mine && job.state === 'done' && (job.offer_think || again)) {
@@ -952,7 +966,7 @@
           .then(function () { taken(job.id, 'wrap'); refresh(); }).catch(function (e) { wrap.disabled = false; problem(e.message); });
       } });
     }
-    children.push(el('div', { 'class': 'ai-job-foot' }, [
+    var foot = el('div', { 'class': 'ai-job-foot' }, [
       wrap,
       write,
       follow,
@@ -965,7 +979,16 @@
         if (!active && !window.confirm('Delete this question and its answer?')) return;
         call('/ai/api/job/' + job.id + (active ? '/stop' : ''), { method: active ? 'POST' : 'DELETE' })
           .then(function () { taken(job.id, 'stop'); refresh(); }).catch(function (e) { problem(e.message); });
-      } })]));
+      } })]);
+    // Another button, with a follow-up still unasked: checked before that button hears the click. The text stays.
+    foot.addEventListener('click', function (event) {
+      var pressed = event.target.closest('button');
+      if (pressed && pressed !== follow && unasked() &&
+          !window.confirm('You have typed a follow-up question that you haven’t asked. Go on without asking it?')) {
+        event.stopPropagation();
+      }
+    }, true);
+    children.push(foot);
     return el('article', { 'class': 'ai-card', 'data-job': job.id }, children);
   }
 

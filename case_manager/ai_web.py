@@ -176,7 +176,7 @@ def visible_jobs(cause_id: str) -> list:
     """(row, content) of the questions about the cause that the AI page lists for this user, newest first."""
     rows = [row for row in storage.ai_job_rows(g.user.id, None) if _about(row)[0] == cause_id]
     jobs = [(row, storage.ai_job_content(row)) for row in rows[:30]]
-    if storage.get_role(g.user.id, "cause", cause_id):  # and others' analyses of it (see _may_see)
+    if storage.get_role(g.user.id, "cause", cause_id):  # and others' questions and analyses of it (see _may_see)
         others = storage.ai_job_rows_of_others(storage.cause_owner_dir(cause_id, g.user.id), g.user.id)
         theirs = [(row, storage.ai_job_content(row)) for row in others if _about(row) == (cause_id, True)]
         jobs = sorted(jobs + [(row, content) for row, content in theirs if _may_see(row, content)][:30],
@@ -197,10 +197,10 @@ def withheld(content: dict) -> str:
 
 
 def _about(row: dict) -> tuple:
-    """(the job's cause's id, whether it is a full analysis); its file is read once for this."""
+    """(the job's cause's id, whether others sharing the cause may be shown it); its file is read once for this."""
     if row["id"] not in _job_causes:
         content = storage.ai_job_content(row)
-        _job_causes[row["id"]] = content["scope"]["id"], bool(content.get("full"))
+        _job_causes[row["id"]] = content["scope"]["id"], _shared(content)
     return _job_causes[row["id"]]
 
 
@@ -208,19 +208,27 @@ def _cause_owner(cause_id: str):
     return storage.owner_names("cause", [cause_id]).get(cause_id, (None,))[0]
 
 
+def _shared(content: dict) -> bool:
+    """Full analyses are, and questions asked since they began to be (those asked before were asked as private)."""
+    return bool(content.get("full") or content.get("shared"))
+
+
 def _may_see(row: dict, content: dict) -> bool:
-    """Whether the user may read this full analysis by someone else: the cause's owner reads anyone's, and others who
-    have been given the cause read the owner's. Either way only if they can open everything it was given."""
+    """Whether the user may read this question or analysis by someone else. A question: anyone who has the cause. A full
+    analysis: the cause's owner reads anyone's, and others who have been given the cause read the owner's. Either way
+    only if they can open everything it was given, and, for a question, if nothing has been blacked out in that since."""
     cause_id = content["scope"]["id"]
     role = storage.get_role(g.user.id, "cause", cause_id)
-    return bool(content.get("full") and role) and (role == "owner" or row["user_id"] == _cause_owner(cause_id)) \
+    whose = not content.get("full") or role == "owner" or row["user_id"] == _cause_owner(cause_id)
+    return bool(_shared(content) and role) and whose \
         and storage.can_open_all(g.user.id, "source", [d["id"] for d in content["documents"]]) \
-        and storage.can_open_all(g.user.id, "report", [r["id"] for r in content["reports"]])
+        and storage.can_open_all(g.user.id, "report", [r["id"] for r in content["reports"]]) \
+        and bool(content.get("full") or not withheld(content))
 
 
 def _may_stop(row: dict, content: dict) -> bool:
-    return row["user_id"] == g.user.id or storage.get_role(g.user.id, "cause", content["scope"]["id"]) == "owner" \
-        and _may_see(row, content)
+    return row["user_id"] == g.user.id or bool(content.get("full")) \
+        and storage.get_role(g.user.id, "cause", content["scope"]["id"]) == "owner" and _may_see(row, content)
 
 
 def _threads(jobs: list) -> dict:
@@ -482,7 +490,8 @@ def _follow(job_id: str, question: str | None, think: bool = False):
                                 replacements=[{"id": d["id"], "title": d["title"]} for d in replacements],
                                 target=_app.report_target(content["scope"]["id"]),
                                 thread=content.get("thread") or (None if content.get("history") else row["id"]),
-                                auto=content.get("auto", False), think=think or None)
+                                auto=content.get("auto", False), think=think or None,
+                                shared=_shared(content))  # a thread begun as private stays so
     if deleted:
         ai_jobs.note_event(new_id, f"Deleted since the earlier answer, so not cited: {', '.join(d['title'] for d in deleted)}"[:600])
     if replacements:
