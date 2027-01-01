@@ -47,6 +47,22 @@ class NoOrderDocument(ValueError):
     orders of 2010-2014)."""
 
 
+class CaseNotAvailable(Exception):
+    """The portal has no details for this case, under any number tried: "Case Details are not available". Noted in the
+    case's not_available.json, and asked again after RECHECK_AFTER rather than on every run."""
+
+
+class NotSameCase(ValueError):
+    """The portal knows a number tried for this case, but as a case between other parties: nothing of it is saved."""
+
+
+def _says_not_available(error):
+    try:
+        return "not available for this case number" in error.response.json()["message"]
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return False
+
+
 @lru_cache(maxsize=4096)
 def _india_date(utc_timestamp):
     return (datetime.strptime(utc_timestamp, "%Y-%m-%dT%H:%M:%S") + timedelta(hours=5, minutes=30)).strftime("%Y-%m-%d")
@@ -382,7 +398,7 @@ class ConsumerCaseDownloader:
         now = now or datetime.now()
         meta = self._json(case_number, "meta.json")
         if not meta:
-            return True
+            return not self.not_available_lately(case_number, now)
         label = self._json(case_number, "classification.json")
         if not label or label.get("version") != CLASSIFIER_VERSION:
             return True  # labelled by older rules (or not at all)
@@ -421,15 +437,23 @@ class ConsumerCaseDownloader:
                 unknown = unknown or e
                 continue
             if check and not same_parties(status, parties):
-                raise ValueError(f"{number} is not the same case as {case_number}") from unknown
+                raise NotSameCase(f"{number} is not the same case as {case_number}") from unknown
             return status, number
+        if _says_not_available(unknown):  # any other 400 is a failure to be looked into
+            raise CaseNotAvailable(str(unknown)) from unknown
         raise unknown
+
+    def not_available_lately(self, case_number, now=None):
+        """Did the portal say, within RECHECK_AFTER, that it has no details for this case?"""
+        note = self._json(case_number, "not_available.json")
+        return bool(note) and (now or datetime.now()) - datetime.fromisoformat(note["asked_at"]) < RECHECK_AFTER
 
     def sync(self, case_number, now=None, parties=None):
         """Bring one case up to date. A case not seen before is fetched in full. For one already held: the status
         and history are fetched again (two requests); an order is fetched only if it is not saved yet, or if its
         hearing entry in the status has changed since last time (the court re-issued the order or moved the next
         date), in which case it is saved as a new version if it really differs. Nothing is overwritten.
+        CaseNotAvailable is raised, and noted, if the portal has no details for the case.
         With `parties` (an entry of tracked_cases()) the case is also labelled medical / not_medical / unclear
         (courts/medical.py classify) in classification.json; it is kept either way.
         Returns {"saved": [...], "skipped": [...], "failed": [...]} of file names."""
@@ -443,8 +467,21 @@ class ConsumerCaseDownloader:
         # by hearing and kind of order: a hearing's daily order and judgement are two entries with the same courtRoomHearingId
         entry_key = lambda h: (h.get("courtRoomHearingId"), h.get("orderTypeId"))
         old_entries = {entry_key(h): h for h in (previous or {}).get("caseHearingDetails") or []}
-        status, portal_number = self._find_status(case_number, parties)  # everything is saved under case_number
-        history = self._get_data("/case/caseFilingService/v2/getCaseDetailForHistoryDashBoard", caseNumber=portal_number)
+        try:
+            status, portal_number = self._find_status(case_number, parties)  # everything is saved under case_number
+        except CaseNotAvailable:
+            self.persister.save_json(case_number, "not_available.json", {"asked_at": now.isoformat(timespec="seconds")})
+            raise
+        # For some cases the portal's history query fails (a 500, "more than one row returned by a subquery") while
+        # the status is given: the status and orders are saved, and the history held, if any, is left as it is.
+        history_given = True
+        try:
+            history = self._get_data("/case/caseFilingService/v2/getCaseDetailForHistoryDashBoard", caseNumber=portal_number)
+        except requests.HTTPError as e:
+            if getattr(e.response, "status_code", None) != 500:
+                raise
+            log(f"  {case_number}: the portal could not give the hearing history")
+            history_given, history = False, self._json(case_number, "history.json") or []
         recheck_failed = False
         for h in status.get("caseHearingDetails") or []:
             kind = ORDER_KINDS.get(h.get("orderTypeId"))
@@ -479,7 +516,10 @@ class ConsumerCaseDownloader:
                 out["deferred"].append(base)
                 recheck_failed = recheck_failed or recheck
             except Exception as e:
-                if isinstance(e, NoOrderDocument) and not versions:
+                if portal_is_busy(e):  # still missing, or still to be re-checked: retry_orders.py or a later run
+                    out["deferred"].append(base)
+                    recheck_failed = recheck_failed or recheck
+                elif isinstance(e, NoOrderDocument) and not versions:
                     misses[miss] = now.isoformat(timespec="seconds")
                 else:  # including an empty answer for an order already held, which should not happen
                     log(f"  FAILED {case_number} {base}: {e}")
@@ -507,7 +547,9 @@ class ConsumerCaseDownloader:
                 out["deferred"].append(f"orders/{day}_daily_order")
             except Exception as e:
                 no_order = isinstance(e, ValueError) or getattr(getattr(e, "response", None), "status_code", None) == 400
-                if no_order:
+                if portal_is_busy(e):
+                    out["deferred"].append(f"orders/{day}_daily_order")
+                elif no_order:
                     misses[day] = now.isoformat(timespec="seconds")
                 else:
                     log(f"  FAILED {case_number} order of history hearing {day}: {e}")
@@ -520,11 +562,15 @@ class ConsumerCaseDownloader:
         # A failed re-check keeps the old status, so that the change is noticed again next time.
         if previous is None or not recheck_failed:
             self._save_json_versioned(case_number, "status.json", status, stamp, out)
-            self._save_json_versioned(case_number, "history.json", history, stamp, out)
+            if history_given:
+                self._save_json_versioned(case_number, "history.json", history, stamp, out)
         if parties:
             self._classify(case_number, parties, status, now, out)
         next_hearing = (status.get("dateOfNextearing") or "")[:10] or None
         held = history_hearing_dates(history)
+        if not history_given:  # due() goes by the last hearing: the status's dates serve too
+            held += [h["dateOfHearing"] for h in status.get("caseHearingDetails") or []
+                     if h.get("dateOfHearing") and h["dateOfHearing"] <= now.date().isoformat()]
         self.persister.save_json(case_number, "meta.json",
                                  {"fetched_at": now.isoformat(timespec="seconds"), "next_hearing": next_hearing,
                                   "last_hearing": max(held) if held else None})
@@ -534,13 +580,14 @@ class ConsumerCaseDownloader:
         """sync() each case that is due; `cases` is tracked_cases(). One case failing does not stop the rest.
         With `new_since` ("YYYY-MM-DD"), a case never fetched is left to backfill_details.py unless it is on a list of
         that day or later, so that a newly added state's history does not hold up the daily crawl.
-        Returns the number of cases that had a failure."""
+        Returns the number of cases that had an unexpected failure: one the portal has no details for, or rejected as
+        another case, is counted apart."""
         case_numbers = sorted(cases)
         if not dry_run:
             relabelled = sum(self.relabel(number, cases[number]) for number in case_numbers)
             if relabelled:
                 log(f"case details: {relabelled} cases labelled again under the current rules")
-        failures = new = changed = idle = left = deferred = 0
+        failures = new = changed = idle = left = deferred = unavailable = rejected = 0
         for number in case_numbers:
             if new_since and cases[number]["last_listed"] < new_since and not self.persister.exists(number, "meta.json"):
                 left += 1
@@ -554,6 +601,15 @@ class ConsumerCaseDownloader:
             try:
                 had = self.persister.exists(number, "meta.json")
                 result = self.sync(number, parties=cases[number])
+            except CaseNotAvailable:
+                unavailable += 1
+                time.sleep(REQUEST_DELAY)
+                continue
+            except NotSameCase as e:
+                rejected += 1
+                log(f"  REJECTED {number}: {e}")
+                time.sleep(REQUEST_DELAY)
+                continue
             except Exception as e:
                 failures += 1
                 log(f"  FAILED {number}: {e}")
@@ -569,6 +625,7 @@ class ConsumerCaseDownloader:
                     new += 1
                 log(f"  {number}: saved {', '.join(result['saved'])}")
             time.sleep(REQUEST_DELAY)
-        log(f"case details: {len(case_numbers)} cases, {new} new, {changed} updated, {idle} not due, {left} left to the backfill, {failures} failed"
+        log(f"case details: {len(case_numbers)} cases, {new} new, {changed} updated, {idle} not due, {left} left to the backfill, "
+            f"{unavailable} not on the portal, {rejected} rejected, {failures} failed"
             + (f"; {deferred} orders left for retry_orders.py" if deferred else ""))
         return failures
