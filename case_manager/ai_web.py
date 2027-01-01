@@ -160,10 +160,19 @@ def api_jobs():
     threads = _threads(jobs)
     # "have" is "id:version,...", what the page already holds, so that only what is new to it is sent again
     have = dict(item.partition(":")[::2] for item in request.args.get("have", "").split(",") if item)
-    listed = [_unless_held({**_summary(row, content), "thread": threads[row["id"]]}, have) for row, content in jobs]
+    others = bool(cause_id) and storage.has_other_users("cause", cause_id, g.user.id)
+    listed = [_unless_held({**_summary(row, content), "thread": threads[row["id"]],
+                            **(_sharing(row, content) if others else {})}, have) for row, content in jobs]
     return jsonify({"jobs": listed,
                     "usage": storage.ai_usage(), "ceiling": ai_jobs.USAGE_CEILING,
                     "analysis": _running_analysis()})
+
+
+def _sharing(row: dict, content: dict) -> dict:
+    """For one's own question in a cause others have too: whether they may be shown it, or it can still be shared."""
+    if row["user_id"] != g.user.id or content.get("full"):  # a full analysis has its own rule (see _may_see)
+        return {}
+    return {"shared": True} if content.get("shared") else {"can_share": True}
 
 
 def _unless_held(job: dict, have: dict) -> dict:
@@ -593,6 +602,32 @@ def api_job(job_id):
     ai_jobs.stop(job_id)
     storage.ai_job_delete(row)
     return jsonify({"ok": True})
+
+
+@bp.route("/api/job/<job_id>/share", methods=["POST"])
+def api_share(job_id):
+    """Shares one's own question, with the rest of its thread, with those who have the cause: for questions asked as
+    private. There is no taking it back, as it may have been read."""
+    row = _own_job(job_id)
+    content = storage.ai_job_content(row)
+    if content.get("full"):
+        raise Refused("A full analysis is already shown to those who may see it.", 409)
+    cause_id = _cause(content["scope"]["id"])["id"]
+    if not storage.has_other_users("cause", cause_id, g.user.id):
+        raise Refused("Nobody else has this cause.", 409)
+    mine = [(r, c) for r in storage.ai_job_rows(g.user.id, None) if _about(r)[0] == cause_id
+            for c in [storage.ai_job_content(r)]]
+    mine.sort(key=lambda job: job[0]["created_at"], reverse=True)
+    threads = _threads(mine)
+    shared = hidden = 0
+    for other, its in mine:
+        if threads[other["id"]] != threads[job_id] or its.get("full"):
+            continue
+        ai_jobs.change(other["id"], lambda c: c.update(shared=True))
+        _job_causes.pop(other["id"], None)
+        shared += 1
+        hidden += bool(withheld(its))
+    return jsonify({"shared": shared, "hidden": hidden})
 
 
 @bp.route("/api/job/<job_id>/activity")

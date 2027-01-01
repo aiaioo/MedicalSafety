@@ -780,7 +780,7 @@
   function jobBox(job) {
     var active = ['queued', 'running', 'waiting', 'paused'].indexOf(job.state) >= 0;
     var mine = !job.by;  // else someone else's, of this cause, to read (and, an analysis, for its owner to stop)
-    var about = [job.by ? (job.full ? 'Run by ' : 'Asked by ') + job.by : null, job.cause, job.full ? 'Sonnet and Opus' : job.model === 'opus' ? 'Opus' : 'Sonnet', new Date(job.created_at).toLocaleString(),
+    var about = [job.by ? (job.full ? 'Run by ' : 'Asked by ') + job.by : job.shared ? 'Shared with this workspace' : null, job.cause, job.full ? 'Sonnet and Opus' : job.model === 'opus' ? 'Opus' : 'Sonnet', new Date(job.created_at).toLocaleString(),
                  job.auto && !job.full ? job.pages_read + ' of ' + job.pages_total + ' pages in the cause read, as Claude chose'
                    : job.pages_read + ' of ' + job.pages_total + ' selected pages read',
                  job.full ? null : activity(job),
@@ -966,11 +966,24 @@
           .then(function () { taken(job.id, 'wrap'); refresh(); }).catch(function (e) { wrap.disabled = false; problem(e.message); });
       } });
     }
+    var share = !job.can_share ? null : el('button', { type: 'button', 'class': 'btn', text: 'Share', onclick: function () {
+      if (!window.confirm('Share this question, and the others in its thread, with everyone who has this workspace: its ' +
+          'owner and the other collaborators?\n\nThose who can open the documents and reports used will be able to read ' +
+          'the questions and answers. This cannot be undone.')) return;
+      share.disabled = true;
+      problem('');
+      call('/ai/api/job/' + job.id + '/share', { method: 'POST' }).then(function (done) {
+        if (done.hidden) window.alert(done.hidden + ' of the ' + done.shared + ' in the thread will stay hidden from the ' +
+          'others: what is blacked out in the documents has changed since, or you can no longer open everything used.');
+        refresh();
+      }).catch(function (e) { share.disabled = false; problem(e.message); $('problem').scrollIntoView({ block: 'center' }); });
+    } });
     var foot = el('div', { 'class': 'ai-job-foot' }, [
       wrap,
       write,
       follow,
       harder,
+      share,
       hold,
       job.has_record ? el('a', { 'class': 'btn', href: '/ai/api/job/' + job.id + '/activity', target: '_blank',
                                  text: 'Show activity' }) : null,

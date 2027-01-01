@@ -2631,6 +2631,14 @@ def get_role(user_id: int, kind: str, object_id: str) -> str | None:
     return row["role"] if row else None
 
 
+def has_other_users(kind: str, object_id: str, user_id: int) -> bool:
+    """Whether anyone besides this user has a role on the object."""
+    table, column = _ACCESS_TABLES[kind]
+    with _cursor() as cur:
+        cur.execute(f"SELECT 1 FROM eff_{table} WHERE {column} = %s AND user_id <> %s LIMIT 1", (object_id, user_id))  # noqa: S608
+        return cur.fetchone() is not None
+
+
 def can_open_all(user_id: int, kind: str, object_ids) -> bool:
     """Whether the user has a role on every one of them: one query, where get_role for each takes seconds on a case's
     worth of documents."""
