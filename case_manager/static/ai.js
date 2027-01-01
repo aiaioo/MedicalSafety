@@ -4,6 +4,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var materials = { documents: [], reports: [] };
   var timer = null;
+  var pollProblem = '';  // what the last failed look at the jobs put up, to be taken down once one succeeds
 
   function el(tag, attrs, children) {
     var node = document.createElement(tag);
@@ -25,7 +26,11 @@
       options.headers = { 'Content-Type': 'application/json' };
     }
     return fetch(url, options).then(function (r) {
-      return r.json().catch(function () { return null; }).then(function (data) {
+      return r.text().catch(function () {  // the answer was cut off part way, as when the computer sleeps
+        throw new Error('The connection to the server was lost.');
+      }).then(function (text) {
+        var data = null;
+        try { data = JSON.parse(text); } catch (e) { /* not JSON */ }
         if (!r.ok) throw new Error(data && data.error || 'The server said ' + r.status);
         if (data === null) {  // a page instead of an answer: the request was sent on to the lock or sign-in page
           throw new Error(r.url.indexOf('/encryption-key') >= 0
@@ -960,14 +965,22 @@
     var cause = $('cause').value;
     call('/ai/api/jobs' + (cause ? '?cause=' + encodeURIComponent(cause) : '')).then(function (data) {
       if (cause !== $('cause').value) return;
+      if (pollProblem && $('problem').textContent === pollProblem) problem('');
+      pollProblem = '';
       showJobs(data.jobs);
       showUsage(data.usage, data.ceiling);
       lastUsage = data;
       showRunning(data.analysis);
-      var busy = data.jobs.some(function (j) { return ['queued', 'running', 'paused'].indexOf(j.state) >= 0; });
-      // someone else's analysis is looked at now and then, so that the button comes back when it ends
-      if (busy || data.analysis) timer = setTimeout(refresh, busy ? 3000 : 30000);
-    }).catch(function (e) { problem(e.message); });
+      var has = function (states) { return data.jobs.some(function (j) { return states.indexOf(j.state) >= 0; }); };
+      var busy = has(['queued', 'running']);
+      // a paused one, or someone else's analysis, is looked at now and then: to see it resume, or the button come back
+      if (busy || has(['paused']) || data.analysis) timer = setTimeout(refresh, busy ? 3000 : 30000);
+    }).catch(function (e) {  // try again: one lost answer must not end the watching of an analysis
+      pollProblem = e.message;
+      problem(e.message);
+      clearTimeout(timer);
+      timer = setTimeout(refresh, 10000);
+    });
   }
 
   $('memory').addEventListener('toggle', function () { if ($('memory').open) loadMemory(); });
