@@ -80,6 +80,27 @@
       (error.unsure ? ' Before sending it again, check that it is not already listed below.' : '');
   }
 
+  // How much each box takes, as the server does (ai_web.MAX_QUESTION_CHARS and MAX_REPLY_CHARS). The boxes have no
+  // maxlength, which would cut a paste short without a word: all of it stays, with a warning, and is not sent.
+  var QUESTION_CHARS = 8000, REPLY_CHARS = 4000;
+
+  function over(area, most) {
+    return area.value.trim().length - most;
+  }
+
+  function overWarning(area, most) {
+    var said = el('p', { 'class': 'ai-error', role: 'alert', 'data-over': '' });
+    var tell = function () {
+      var extra = over(area, most);
+      said.textContent = extra > 0 ? 'Too long to send: ' + extra.toLocaleString() + (extra === 1 ? ' character' : ' characters') + ' over the limit of ' +
+        most.toLocaleString() + '. Shorten the text; none of it has been cut.' : '';
+      said.hidden = extra <= 0;
+    };
+    area.addEventListener('input', tell);
+    tell();
+    return { said: said, tell: tell };
+  }
+
   // A job's box to type in, with the place just above its button where a failure to send is said.
   function writing(key, area) {
     area.value = draft(key);
@@ -699,10 +720,15 @@
   // Only one full analysis runs at a time: while one does, the button is off and says until when.
   var starting = false, analysing = null, asking = false, noCauses = false;
   // Both buttons under the question stay off until one is typed.
+  $('question').removeAttribute('maxlength');  // for a page still served with it
+  var questionWarning = overWarning($('question'), QUESTION_CHARS);
+  $('askProblem').parentNode.insertBefore(questionWarning.said, $('askProblem').nextSibling);
+
   function showButtons() {
-    var blank = !$('question').value.trim();
-    $('ask').disabled = blank || asking || noCauses;
-    $('full').disabled = blank || starting || !!analysing;
+    questionWarning.tell();  // here, as templates and restored drafts fill the box without an input event
+    var unfit = !$('question').value.trim() || over($('question'), QUESTION_CHARS) > 0;
+    $('ask').disabled = unfit || asking || noCauses;
+    $('full').disabled = unfit || starting || !!analysing;
   }
 
   function showRunning(analysis) {
@@ -785,19 +811,20 @@
     if (job.full) analysis(job).forEach(function (part) { children.push(part); });
     if (job.full && active && mine) {
       job.full.team.forEach(function (t) { children.push(el('div', { 'class': 'ai-exchange', text: 'You told the team: ' + t })); });
-      var note = el('textarea', { maxlength: '4000', 'data-k': 'note', 'aria-label': 'Tell the team something',
+      var note = el('textarea', { 'data-k': 'note', 'aria-label': 'Tell the team something',
                                   placeholder: 'Tell the team something; it is taken up from the next session' });
-      children.push(el('div', { 'class': 'ai-follow' }, [note, writing('note:' + job.id, note),
+      children.push(el('div', { 'class': 'ai-follow' }, [note, writing('note:' + job.id, note), overWarning(note, REPLY_CHARS).said,
         el('button', { type: 'button', 'class': 'btn', 'data-c': 'send', text: 'Send', onclick: function () {
-          if (!note.value.trim()) return;
+          if (!note.value.trim() || over(note, REPLY_CHARS) > 0) return;
           submit('note:' + job.id, note, this, '/ai/api/job/' + job.id + '/note', { text: note.value })
             .then(function () { taken(job.id, 'send'); refresh(); }).catch(function () {});
         } })]));
     }
     if (job.state === 'waiting' && job.asking && mine) {
-      var reply = el('textarea', { maxlength: '4000', 'data-k': 'reply', 'aria-label': 'Your reply' });
-      children.push(el('div', { 'class': 'ai-ask' }, [markdown(job.asking.question), reply, writing('reply:' + job.id, reply),
+      var reply = el('textarea', { 'data-k': 'reply', 'aria-label': 'Your reply' });
+      children.push(el('div', { 'class': 'ai-ask' }, [markdown(job.asking.question), reply, writing('reply:' + job.id, reply), overWarning(reply, REPLY_CHARS).said,
         el('button', { type: 'button', 'class': 'ai-primary', text: 'Reply', onclick: function () {
+          if (over(reply, REPLY_CHARS) > 0) return;
           submit('reply:' + job.id, reply, this, '/ai/api/job/' + job.id + '/reply', { text: reply.value })
             .then(function () { taken(job.id, 'reply'); refresh(); }).catch(function () {});
         } })]));
@@ -872,10 +899,10 @@
       } });
     }
     if (mine && job.state === 'done' && job.answer) {
-      var more = el('textarea', { maxlength: '8000', 'data-k': 'more', 'aria-label': 'Your follow-up question',
+      var more = el('textarea', { 'data-k': 'more', 'aria-label': 'Your follow-up question',
                                   placeholder: 'Ask more about this answer, using the same material' });
       var send = el('button', { type: 'button', 'class': 'ai-primary', text: 'Ask', onclick: function () {
-        if (!more.value.trim()) return;
+        if (!more.value.trim() || over(more, QUESTION_CHARS) > 0) return;
         problem('');
         submit('more:' + job.id, more, send, '/ai/api/job/' + job.id + '/follow-up', { question: more.value }).then(function (made) {
           goTo = made.id;
@@ -883,7 +910,7 @@
           refresh();
         }).catch(function () {});
       } });
-      var form = el('div', { 'class': 'ai-follow' }, [more, writing('more:' + job.id, more), send]);
+      var form = el('div', { 'class': 'ai-follow' }, [more, writing('more:' + job.id, more), overWarning(more, QUESTION_CHARS).said, send]);
       form.hidden = !more.value;  // open if something typed here was never sent
       children.push(form);
       follow = el('button', { type: 'button', 'class': 'btn', text: 'Ask a follow-up', onclick: function () {
