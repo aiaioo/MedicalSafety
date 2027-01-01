@@ -19,19 +19,11 @@ import sys
 import time
 from datetime import datetime
 
-import requests
-
 from analysis_consumer import case_key, commission_groups
 from courts import log
-from courts.ejagriti_case import (ORDER_KINDS, ConsumerCaseDownloader, NoOrderDocument,
+from courts.ejagriti_case import (ORDER_KINDS, ConsumerCaseDownloader, NoOrderDocument, OrderDeferred,
                                   StoragePersister, history_hearing_dates, tracked_cases)
 import progress_storage as storage
-
-# Seconds from one order request to the next. The portal answers 503 to ones that come too fast: on 2026-12-25,
-# 47 of 60 succeeded at 5 s apart, and every second one was refused at 3 s
-ORDER_GAP = 6.0
-OUTAGE_AFTER = 30  # this many failures in a row that look like the portal being down: stop, the next run carries on
-
 
 def missing_orders(status, history, saved, misses):
     """[(file name without extension, hearing date, orderTypeId, key in no_orders.json, from the history only)] of a
@@ -56,12 +48,6 @@ def missing_orders(status, history, saved, misses):
     return [found[stem] for stem in sorted(found)]
 
 
-def portal_is_down(error):
-    if isinstance(error, (requests.ConnectionError, requests.Timeout)):
-        return True
-    return getattr(getattr(error, "response", None), "status_code", None) in (502, 503, 504)
-
-
 def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--dry-run", action="store_true", help="count the missing orders without fetching any")
@@ -74,8 +60,9 @@ def main():
 
     persister = StoragePersister()
     downloader = ConsumerCaseDownloader(persister)
-    missing = asked = fetched = none = failures = down = 0
+    missing = asked = fetched = none = failures = 0
     stopped = None
+    down = False
 
     def document(number, name):
         return downloader._json(number, name)
@@ -100,17 +87,17 @@ def main():
                         stopped = f"the limit of {args.limit}"
                     elif deadline and time.monotonic() >= deadline:
                         stopped = "the time limit"
-                    elif down >= OUTAGE_AFTER:
-                        stopped = f"{down} failures in a row: the portal seems to be down"
                     if stopped:
                         break
                     asked += 1
-                    started = time.monotonic()
                     try:
                         content, ext = downloader.fetch_order(status["fillingReferenceNumber"], day, type_id)
                         persister.save_file(number, f"{base}.{ext}", content)
                         fetched += 1
-                        down = 0
+                    except OrderDeferred as e:  # only for a portal that is down: no time is set here
+                        asked -= 1
+                        stopped, down = str(e), True
+                        break
                     except Exception as e:
                         code = getattr(getattr(e, "response", None), "status_code", None)
                         # the same answers sync() takes to mean the portal has no order
@@ -118,12 +105,9 @@ def main():
                             misses[miss] = datetime.now().isoformat(timespec="seconds")
                             noted = True
                             none += 1
-                            down = 0
                         else:
                             failures += 1
-                            down = down + 1 if portal_is_down(e) else 0
                             log(f"  FAILED {number} {base}: {e}")
-                    time.sleep(max(0.0, ORDER_GAP - (time.monotonic() - started)))
                 if noted:
                     persister.save_json(number, "no_orders.json", dict(sorted(misses.items())))
                 if stopped:
@@ -135,7 +119,7 @@ def main():
         log(f"missing orders: {asked} asked for; {fetched} saved, {none} the portal has none of, {failures} failed"
             + (f"; stopped at {stopped}" if stopped else ""))
     # failures are retried by the next run, so only a portal that is down is reported as a failed step
-    return 1 if down >= OUTAGE_AFTER else 0
+    return 1 if down else 0
 
 
 if __name__ == "__main__":

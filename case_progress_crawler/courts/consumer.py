@@ -25,8 +25,10 @@ import progress_storage as storage
 
 from . import Court, log
 from . import ejagriti
-from .ejagriti_case import ConsumerCaseDownloader, StoragePersister, tracked_cases
+from .ejagriti_case import ConsumerCaseDownloader, StoragePersister, order_pacer, tracked_cases
 from .medical import FILTER_VERSION, keep_medical
+
+ORDER_MINUTES = 90  # of order requests in the nightly download
 
 LOOKBACK_DAYS = 1   # yesterday's list may have been revised after the last run
 LOOKAHEAD_DAYS = 7
@@ -88,6 +90,8 @@ class EJagritiConsumer(Court):
 
     def download(self, dry_run=False, back_days=None):
         session = ejagriti.new_session()
+        # orders are slow to fetch (see OrderPacer); those not reached in this time are left to retry_orders.py
+        order_pacer.stop_at = order_pacer.clock() + ORDER_MINUTES * 60
         failures = saved = 0
         try:
             commissions = self.commissions()

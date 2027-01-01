@@ -22,7 +22,7 @@ fi
 PY=${PYTHON:-/opt/case_manager/.venv/bin/python}   # the web app's venv has everything the crawler needs
 status=0
 # retry_orders fetches the orders that failed to download earlier, before the analyses so that they are read by them
-for step in downloader "retry_orders --max-minutes 60" analysis analysis_dmc analysis_consumer metrics judgements dashboard_stats; do
+for step in downloader "retry_orders --max-minutes 120" analysis analysis_dmc analysis_consumer metrics judgements dashboard_stats; do
   read -r script args <<<"$step"
   echo "== $(date -u +%FT%TZ) $script"
   "$PY" "$script.py" $args || { echo "!! $script failed (exit $?)" >&2; status=1; }

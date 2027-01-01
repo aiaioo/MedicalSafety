@@ -26,6 +26,8 @@ from abc import ABC, abstractmethod
 from datetime import datetime, timedelta
 from functools import lru_cache
 
+import requests
+
 import progress_storage as storage
 
 from . import log
@@ -227,9 +229,71 @@ class StoragePersister(CaseDetailsPersister):
         raise ValueError(f"not a file of a case: {name}")
 
 
+# The portal answers 503 to order requests that come too fast (its other requests it takes at REQUEST_DELAY). Seconds
+# from one order request to the next: on 2026-12-25, 47 of 60 succeeded at 5 s apart and every second one was refused
+# at 3 s; on 2026-12-31, 582 of 587 succeeded at 6 s.
+ORDER_GAP = 6.0
+MAX_ORDER_GAP = 60.0
+ORDER_TRIES = 3  # for one order, when it is refused
+GIVE_UP_AFTER = 30  # refusals in a row: the portal is down, and no more orders are asked for
+
+
+class OrderDeferred(Exception):
+    """An order that was not asked for; it stays missing, and retry_orders.py fetches it later."""
+
+
+def portal_is_busy(error):
+    """Did the portal refuse or fail to answer, so that asking again later may work?"""
+    if isinstance(error, (requests.ConnectionError, requests.Timeout)):
+        return True
+    return getattr(getattr(error, "response", None), "status_code", None) in (429, 502, 503, 504)
+
+
+class OrderPacer:
+    """Spaces order requests: twice as far apart after each refusal, and gradually closer again, down to ORDER_GAP,
+    while they succeed."""
+
+    def __init__(self, clock=time.monotonic, sleep=time.sleep):
+        self.clock, self.sleep = clock, sleep
+        self.gap = ORDER_GAP
+        self.last = None  # when the latest request was made
+        self.refused = 0  # in a row
+        self.stop_at = None  # a time after which none is asked for, by self.clock
+
+    def call(self, ask):
+        """ask(), at its turn, tried again if refused. Raises OrderDeferred without calling it once the portal seems
+        down or the time for orders is up."""
+        for attempt in range(1, ORDER_TRIES + 1):
+            if self.refused >= GIVE_UP_AFTER:
+                raise OrderDeferred(f"{self.refused} refusals in a row: the portal seems to be down")
+            if self.stop_at is not None and self.clock() >= self.stop_at:
+                raise OrderDeferred("the time for orders is up")
+            if self.last is not None:
+                self.sleep(max(0.0, self.last + self.gap - self.clock()))
+            self.last = self.clock()
+            try:
+                result = ask()
+            except Exception as e:
+                if not portal_is_busy(e):
+                    self.refused = 0
+                    raise
+                self.refused += 1
+                self.gap = min(self.gap * 2, MAX_ORDER_GAP)
+                if attempt == ORDER_TRIES:
+                    raise
+                continue
+            self.refused = 0
+            self.gap = max(self.gap * 0.9, ORDER_GAP)
+            return result
+
+
+order_pacer = OrderPacer()  # one for the process: what the portal tolerates doesn't depend on whose order is asked
+
+
 class ConsumerCaseDownloader:
-    def __init__(self, persister, session=None):
+    def __init__(self, persister, session=None, pacer=None):
         self.persister = persister
+        self.pacer = pacer or order_pacer
         self.session = session or new_session()
 
     def _request(self, method, path, **kwargs):
@@ -247,9 +311,9 @@ class ConsumerCaseDownloader:
         """One order as (bytes, extension). Recent orders come back as a base64-encoded PDF inside the JSON;
         older ones are an HTML page in the same field. NoOrderDocument if the field is empty. The path keeps the double
         slash the portal's own page uses."""
-        data = self._get_data("//courtmaster/courtRoom/judgement/v1/getDailyOrderJudgementPdf",
-                              filingReferenceNumber=filing_reference_number, dateOfHearing=date_of_hearing,
-                              orderTypeId=order_type_id)
+        data = self.pacer.call(lambda: self._get_data(
+            "//courtmaster/courtRoom/judgement/v1/getDailyOrderJudgementPdf",
+            filingReferenceNumber=filing_reference_number, dateOfHearing=date_of_hearing, orderTypeId=order_type_id))
         text = data.pop("dailyOrderPdf", None) or ""
         del data
         if not text.strip():
@@ -371,7 +435,7 @@ class ConsumerCaseDownloader:
         Returns {"saved": [...], "skipped": [...], "failed": [...]} of file names."""
         now = now or datetime.now()
         stamp = f"{now:%Y%m%dT%H%M%S}"
-        out = {"saved": [], "skipped": [], "failed": []}
+        out = {"saved": [], "skipped": [], "failed": [], "deferred": []}
         previous = self._json(case_number, "status.json")
         # Orders the portal did not have: {"<date>" (daily order) or "<date>_judgement": when it was last asked}
         misses = self._json(case_number, "no_orders.json") or {}
@@ -411,6 +475,9 @@ class ConsumerCaseDownloader:
                 self.persister.save_file(case_number, name, content)
                 out["saved"].append(name)
                 misses.pop(miss, None)
+            except OrderDeferred:
+                out["deferred"].append(base)
+                recheck_failed = recheck_failed or recheck
             except Exception as e:
                 if isinstance(e, NoOrderDocument) and not versions:
                     misses[miss] = now.isoformat(timespec="seconds")
@@ -436,6 +503,8 @@ class ConsumerCaseDownloader:
                 self.persister.save_file(case_number, name, content)
                 out["saved"].append(name)
                 misses.pop(day, None)
+            except OrderDeferred:
+                out["deferred"].append(f"orders/{day}_daily_order")
             except Exception as e:
                 no_order = isinstance(e, ValueError) or getattr(getattr(e, "response", None), "status_code", None) == 400
                 if no_order:
@@ -471,7 +540,7 @@ class ConsumerCaseDownloader:
             relabelled = sum(self.relabel(number, cases[number]) for number in case_numbers)
             if relabelled:
                 log(f"case details: {relabelled} cases labelled again under the current rules")
-        failures = new = changed = idle = left = 0
+        failures = new = changed = idle = left = deferred = 0
         for number in case_numbers:
             if new_since and cases[number]["last_listed"] < new_since and not self.persister.exists(number, "meta.json"):
                 left += 1
@@ -490,6 +559,7 @@ class ConsumerCaseDownloader:
                 log(f"  FAILED {number}: {e}")
                 time.sleep(REQUEST_DELAY)
                 continue
+            deferred += len(result["deferred"])
             if result["failed"]:
                 failures += 1
             if result["saved"]:
@@ -499,5 +569,6 @@ class ConsumerCaseDownloader:
                     new += 1
                 log(f"  {number}: saved {', '.join(result['saved'])}")
             time.sleep(REQUEST_DELAY)
-        log(f"case details: {len(case_numbers)} cases, {new} new, {changed} updated, {idle} not due, {left} left to the backfill, {failures} failed")
+        log(f"case details: {len(case_numbers)} cases, {new} new, {changed} updated, {idle} not due, {left} left to the backfill, {failures} failed"
+            + (f"; {deferred} orders left for retry_orders.py" if deferred else ""))
         return failures
