@@ -638,6 +638,15 @@ def switchable_source_docs(doc_id):
     return current + [d for d in scoped_source_docs() if d["id"] != doc_id]
 
 
+def recent_document_ids():
+    return [] if g.user.is_guest else storage.recently_viewed_documents(g.user.id)
+
+
+@app.route("/api/recent-documents")
+def api_recent_documents():
+    return jsonify(recent_document_ids())
+
+
 def _get_pdf_bytes(doc_id, raw_type, min_role="viewer"):
     """Validates doc_id/raw_type and the user's access to that document, and
     returns (pdf_bytes, norm_type) -- storage.get_document_pdf_bytes handles
@@ -3575,6 +3584,8 @@ def page_view():
     if page_count == 0:
         raise DocumentError("Document has no pages", 400)
     page = max(1, min(page, page_count))
+    if not g.user.is_guest:  # a key holder has no account to remember it against
+        storage.record_document_view(g.user.id, doc_id)
 
     # Build "/render/__PAGE__"-style URL templates (page=1 always exists; the
     # literal "/1" segment right after the fixed route prefix is unambiguous
@@ -3594,6 +3605,7 @@ def page_view():
         doc_type=raw_type,
         norm_type=norm_type,
         source_docs=switchable_source_docs(doc_id),
+        recent_doc_ids=recent_document_ids(),
         doc_title=storage.get_document_title(doc_id),
         doc_description=storage.get_document_description(doc_id),
         description_url=url_for("api_doc_description", doc_id=doc_id),
@@ -3663,6 +3675,7 @@ def documents_view():
     return render_template(
         "reports.html",
         source_docs=source_docs,
+        recent_doc_ids=recent_document_ids(),
         default_cause=default_cause_for_display(),
         report_id=report_id,
         can_edit=can_edit,

@@ -1966,6 +1966,23 @@ def set_show_advanced(user_id: int, show: bool) -> None:
         cur.execute("UPDATE users SET show_advanced = %s WHERE id = %s", (show, user_id))
 
 
+# The documents a user last opened (db/migrations/076_document_views.sql).
+
+def record_document_view(user_id: int, document_id: str) -> None:
+    with _cursor() as cur:
+        cur.execute("INSERT INTO document_views (user_id, document_id) VALUES (%s, %s) "
+                    "ON CONFLICT (user_id, document_id) DO UPDATE SET viewed_at = now()", (user_id, document_id))
+
+
+def recently_viewed_documents(user_id: int) -> list[str]:
+    """The ids of the documents this user has opened, the latest first. Not a check of access: callers only pick
+    these out of the documents they are already listing."""
+    with _cursor() as cur:
+        cur.execute("SELECT document_id FROM document_views WHERE user_id = %s ORDER BY viewed_at DESC, document_id",
+                    (user_id,))
+        return [r["document_id"] for r in cur.fetchall()]
+
+
 # Bookmarked cases of the case tracker (db/migrations/063_case_bookmarks.sql).
 
 def case_bookmarks(user_id: int) -> list[str]:
