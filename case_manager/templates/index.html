@@ -42,7 +42,8 @@
 
   <section class="index-section">
     <p class="empty">Write up case reports, optionally drawing on an annotated source.</p>
-    <p><a class="btn" href="{{ url_for('documents_view') }}">Open reports workspace</a></p>
+    <p><a class="btn" href="{{ url_for('documents_view') }}">Open reports workspace</a>
+    {% if g.user.ai_user and not g.user.is_guest %}<a class="btn" href="{{ url_for('ai.page') }}">AI workspace</a>{% endif %}</p>
   </section>
 
   <div id="advanced-sections" class="collapsible{% if g.user.show_advanced %} open{% endif %}"{% if not g.user.show_advanced %} inert{% endif %}>
@@ -61,8 +62,7 @@
   <section class="index-section">
     <p class="empty">Track cases by court, case identifier and hearings, grouped under causes.</p>
     <p><a class="btn" href="{{ url_for('cases_view') }}">Open cases workspace</a>
-    {% if not g.user.is_guest %}<a class="btn" href="{{ url_for('collaborations_view') }}">Open collaborations workspace</a>{% endif %}
-    {% if g.user.ai_user and not g.user.is_guest %}<a class="btn" href="{{ url_for('ai.page') }}">AI workspace</a>{% endif %}</p>
+    {% if not g.user.is_guest %}<a class="btn" href="{{ url_for('collaborations_view') }}">Open collaborations workspace</a>{% endif %}</p>
   </section>
 
   </div>
